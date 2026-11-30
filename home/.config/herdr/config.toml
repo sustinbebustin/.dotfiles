@@ -114,9 +114,8 @@ accent = "#9580FF"
 # The desktop app ignores this file; ../herdr-app/keys.json mirrors these
 # prefix bindings as two-key sequences. Keep the two in step. The app has no
 # command for worktrees, navigate/copy/resize mode, reload_config,
-# open_notification_target, rename_pane, edit_scrollback, cycle_pane,
-# last_pane, resize_pane_*, break-pane, or moving a pane to a new workspace, so
-# those stay terminal-only.
+# open_notification_target, edit_scrollback, cycle_pane, last_pane,
+# break-pane, or moving a pane to a new workspace, so those stay terminal-only.
 
 [keys]
 # Prefix key used to enter prefix mode. An array accepts several prefixes.
