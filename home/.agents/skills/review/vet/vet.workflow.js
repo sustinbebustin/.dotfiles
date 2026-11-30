@@ -99,8 +99,16 @@ const VERDICT = {
       type: 'array',
       items: {
         type: 'object',
-        properties: { file: str, line: { type: 'integer' }, note: str },
-        required: ['file', 'line', 'note'],
+        properties: {
+          file: str,
+          line: { type: 'integer' },
+          note: str,
+          origin: {
+            enum: ['fallout', 'pre-existing'],
+            description: 'fallout: the change under review made this site wrong; pre-existing: it was already wrong before the change',
+          },
+        },
+        required: ['file', 'line', 'note', 'origin'],
       },
     },
   },

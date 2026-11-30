@@ -9,7 +9,7 @@ A reviewer returns `{lens, files_read[], findings[], open_questions[], passed_ch
 | Finding field | Meaning |
 |---|---|
 | `id` | Prefixed with the reviewer label by the workflow (`core:f-001`), so ids are unique across a run. |
-| `file`, `line`, `end_line?` | Workspace-relative path and the line it lands on; must sit inside a scoped hunk or a listed untracked file. |
+| `file`, `line`, `end_line?` | Workspace-relative path and the line it lands on: inside a scoped hunk or a listed untracked file, or in a fallout file ([Where a fix lands](#where-a-fix-lands)). |
 | `summary` | One sentence: what is wrong. |
 | `failure_scenario` | The concrete inputs or state that produce the wrong outcome, and the outcome. Required on every finding. |
 | `evidence` | What the reviewer read: lines, symbols, search results. |
@@ -28,6 +28,7 @@ Every finding is verified. The verifier returns, per id, `{verdict, reason, evid
 | `unresolved` | PLAUSIBLE only. `{kind, question}`: the one question that settles it. `kind` is `intent` (only the user knows), `data` (runtime data no probe could read), or `code` (code the verifier could not reach). |
 | `fix_sound` | The proposed fix removes the failure without breaking a traced caller. |
 | `fix_note` | When `fix_sound` is false: the corrected fix, or why no safe fix exists. |
+| `variants[].origin` | `fallout` (the change under review made that site wrong) or `pre-existing` (it was already wrong before the change). |
 
 The workflow adds `sources[]` (every reviewer that raised it) and `corroborated_by[]` (all but the first), and lists ids it left unverified (`unverified_ids`): verify those yourself by the vet-verifier procedure (`~/.claude/agents/review/vet-verifier.md`), returning the same fields, and record `verify_note: "verified by orchestrator"`. Synthesis adds `routing` and `outcome`, and under scope `stack` a `layer`: `{ "branch": "<name>", "pr": "<#n or empty>", "judged": false }`.
 
@@ -35,12 +36,13 @@ Corroboration is shown, never used to route: in the mined history a finding rais
 
 ## Decision table
 
-Route on the verified finding: the verdict, never the reviewer's confidence. Every finding ends **auto**, **ask**, **present**, or **drop**; in fix mode nothing in scope is left unapplied without the user deciding. First match wins.
+Route on the verified finding: the verdict, never the reviewer's confidence. Every finding ends **auto**, **ask**, **present**, or **drop**; in fix mode every finding is applied or decided by the user, except one whose fix lands in an excluded file. First match wins.
 
 | Finding | Route |
 |---|---|
 | REFUTED | **drop** (logged with the verifier's reason) |
-| fix edits a file outside the scope (staged-only under `unstaged`, a filtered-out repo, a file the diff does not touch when the cause lives there) | **present**, citing the out-of-scope file |
+| fix edits an excluded file | **present**, citing the file and why it is excluded |
+| pre-existing defect in a file the diff does not touch | **ask** |
 | CONFIRMED, `fix_sound`, blocking, no override below | **auto** |
 | CONFIRMED, `fix_sound`, non-blocking, trivial (below), no override below | **auto** |
 | CONFIRMED, anything else | **ask** |
@@ -49,6 +51,16 @@ Route on the verified finding: the verdict, never the reviewer's confidence. Eve
 | open question | **ask**, unless synthesis settled it from the code |
 
 `fix_sound: false` with a corrected `fix_note` uses that fix; with no safe fix it is **ask**.
+
+### Where a fix lands
+
+A fix inside a scoped hunk or a listed untracked file routes by the table as it stands. A fix anywhere else lands in one of three kinds of file:
+
+- **Excluded**: a file whose work the scope block marks OUT of scope (staged-only work under `unstaged`, a filtered-out repo, what a `--base` parent carries, uncommitted work beside a stack). The user left it out of this review, so it is presented and stays as it is.
+- **Fallout**: a file the diff does not touch, which the change made wrong: a doc or comment it left stale, a sibling it missed, a caller or consumer it broke. Fallout is part of the change. It routes by the table like a finding inside the diff, so a trivial one is **auto**.
+- **Pre-existing**: an untouched file that was already wrong before the change, most often a variant the sweep found. Fixing it widens the change, so it is **ask** even when trivial.
+
+One question separates the last two: was the file right before this change? Right then and wrong now is fallout. A variant carries the verifier's answer in `origin`; for a reviewer's finding, answer it yourself from the diff.
 
 **Trivial** (non-blocking auto): one file, under 10 lines, `fix_kind: mechanical` or `docs`, no behaviour change.
 

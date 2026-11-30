@@ -83,7 +83,7 @@ Stack lenses are `go`, `react-next`, `typescript`, `supabase`, and `shell`. When
 
 Reviewers see nothing of this conversation. Write the briefing to the scratchpad as `vet-briefing-<run stamp>.md`, with these sections:
 
-- **Scope.** Mode, scope line, repos and any repo filter, the diff commands verbatim, untracked files to read in full, partially staged files (only their worktree hunks are in scope), the count of excluded staged files. For a PR not checked out, or a stack whose top layer is not checked out, how to read files at that head. Under `stack`, the Stack layers section verbatim, with one line: a defect that spans layers is in scope, and the reviewer names the layers it crosses. One line: findings land only in these hunks and files.
+- **Scope.** Mode, scope line, repos and any repo filter, the diff commands verbatim, untracked files to read in full, partially staged files (only their worktree hunks are in scope), the count of excluded staged files. For a PR not checked out, or a stack whose top layer is not checked out, how to read files at that head. Under `stack`, the Stack layers section verbatim, with one line: a defect that spans layers is in scope, and the reviewer names the layers it crosses. One line: findings land in these hunks and files, or in fallout, a file the diff does not touch that the change made wrong.
 - **Intent.** What the change is for, from this conversation (cite a plan file by path when one exists), the user's `-- note`, and the commits in scope. When intent comes only from commit subjects, say so rather than inventing it.
 - **Changes.** Intentional behaviour changes per file, and files that are refactor-only and must behave identically. Cite a commit or `file:line` for every claim that something moved, was removed, or was replaced: an uncited claim misleads every reviewer at once.
 - **Consumers and call sites.** The block's consumer list, plus the entry points and gates you know: routes and their auth, UI triggers and the conditions around them, flags, product constraints, callers that will never reach the code. Cite `file:line`. Write "single area, no cross-boundary gates" when that is the case. Missing gates are the main source of false blockers.
@@ -123,8 +123,8 @@ Pass `args` as an object, not a JSON string. Labels are unique; `files` limits a
    - **PLAUSIBLE, `unresolved.kind: code`.** Read where the verifier said the answer lives. When you can reach it, decide the verdict. When you cannot, the finding asks the user, with the question rewritten as the fact the code could not show.
    - **Open questions.** Answer each one the code answers (a caller, a config value, a test that pins the behaviour), citing `file:line`; an answer that reveals a defect becomes a finding, verified like any other. Only questions about intent reach the user.
    - **PLAUSIBLE, `intent` or `data`.** Read the cited code and the verifier's evidence yourself, so the question you ask carries your own recommendation ([contract.md](contract.md), Asking).
-4. **Variants.** Each variant of a CONFIRMED finding becomes a finding of its own ("variant of `<id>`"), routed like its parent unless it sits out of scope.
-5. **Layer** (scope `stack` only). Set every finding's `layer` by the Stack layers rules: a file under one layer is that layer's; for a file under several, blame the cited line and take the lowest layer whose head contains the commit. Mark a layer you judged rather than looked up (a missing-code finding) as judged.
+4. **Variants.** Each variant of a CONFIRMED finding becomes a finding of its own ("variant of `<id>`"). Inside the diff, or with `origin: fallout`, it routes like its parent; `pre-existing` and excluded ones route per [contract.md](contract.md), Where a fix lands.
+5. **Layer** (scope `stack` only). Set every finding's `layer` by the Stack layers rules: a file under one layer is that layer's; for a file under several, blame the cited line and take the lowest layer whose head contains the commit; a file under no layer (fallout, a pre-existing variant) takes the layer of the hunk that caused it or of its parent finding. Mark a layer you judged rather than looked up (a missing-code finding, a file under no layer) as judged.
 6. **Route** every finding per [contract.md](contract.md).
 7. **Verdict**, worst of: `NEEDS_CHANGES` (a blocking finding survives), `APPROVED_WITH_NOTES` (notes only), `APPROVED`.
 
@@ -159,11 +159,11 @@ Show at most 10 notes and 10 open questions, most severe first; the rest stay in
 
 ## 7. Fix mode
 
-Only when the block's mode is `fix` (the default; never ask whether to fix), and only with something routed `auto` or `ask`. Every in-scope finding ends applied, or decided by the user: **auto** is applied without asking, **ask** goes to the user, and only an out-of-scope **present** is left for the user to act on later.
+Only when the block's mode is `fix` (the default; never ask whether to fix), and only with something routed `auto` or `ask`. Every finding ends applied, or decided by the user: **auto** is applied without asking, **ask** goes to the user, and only a **present**, whose fix lands in an excluded file, is left for the user to act on later. Fallout is fixed with the rest ([contract.md](contract.md), Where a fix lands).
 
 1. **Context check.** Run `bash ~/.claude/scripts/context-usage.sh`. Under 200k used, print the line and continue. Otherwise ask, with that line at the top of the question: continue here (recommended) or hand off, per [handoff.md](handoff.md).
 2. **Snapshot.** Per changed repo, `git -C <repo> stash create`: it records the tree without touching it; empty output means the tree is clean and the snapshot is `HEAD`. A stash commit leaves out untracked files, so copy each untracked in-scope file into the scratchpad before editing it.
-3. **Apply** every `auto` finding with Edit. Never edit outside the scope; never amend, rebase, or commit (scope `stack` commits per layer; see below).
+3. **Apply** every `auto` finding with Edit, fallout included. Excluded files stay as they are; never amend, rebase, or commit (scope `stack` commits per layer; see below).
 4. **Ask** about every `ask` finding and open question per [contract.md](contract.md), up to four questions per `AskUserQuestion` call, in contract order, each carrying your recommendation. Apply the approved fixes. An answer that settles an intent question either resolves its finding (apply or skip) or is project knowledge for [overlay upkeep](#8-overlay-upkeep).
 5. **Verify once** over all fixes with the gate's command. Skip it when every fix is a comment or docs edit, and say so. When it fails on a fix you cannot repair minimally, revert that fix and report it as reverted; if it is still red after that, stop and report. When the gate proceeded past an environment failure and this verify fails the same way, verify is blocked, not failed: keep the fixes, report verify as blocked by the environment, and go on to the delta review.
 6. **Delta review.** Write a delta briefing: scope is `git -C <repo> diff <snapshot>` per repo plus `git diff --no-index <copy> <file>` for edited untracked files; fix context is the finding each edit addressed. Dispatch the workflow once with `reviewers: [{ label: "delta", agent: "vet-reviewer", lenses: ["core"] }]` and `verify: { slots: 1, inline_max: 0 }`. Route what it finds as above (apply, ask, verify), but never start a second delta review.
@@ -174,7 +174,7 @@ Only when the block's mode is `fix` (the default; never ask whether to fix), and
 Auto-applied: path:line -- description
 Approved: path:line -- description
 Skipped: path:line -- description
-Out of scope: path:line -- description (cause in <file>)
+Excluded: path:line -- description (<why the file is excluded>)
 Reverted (broke verify): path:line -- description
 Delta review: clean | <n> finding(s), <routes>
 Not reviewed: <n staged files | filtered-out repos>
@@ -218,5 +218,5 @@ With no drift, skip this step. Otherwise ask one `AskUserQuestion` (multi-select
 - **Unknown argument.** The block stops on it. Ask what the user meant; never guess a scope.
 - **A repo filter hides a cross-repo defect.** Report a finding whose failure path runs through an excluded repo with that caveat, and offer an unfiltered run when the change is genuinely cross-repo.
 - **Base warnings** (no merge-base, a stale local trunk the script routed around) go into the report's scope line.
-- **A finding in scope caused by out-of-scope code** is presented with the out-of-scope file cited, never auto-applied.
+- **A file the diff does not touch is not excluded.** A stale doc, a missed sibling, or a broken consumer there is fallout and is fixed with the rest. Only what the scope block marks OUT of scope is presented and left alone.
 - **Every finding graded high** from one reviewer, several of them speculative, is miscalibration: say so in the report.
