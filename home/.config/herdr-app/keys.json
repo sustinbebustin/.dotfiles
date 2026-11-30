@@ -169,6 +169,37 @@
     "ctrl-alt-shift-cmd-b m": "pane.zoom",
     "ctrl-alt-shift-cmd-b b": "layout.toggle:sidebar"
   },
+  "layout:ide": {
+    "cmd-e": "layout.toggle:ide",
+    "ctrl-b e": "layout.toggle:ide",
+    "ctrl-alt-shift-cmd-b e": "layout.toggle:ide",
+    "cmd-p": "mod.open:ide-quick-open",
+    "cmd-shift-e": "ide-activity.explorer",
+    "cmd-shift-f": "ide-activity.search",
+    "ctrl-shift-g": "ide-activity.changes",
+    "cmd-j": "layout.toggle:panel",
+    "cmd-shift-m": "ide-panel.problems",
+    "cmd-s": "ide-editor.save"
+  },
+  "mod:ide-explorer": {
+    "cmd-w": "ide-editor.close"
+  },
+  "mod:ide-search": {
+    "cmd-w": "ide-editor.close"
+  },
+  "mod:ide-changes": {
+    "cmd-w": "ide-editor.close"
+  },
+  "mod:ide-panel": {
+    "cmd-w": "ide-editor.close"
+  },
+  "mod:ide-editor": {
+    "cmd-w": "ide-editor.close",
+    "ctrl-tab": "ide-editor.next",
+    "ctrl-shift-tab": "ide-editor.prev",
+    "cmd-shift-]": "ide-editor.next",
+    "cmd-shift-[": "ide-editor.prev"
+  },
   "terminal": {
     "cmd-f": "terminal.search",
     "cmd-a": "terminal.select_all",

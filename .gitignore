@@ -1,6 +1,15 @@
 # Type declarations Claude Code writes into each mod on load
 home/.claude/mods/*/.claude-plugin/types/
 
+# Herdr writes its type declarations into each mod, and a note beside a file it rejected
+home/.config/herdr-app/mods/*/gpui-kit.d.ts
+home/.config/herdr-app/mods/*/jsconfig.json
+home/.config/herdr-app/**/*.error
+# The icon pack: built from the installed Material Icon Theme extension (build.mjs)
+home/.config/herdr-app/mods/ide-icons/icons/
+home/.config/herdr-app/mods/ide-icons/table.json
+home/.config/herdr-app/mods/ide-icons/LICENSE-material-icon-theme.txt
+
 # Zsh generated files
 home/.config/zsh/.zcompdump*
 home/.config/zsh/.zsh_history

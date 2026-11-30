@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200">
+  <!-- terminal column -->
+  <rect width="320" height="200" fill="#22212c"/>
+  <rect width="109" height="10" fill="#151320"/>
+  <rect x="22" y="3" width="16" height="5" fill="#9580ff"/>
+  <rect x="41" y="3" width="12" height="5" fill="#2b2640"/>
+  <rect x="56" y="3" width="12" height="5" fill="#2b2640"/>
+  <rect x="86" y="4" width="19" height="3" fill="#7970a9"/>
+  <rect y="10" width="9" height="190" fill="#151320"/>
+  <rect x="14" y="20" width="56" height="3" fill="#8aff80"/>
+  <rect x="14" y="28" width="78" height="3" fill="#f8f8f2"/>
+  <rect x="14" y="36" width="64" height="3" fill="#f8f8f2"/>
+  <rect x="14" y="44" width="40" height="3" fill="#80ffea"/>
+  <rect x="14" y="182" width="88" height="1" fill="#454158"/>
+  <rect x="14" y="188" width="4" height="5" fill="#9580ff"/>
+  <rect x="109" width="1" height="200" fill="#0b0a10"/>
+  <!-- explorer -->
+  <rect x="110" y="10" width="45" height="184" fill="#151320"/>
+  <rect x="114" y="15" width="26" height="3" fill="#f8f8f2"/>
+  <g fill="#aca6c6">
+    <rect x="118" y="24" width="22" height="3"/><rect x="118" y="31" width="28" height="3"/>
+    <rect x="118" y="38" width="18" height="3"/><rect x="118" y="45" width="30" height="3"/>
+    <rect x="118" y="52" width="24" height="3"/>
+  </g>
+  <rect x="110" y="43" width="45" height="7" fill="#2b2640" opacity="0.6"/>
+  <!-- editor -->
+  <rect x="155" y="10" width="165" height="9" fill="#151320"/>
+  <rect x="155" y="10" width="34" height="9" fill="#22212c"/>
+  <rect x="155" y="10" width="34" height="1" fill="#9580ff"/>
+  <rect x="160" y="13" width="20" height="3" fill="#f8f8f2"/>
+  <rect x="194" y="13" width="20" height="3" fill="#7970a9"/>
+  <g>
+    <rect x="166" y="28" width="30" height="3" fill="#ff80bf"/><rect x="200" y="28" width="48" height="3" fill="#ffff80"/>
+    <rect x="166" y="36" width="22" height="3" fill="#ff80bf"/><rect x="192" y="36" width="36" height="3" fill="#8aff80"/>
+    <rect x="172" y="44" width="62" height="3" fill="#f8f8f2"/>
+    <rect x="172" y="52" width="40" height="3" fill="#80ffea"/><rect x="216" y="52" width="26" height="3" fill="#9580ff"/>
+    <rect x="172" y="60" width="74" height="3" fill="#7970a9"/>
+    <rect x="166" y="68" width="8" height="3" fill="#f8f8f2"/>
+  </g>
+  <rect x="110" y="9" width="210" height="1" fill="#0b0a10"/>
+  <rect x="155" y="10" width="1" height="184" fill="#0b0a10"/>
+  <!-- status bar -->
+  <rect x="110" y="194" width="210" height="6" fill="#151320"/>
+  <rect x="110" y="194" width="24" height="6" fill="#2b2640"/>
+</svg>
