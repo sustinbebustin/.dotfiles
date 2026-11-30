@@ -23,6 +23,7 @@ GNU Stow-based dotfiles system. `dot` bootstraps everything. A single stow packa
 │       ├── tmux/                # tmux + TPM
 │       ├── pnpm/                # pnpm settings
 │       ├── ripgrep/             # rg defaults
+│       ├── herdr-app/           # Herdr keys, the ide layout and its mods
 │       └── karabiner/           # key remapping (macOS)
 └── docs/                        # documentation
 ```
@@ -46,6 +47,8 @@ The package tree maps 1:1 to `$HOME`:
 Stow is run with `--no-folding` to create per-file symlinks rather than directory symlinks, so a directory holding both stowed and unstowed files stays intact.
 
 Skills are the exception. `home/.agents/skills/` is stow-ignored, since stow can express neither the category flattening nor the folder-level symlink each skill is published as. `dot stow` publishes it to `~/.claude/skills` (and each account's `skills/`) and to `~/.agents/skills`, which Droid reads as personal skills. An optional one-level category dir is flattened away when linking, since Claude Code only reads `<skills dir>/<name>/SKILL.md`.
+
+`home/.config/herdr-app/mods/` is stow-ignored for the same reason as `home/.claude/mods/`: Herdr rejects a module that resolves outside its mod folder, so `stow_herdr_mods` publishes each mod as one folder symlink into `~/.config/herdr-app/mods`, a dir it shares with the mods Herdr ships. Herdr does not watch through a link, so an edit shows after `touch -h` on the link. The rest of `home/.config/herdr-app/` (`keys.json`, `layouts/ide.json`) is stowed per file; Herdr writes the layout through its link.
 
 `home/.agents/commands/` and `home/.agents/agents/` are stow-ignored too and published whole by `link_shared_dirs`: one dir symlink each into `~/.claude` and every account dir, and `commands` alone into `~/.factory`. `link_tree` replaces whatever was at the target only when it is ours -- a symlink, or a dir holding nothing but links into the repo -- so a fresh machine's per-file stow leftovers are converted and hand-made content is refused.
 

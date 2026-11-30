@@ -394,6 +394,44 @@ stow_mods() {
     ok "Linked $count mod(s) -> $dst"
 }
 
+# --- Herdr mods ---
+
+# Herdr app mods live in home/.config/herdr-app/mods/<name>/ and are published
+# into ~/.config/herdr-app/mods, beside the mods Herdr ships there. The tree is
+# stow-ignored for the same reason as the Claude mods: Herdr rejects a module
+# that resolves outside its mod folder, so each mod is one folder symlink.
+
+herdr_mods_src_dir() { printf '%s\n' "${DOTFILES_DIR}/${STOW_PACKAGE}/.config/herdr-app/mods"; }
+
+stow_herdr_mods() {
+    local dst="${HOME}/.config/herdr-app/mods" src entry link marker count=0
+    src="$(herdr_mods_src_dir)"
+    [[ -d "$src" ]] || return 0
+    info "Linking Herdr mods into ${dst/#$HOME/\~}..."
+    mkdir -p "$dst"
+    # Drop only our own dead links: the rest of the dir is Herdr's.
+    marker="/$(basename "$DOTFILES_DIR")/"
+    while IFS= read -r -d '' link; do
+        [[ -e "$link" ]] || rm -f "$link"
+    done < <(find "$dst" -mindepth 1 -maxdepth 1 -type l -lname "*${marker}*" -print0 2>/dev/null)
+    while IFS= read -r -d '' entry; do
+        link_tree "$entry" "$dst/${entry##*/}" || return 1
+        ((++count))
+    done < <(find "$src" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null)
+    ok "Linked $count Herdr mod(s) -> $dst"
+    # The icon pack is gitignored: build.mjs copies it from the Material Icon
+    # Theme extension installed in Cursor or VS Code. Without it the IDE mods
+    # draw plain icons.
+    local pack="${src}/ide-icons"
+    if [[ -f "$pack/build.mjs" && ! -f "$pack/table.json" ]]; then
+        if command_exists node && node "$pack/build.mjs" >/dev/null 2>&1; then
+            ok "Built the Herdr file icons"
+        else
+            warn "Herdr file icons not built: install Material Icon Theme in Cursor or VS Code, then run: node $pack/build.mjs"
+        fi
+    fi
+}
+
 # --- Shared agent dirs ---
 
 # home/.agents holds the config Claude Code and Droid share. Commands and agents
@@ -1044,6 +1082,7 @@ cmd_stow() {
     link_shared_dirs "${HOME}/.claude" commands agents
     link_shared_dirs "${HOME}/.factory" commands
     stow_mods "${HOME}/.claude/mods"
+    stow_herdr_mods
     stow_claude_accounts
     ok "Dotfiles linked"
 }

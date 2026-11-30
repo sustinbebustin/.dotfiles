@@ -36,6 +36,8 @@ claude plugin install meta@sustinbebustin
 
 Claude Code mods in `home/.claude/mods/` are published the same way, one folder symlink per mod into `~/.claude/mods`, because the plugin loader rejects per-file links. `settings.base.json` points `CLAUDE_CODE_PLUGIN_DIRS` at that folder, so every mod there loads in every session. Local plugins that aren't mods live there too: `tsc-lsp` replaces the official `typescript-lsp` plugin (disabled in `settings.base.json`) with a language server that runs the project's own `tsc --lsp`, since TypeScript 7 has no `tsserver.js` for `typescript-language-server` to drive.
 
+Herdr app mods in `home/.config/herdr-app/mods/` (the `ide` layout's `ide-*` mods) are published the same way into `~/.config/herdr-app/mods`, beside the mods Herdr ships; the layout and `keys.json` are plain stowed files. The file icons are gitignored: `dot stow` builds them from the Material Icon Theme extension installed in Cursor or VS Code. The layout's theme, Dracula Pro, is paid and stays out of this repo: `~/.config/herdr-app/themes/dracula-pro.json` is made by hand on each machine.
+
 The Go hooks in `home/.agents/hooks/` (`agent-guard-bin` PreToolUse guards, `agent-quality-bin` PostToolUse format/lint) are stowed as built `*-bin` binaries only -- `dot stow` builds them first, since they are per-platform and gitignored -- and registered in each harness's `settings.base.json`, which `dot stow` merges into the gitignored `settings.json` beside it. The same module builds `agent-droids-bin`, which `dot stow` runs to turn the agents into Droid droids.
 
 ## Structure
@@ -61,6 +63,7 @@ The Go hooks in `home/.agents/hooks/` (`agent-guard-bin` PreToolUse guards, `age
 │       ├── git/                     # git config + aliases
 │       ├── tmux/                    # tmux + TPM (submodule)
 │       ├── ripgrep/                 # rg defaults
+│       ├── herdr-app/               # Herdr keys, the ide layout and its mods
 │       └── karabiner/               # key remapping (macOS)
 └── docs/
 ```
