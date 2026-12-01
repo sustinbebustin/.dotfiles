@@ -95,7 +95,7 @@ Reviewers see nothing of this conversation. Write the briefing to the scratchpad
 
 ## 4. Dispatch
 
-The Workflow tool loads a `scriptPath` only from the working directory or an added directory, so the skill's own path is refused in most repos. Read `${CLAUDE_SKILL_DIR}/vet.workflow.js` and pass its full text, unchanged, as `script`. The result names the path it persisted the script to: use that path as `scriptPath` for any later dispatch in this run (the fix-mode delta review). Where `${CLAUDE_SKILL_DIR}` is readable as an added directory, pass it as `scriptPath` directly.
+The Workflow tool accepts a `scriptPath` only if it returned that path itself or the file sits under the working directory or an added directory. The skill's own path fails that check even though Read opens it, so never pass it as `scriptPath`. On the first dispatch, read `${CLAUDE_SKILL_DIR}/vet.workflow.js` and pass its full text, unchanged, as `script`. The result names the path it persisted the script to: use that path as `scriptPath` for any later dispatch in this run (the fix-mode delta review).
 
 ```
 Workflow({
