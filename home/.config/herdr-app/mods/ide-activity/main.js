@@ -41,7 +41,7 @@ export default class IdeActivity extends View {
 
   render() {
     const t = theme(), shown = find(layout(), "side-body")?.active ?? PANELS[0].id;
-    return h_flex().size_full().px(8).gap(4).items_center().bg(t.chrome)
+    return h_flex().size_full().px(8).gap(4).items_center().justify_center().bg(t.chrome)
       .children(PANELS.map((panel) => div().id(`panel-${panel.id}`).size(26).flex_none().flex().items_center().justify_center().rounded(5).tooltip(panel.tip)
         .bg(panel.id === shown ? t.selected : t.chrome).text_color(panel.id === shown ? t.foreground : t.dim)
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
