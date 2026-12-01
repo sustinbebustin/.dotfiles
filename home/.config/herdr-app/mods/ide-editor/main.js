@@ -1,14 +1,26 @@
 // The IDE column's editor area: tabs opened from ide-explorer (files) and ide-changes (diffs),
 // or by shared "ide.reveal" (a file, maybe at a line: ide-panel, ide-search, ide-quick-open).
-// A file is edited in place. cmd-s saves it, and "files.autoSave" in shared "ide.settings"
-// (ide-title's) saves by itself. A save goes through only while the file on disk is still the
-// one that was read; otherwise the view asks which version to keep. Diffs are read-only.
+// A file is one editor, drawn and edited here: code.js lays its lines out, edit.js is what the
+// keys do, and tokenize.mjs colors it the way Cursor does. tokenize.mjs runs beside Herdr
+// under node and is told of each edit, so only the lines an edit changed are colored again;
+// until it answers, new text takes the color of the text before it. Without Cursor or node
+// the editor works the same, in one color. Its font is Cursor's too: "editor.fontFamily",
+// "editor.fontSize" and "editor.lineHeight", as shared "ide.settings" carries them.
+// cmd-s saves, and "files.autoSave" in shared "ide.settings" (ide-title's) saves by itself. A
+// save goes through only while the file on disk is still the one that was read; otherwise
+// the view asks which version to keep. Diffs are read-only.
 // Commands, from keys.json and the other IDE mods: "focus", "save", "close" (the active
-// tab), "next" and "prev" (cycle the tabs).
+// tab), "next" and "prev" (cycle the tabs), and every name edit.js's act() takes, which is
+// what the editor's own keys run (KEYS). "insert:<text>" types text.
+import net from "net";
+import * as fs from "fs/promises";
+import { Buffer } from "buffer";
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, Scrollbar, v_virtual_list } from "gpui-base";
-import { exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, layout, shared, setShared, keys, nextCommand, run, checking } from "herdr";
+import { v_flex, h_flex, Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
+import { exec, readTextFile, writeTextFile, watchFolder, appHome, theme, settings, window, layout as shownLayout, shared, setShared, keys, nextCommand, run, checking } from "herdr";
 import { loadIcons, FileIcon } from "./icons.js";
+import { lineOf, plainLine, colOf, guidesOf, layout, same, ordered, clamp, rowOf, hit, wordAt, pieces, shifted } from "./code.js";
+import { LANG, langOf, stateOf, seal, act } from "./edit.js";
 
 const LIMIT = 400000; // characters shown per file; a longer file is cut short and read-only
 const REMOTE_EDIT_LIMIT = 200000; // a save to another machine travels as one program argument
@@ -16,13 +28,40 @@ const MAX_DIFF_LINES = 3000, MAX_LINE = 4000;
 const MAX_TABS = 12;
 const SETTLE_MS = 300, LOCAL_POLL_MS = 15000, REMOTE_POLL_MS = 5000;
 const REVEAL_FRESH_MS = 5000; // an older "ide.reveal" was for an editor that is gone
-const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", cjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
+const DIAL_MS = 4000; // tokenize.mjs gets this long to start
+const GREET_MS = 1000, HELLO = '{"hello":"ide-editor tokenizer"}\n'; // what it says first, and how long it gets to
+const RETRY_MS = 60000; // after it could not start, the next try
+const IDLE_MS = 600000; // with no file open this long, its connection is let go
+const HOLD_MS = 300; // a file just opened waits this long for its colors before it shows without
+const AHEAD = 100; // lines past the cursor that have to be colored for it to show
+const RESYNCS = 3;
+const COLS_UNMEASURED = 160, RULER = 50, SCROLLBAR = 14;
+const UI_FONT = ".SystemUIFont"; // the system's interface font, which is VS Code's
+const FONT = { fontFamily: "Menlo", fontSize: 12, lineHeight: 18 }; // VS Code's editor font on macOS
+// The editor's keys, each a command of edit.js. Modifiers in this order: ctrl, alt, cmd, shift.
+// Three more are in keys.json ("mod:ide-editor"), since Herdr binds them for itself
+// elsewhere: cmd-/ ("comment"), cmd-] ("indent") and cmd-[ ("outdent").
+const KEYS = {
+  left: "left", right: "right", up: "up", down: "down",
+  "shift-left": "select-left", "shift-right": "select-right", "shift-up": "select-up", "shift-down": "select-down",
+  "alt-left": "word-left", "alt-right": "word-right", "alt-shift-left": "select-word-left", "alt-shift-right": "select-word-right",
+  "cmd-left": "line-start", "cmd-right": "line-end", "cmd-shift-left": "select-line-start", "cmd-shift-right": "select-line-end",
+  home: "line-start", end: "line-end", "shift-home": "select-line-start", "shift-end": "select-line-end", "ctrl-a": "line-start", "ctrl-e": "line-end",
+  "cmd-up": "top", "cmd-down": "bottom", "cmd-shift-up": "select-top", "cmd-shift-down": "select-bottom",
+  pageup: "page-up", pagedown: "page-down", "shift-pageup": "select-page-up", "shift-pagedown": "select-page-down",
+  enter: "newline", "shift-enter": "newline", "cmd-enter": "line-below", tab: "tab", "shift-tab": "outdent",
+  backspace: "backspace", "shift-backspace": "backspace", delete: "delete", "ctrl-h": "backspace", "ctrl-d": "delete",
+  "alt-backspace": "delete-word-left", "alt-delete": "delete-word-right", "cmd-backspace": "delete-line-left", "cmd-delete": "delete-line-right", "ctrl-k": "delete-line-right",
+  "alt-up": "move-up", "alt-down": "move-down", "alt-shift-up": "copy-up", "alt-shift-down": "copy-down", "cmd-shift-k": "delete-line",
+  "cmd-a": "select-all", "cmd-l": "select-line", "cmd-c": "copy", "cmd-x": "cut", "cmd-v": "paste", "cmd-z": "undo", "cmd-shift-z": "redo",
+  escape: "collapse",
+};
 // Reads write nothing under .git, so the folder watch doesn't see its own diff.
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 const LOCKS = {
   cut: "Read-only: only the start of this large file is shown.",
   far: "Read-only: this file is too large to save to another machine.",
-  changes: "Read-only: saving from this editor would change the file's line endings or characters.",
+  changes: "Read-only: this file mixes line endings, which saving from here would change.",
 };
 const GONE = "This file is no longer on disk.";
 
@@ -66,7 +105,6 @@ function find(node, id) {
 
 const base = (path) => path.split("/").pop();
 const cut = (text) => (text.length > LIMIT ? `${text.slice(0, LIMIT)}\n… (file truncated)` : text);
-const lockFor = (ws, text) => (text.length > LIMIT ? LOCKS.cut : ws.on && text.length > REMOTE_EDIT_LIMIT ? LOCKS.far : null);
 
 const HINTS = [
   ["Command palette", "app.palette"],
@@ -88,8 +126,6 @@ function caps(action) {
   return parts.map((p) => names[p.toLowerCase()] ?? p.toUpperCase());
 }
 
-// The diff is laid out in rows of fixed height, so only the ones on screen are drawn.
-const rowHeight = (size) => Math.ceil(size * 1.8), charWidth = (size) => size * 0.64;
 // Text draws a tab as nothing: pad each to the next 4-column stop.
 const untab = (text) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd((s.length - 1) - (s.length - 1) % 4 + 4));
 
@@ -121,8 +157,15 @@ function indentOf(text) {
     if (step) steps.set(step, (steps.get(step) ?? 0) + 1);
     before = width;
   }
-  if (tabbed > spaced) return { tab_size: 4, hard_tabs: true };
-  return { tab_size: [2, 4, 8].reduce((best, n) => ((steps.get(n) ?? 0) > (steps.get(best) ?? 0) ? n : best), 2), hard_tabs: false };
+  if (tabbed > spaced) return { tabSize: 4, hardTabs: true };
+  return { tabSize: [2, 4, 8].reduce((best, n) => ((steps.get(n) ?? 0) > (steps.get(best) ?? 0) ? n : best), 2), hardTabs: false };
+}
+
+// A file's text as the editor holds it: its lines, how they end, and why it can't be edited.
+function parse(ws, text) {
+  const shown = text.length > LIMIT ? text.slice(0, LIMIT) : text, eol = shown.includes("\r\n") ? "\r\n" : "\n", rows = shown.split(/\r?\n/);
+  const lock = text.length > LIMIT ? LOCKS.cut : rows.join(eol) !== shown ? LOCKS.changes : ws.on && text.length > REMOTE_EDIT_LIMIT ? LOCKS.far : null;
+  return { rows, eol, lock };
 }
 
 // What a tab shows now: { ok: true, text } for a file (all of it), { ok: true, lines } for a
@@ -161,24 +204,44 @@ export default class IdeEditor extends View {
   init(_props, cx) {
     this.ws = null;
     this.key = null;
-    this.look = null;
     this.handle = cx.focus_handle();
-    // viewKey -> { kind: "file", key, ws, tab, state, disk, lock, dirty, editedAt, saving,
-    //              conflict, failed, asking, leaving }
-    //   disk: the file as last read or written; lock: why it can't be edited, or null;
-    //   conflict: { disk } when the file changed under unsaved edits (null: it was deleted);
-    //   failed: why the last save didn't happen; asking: the close question is up;
+    // viewKey -> a file's editor, which is edit.js's buffer and more:
+    //   { kind: "code", key, ws, tab, lines, anchor, head, x, undo, redo, serial, closers,
+    //     tabSize, hardTabs, lang, lock, laid,
+    //     eol, guides, scroll, goto, metrics, drawn, doc, sync, held, painted,
+    //     disk, saved, dirty, editedAt, saving, conflict, failed, asking, leaving }
+    //   eol: how its lines end on disk; guides: code.js's; goto: "center" or "near" when the
+    //   cursor has to be scrolled to once drawn; metrics, drawn: the last render's
+    //   { height, gutter, cell, zoom, cols } and row count
+    //   doc: tokenize.mjs's { colors, ui }; sync: { opened, later, tries } once it was told
+    //   of the file: the number of that open, the edits since that it has not answered
+    //   ([{ n, from, drop, add }]), and how often it had to be told again in a row
+    //   held: just opened, not shown until its colors are there (painted: how many lines')
+    //   disk: the file as last read or written; saved: the buffer's state then (stateOf)
+    //   conflict: { disk } when the file changed under unsaved edits (null: it was deleted)
+    //   failed: why the last save didn't happen; asking: the close question is up
     //   leaving: { refocus } when the tab closes as soon as it is saved
-    // or { kind: "diff", key, ws, tab, rows, longest, gutter, text }.
+    // or a diff: { kind: "diff", key, ws, tab, rows, longest, gutter, text }.
     // A file with unsaved edits keeps its view while another workspace is shown.
     this.views = new Map();
     this.problems = new Map(); // viewKey -> why it has no view
     this.loading = new Set();
     this.active = null;
-    this.typing = null; // the view whose editor holds the keyboard
     this.jump = null; // { id, line, column, focus }: a reveal waiting for its file's view
     this.revealed = null;
     this.dueAt = 0;
+    this.cell = null; // the width of one character of the code font, once a ruler is drawn
+    this.wide = 0; // the editor's width
+    this.drag = null; // the view the mouse is selecting in
+    // tokenize.mjs: `link` is set while a task keeps a connection to it up, `socket` while
+    // there is one; `sent`: the writes so far, in order; `asked`: the last message's number
+    this.link = null;
+    this.socket = null;
+    this.sent = Promise.resolve();
+    this.asked = 0;
+    this.colorless = false; // it could not be started: files show at once, in one color
+    this.usedAt = 0;
+    this.warmed = false;
     if (checking()) return;
     loadIcons(cx);
     cx.timer.every(500, (cx) => this.tick(cx));
@@ -189,13 +252,18 @@ export default class IdeEditor extends View {
     return this.views.get(viewKey(this.key, id));
   }
 
+  files() {
+    return [...this.views.values()].filter((view) => view.kind === "code");
+  }
+
   drop(k) {
     const view = this.views.get(k);
     if (!view) return;
     view.gone = true;
-    view.state?.release();
+    view.scroll?.release();
     this.views.delete(k);
-    if (this.typing === view) this.typing = null;
+    if (this.drag === view) this.drag = null;
+    if (view.sync) this.send({ op: "close", doc: k });
   }
 
   enter(ws, key, cx) {
@@ -226,14 +294,17 @@ export default class IdeEditor extends View {
   }
 
   tick(cx) {
-    for (const view of this.views.values()) this.autoSave(view, cx, false);
-    if (!this.ws || window()?.active === false || find(layout(), "ide")?.hidden || Date.now() < this.dueAt) return;
+    const files = this.files();
+    for (const view of files) this.autoSave(view, cx);
+    if (files.length) this.usedAt = Date.now();
+    else if (this.link && Date.now() - this.usedAt > IDLE_MS) this.hang();
+    if (!this.ws || window()?.active === false || find(shownLayout(), "ide")?.hidden || Date.now() < this.dueAt) return;
     this.dueAt = Date.now() + (this.ws.on ? REMOTE_POLL_MS : LOCAL_POLL_MS);
     const tab = readOpen(this.key).tabs.find((had) => had.id === this.active);
     if (tab) this.load(tab, cx);
   }
 
-  // Reads a tab into its view: made the first time, replaced only when the disk differs.
+  // Reads a tab into its view: made the first time, changed only when the disk differs.
   load(tab, cx) {
     const ws = this.ws, key = this.key, k = viewKey(key, tab.id);
     if (!ws || this.loading.has(k) || checking()) return;
@@ -254,17 +325,10 @@ export default class IdeEditor extends View {
           if (view?.text === text) return;
           const rows = diffRows(got.lines.slice(0, MAX_DIFF_LINES));
           this.views.set(k, { kind: "diff", key, ws, tab, text, rows, longest: Math.max(0, ...rows.map((row) => row.text.length)), gutter: String(Math.max(0, ...rows.map((row) => row.number ?? 0))).length });
-        } else if (!view) {
-          const made = this.fill(k, tab, ws, key, got.text);
-          // The keyboard waited on this mod while the file was read.
-          if (tab.id === this.active && this.handle.is_focused()) made.state.focus();
-        } else if (got.text === view.disk) {
-          view.conflict = null; // the disk is back to what was read
-        } else if (view.dirty || view.saving) {
-          view.conflict = { disk: got.text };
-        } else {
-          this.fill(k, tab, ws, key, got.text);
-        }
+        } else if (!view) this.open(k, tab, ws, key, got.text, cx);
+        else if (got.text === view.disk) view.conflict = null; // the disk is back to what was read
+        else if (view.dirty || view.saving) view.conflict = { disk: got.text };
+        else this.refill(view, got.text);
         this.land();
       } catch (e) {
         if (this.ws !== ws || this.views.get(k)?.dirty) return;
@@ -272,63 +336,274 @@ export default class IdeEditor extends View {
         this.problems.set(k, `Cannot read this (too large, unreadable, or its machine is unreachable): ${e}`);
       } finally {
         this.loading.delete(k);
+        // The folder was left and come back to during the read, whose answer was dropped
+        // for it: the next render reads the tab again.
+        if (this.ws !== ws && this.key === key) this.active = null;
         cx.notify();
       }
     });
   }
 
-  // Shows a file as it is on disk (`text`) in its tab's view, keeping the editor, its
-  // cursor and its scroll when it can.
-  fill(k, tab, ws, key, text) {
-    const old = this.views.get(k), lock = lockFor(ws, text);
-    if (old?.kind === "file" && old.lock === lock) {
-      old.disk = text; old.filling = true;
-      old.state.set_value(cut(text));
-      old.filling = false;
-      if (lock || old.state.value() === text) {
-        old.dirty = false; old.conflict = null; old.failed = null;
-        return old;
-      }
-    }
-    const typing = this.typing === old;
-    this.drop(k);
-    const view = { kind: "file", key, ws, tab, disk: text, lock, dirty: false, editedAt: 0, saving: false, conflict: null, failed: null, asking: false, leaving: null };
-    view.state = this.state(view, cut(text), lock !== null);
-    // An editor that hands back other text than it was given would save that other text.
-    if (!lock && view.state.value() !== text) {
-      view.state.release();
-      view.lock = LOCKS.changes;
-      view.state = this.state(view, cut(text), true);
-    }
+  // Makes a file's editor. It shows once its colors are there, or after HOLD_MS without.
+  open(k, tab, ws, key, text, cx) {
+    const { rows, eol, lock } = parse(ws, text), { tabSize, hardTabs } = indentOf(text);
+    const lines = rows.map((row) => plainLine(row, tabSize)), start = { line: 0, col: 0 };
+    const view = {
+      kind: "code", key, ws, tab, lines, anchor: start, head: start, x: null, undo: [], redo: [], serial: 0, closers: [], tabSize, hardTabs, lang: LANG, lock, laid: null,
+      eol, guides: guidesOf(lines, tabSize), scroll: VirtualListScrollHandle.new(), goto: null, metrics: null, drawn: 0, doc: { colors: [], ui: {} }, sync: null, held: !this.colorless, painted: 0,
+      disk: text, saved: 0, dirty: false, editedAt: 0, saving: false, conflict: null, failed: null, asking: false, leaving: null,
+    };
     this.views.set(k, view);
-    if (typing) view.state.focus();
+    this.usedAt = Date.now();
+    if (this.socket) this.tell(view);
+    else this.colors(cx);
+    if (view.held) cx.spawn(async (cx) => { await cx.sleep(HOLD_MS); if (view.held) { view.held = false; cx.notify(); } });
     return view;
   }
 
-  state(view, value, readonly) {
-    const t = theme(), name = base(view.tab.path), ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "txt";
-    const state = EditorState.new({
-      language: LANG[ext] ?? ext, readonly, value, ...indentOf(value),
-      syntax: { keyword: t.ansi5, operator: t.ansi5, string: t.ansi3, "string.escape": t.ansi5, comment: t.dim, function: t.ansi2, type: t.ansi6, number: t.ansi4, constant: t.ansi4, boolean: t.ansi4, variable: t.foreground, punctuation: t.foreground },
+  // Shows what is on disk now in a file's editor: the cursor stays, and so do the lines
+  // that did not change, colors and all.
+  refill(view, text) {
+    const { rows, eol, lock } = parse(view.ws, text), old = view.lines, most = Math.min(old.length, rows.length);
+    let top = 0, end = 0;
+    while (top < most && old[top].raw === rows[top]) top++;
+    while (end < most - top && old[old.length - 1 - end].raw === rows[rows.length - 1 - end]) end++;
+    const made = rows.slice(top, rows.length - end).map((row) => plainLine(row, view.tabSize)), drop = old.length - top - end;
+    old.splice(top, drop, ...made);
+    Object.assign(view, {
+      eol, lock, disk: text, undo: [], redo: [], saved: 0, closers: [], x: null, laid: null, guides: guidesOf(old, view.tabSize),
+      anchor: clamp(view.anchor, old), head: clamp(view.head, old), dirty: false, conflict: null, failed: null, asking: false, leaving: null,
     });
-    state.on("focus", () => { this.typing = view; });
-    state.on("blur", (_e, cx) => {
-      if (this.typing === view) this.typing = null;
-      this.autoSave(view, cx, true);
-    });
-    state.on("change", (_e, cx) => this.edited(view, cx));
-    return state;
+    if (drop || made.length) this.recolor(view, [{ from: top, drop, texts: made.map((line) => line.raw) }]);
   }
 
-  edited(view, cx) {
-    if (view.gone || view.filling || view.lock) return;
-    const dirty = view.state.value() !== view.disk;
-    if (dirty) {
-      view.editedAt = Date.now();
-      view.failed = null;
-      keep(view.key, view.tab.id);
+  // Keeps a connection to tokenize.mjs up, starting it when it isn't running.
+  colors(cx) {
+    if (this.link || checking()) return;
+    const link = (this.link = {});
+    cx.spawn(async (cx) => {
+      while (this.link === link) {
+        if (!this.files().length && Date.now() - this.usedAt > IDLE_MS) { this.link = null; return; }
+        const socket = await this.dial(cx);
+        if (this.link !== link) { socket?.close(); return; }
+        this.colorless = !socket;
+        if (!socket) {
+          for (const view of this.files()) view.held = false;
+          cx.notify();
+          await cx.sleep(RETRY_MS);
+          continue;
+        }
+        this.socket = socket; this.sent = Promise.resolve();
+        this.send({ op: "warm" });
+        for (const view of this.files()) this.tell(view);
+        await this.listen(socket, link, cx).catch(() => {}); // an answer that isn't JSON ends it too
+        if (this.link !== link) return;
+        this.socket = null;
+        socket.close();
+        await cx.sleep(500);
+      }
+    });
+  }
+
+  // Where tokenize.mjs writes its port and token.
+  note() {
+    return `${appHome()}/data/ide-editor/tokenizer.json`;
+  }
+
+  // A connection to tokenize.mjs, or null when it can't be started (no node).
+  async dial(cx) {
+    let started = false;
+    for (let waited = 0; waited < DIAL_MS; waited += 100) {
+      try {
+        const { port, token } = JSON.parse(await fs.readFile(this.note(), "utf8"));
+        const socket = await net.connect("127.0.0.1", port);
+        // It greets first: whatever else has that port now is not sent the token.
+        const greeting = await Promise.race([socket.read(), cx.sleep(GREET_MS).then(() => null)]);
+        if (greeting && Buffer.from(greeting).toString("utf8") === HELLO) {
+          await socket.write(`${JSON.stringify({ token })}\n`);
+          return socket;
+        }
+        socket.close();
+      } catch {
+        // Not running, or its note is from one that is gone: start it, and look again.
+      }
+      if (!started) {
+        started = true;
+        await fs.unlink(this.note()).catch(() => {}); // a note nothing answers at would turn the new one away
+        try {
+          await exec("sh", ["-c", 'node "$1" --serve "$2" >/dev/null 2>&1 &', "ide-editor", `${appHome()}/mods/ide-editor/tokenize.mjs`, this.note()]);
+        } catch {
+          return null;
+        }
+      }
+      await cx.sleep(100);
     }
-    if (dirty !== view.dirty) { view.dirty = dirty; cx.notify(); }
+    return null;
+  }
+
+  // Lets the connection go; tokenize.mjs leaves by itself a minute later.
+  hang() {
+    const socket = this.socket;
+    this.link = null; this.socket = null;
+    socket?.close();
+  }
+
+  // Reads tokenize.mjs's answers, a line of JSON each, until the connection ends.
+  async listen(socket, link, cx) {
+    let parts = [];
+    for (;;) {
+      const chunk = await socket.read();
+      if (!chunk || this.link !== link) return;
+      let from = 0;
+      for (let at; (at = chunk.indexOf(10, from)) >= 0; from = at + 1) {
+        parts.push(chunk.subarray(from, at));
+        const all = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
+        let filled = 0;
+        for (const part of parts) { all.set(part, filled); filled += part.length; }
+        parts = [];
+        this.answer(JSON.parse(Buffer.from(all).toString("utf8")));
+      }
+      if (from < chunk.length) parts.push(chunk.subarray(from));
+      cx.notify();
+    }
+  }
+
+  send(message) {
+    const socket = this.socket, data = `${JSON.stringify(message)}\n`;
+    if (!socket) return;
+    // A write that fails ends the connection: colors() opens the next and tells it everything.
+    this.sent = this.sent.then(() => socket.write(data)).catch(() => { if (this.socket === socket) socket.close(); });
+  }
+
+  // Tells tokenize.mjs of a file as it is now.
+  tell(view) {
+    const n = ++this.asked;
+    view.sync = { opened: n, later: [], tries: (view.sync?.tries ?? -1) + 1 };
+    this.send({ op: "open", doc: viewKey(view.key, view.tab.id), n, name: `${view.ws.root}/${view.tab.path}`, text: view.lines.map((line) => line.raw).join("\n") });
+  }
+
+  // Tells it of edits (edit.js's splices), which it answers with the lines' new colors.
+  recolor(view, splices) {
+    if (!this.socket || !view.sync) return;
+    splices.forEach((splice, i) => {
+      const n = ++this.asked, last = i === splices.length - 1;
+      view.sync.later.push({ n, from: splice.from, drop: splice.drop, add: splice.texts.length });
+      this.send({ op: "edit", doc: viewKey(view.key, view.tab.id), n, from: splice.from, drop: splice.drop, lines: splice.texts, ...(last ? { count: view.lines.length } : {}) });
+    });
+  }
+
+  // Colors from tokenize.mjs, for the lines as they were at message `n`: edits made since
+  // have moved them, and the ones an edit replaced are left for that edit's own answer.
+  answer(m) {
+    const view = this.views.get(m.doc);
+    if (view?.kind !== "code" || !view.sync || m.n < view.sync.opened) return;
+    const again = () => { if (view.sync.tries < RESYNCS) this.tell(view); else view.held = false; };
+    if (m.lost) return again();
+    if (m.problem || !Array.isArray(m.lines)) { view.held = false; return; }
+    const later = (view.sync.later = view.sync.later.filter((edit) => edit.n > m.n));
+    if (m.all) {
+      view.doc = { colors: m.colors ?? [], ui: m.ui ?? {} };
+      view.lang = langOf(m.config);
+    }
+    for (let i = 0; i < m.lines.length; i++) {
+      const at = shifted(m.first + i, later);
+      if (at === null) continue;
+      const line = lineOf(m.lines[i], view.tabSize);
+      if (view.lines[at]?.raw !== line.raw) return again(); // out of step: start over
+      view.lines[at] = line;
+    }
+    view.sync.tries = 0;
+    if (m.n === view.sync.opened) view.painted = Math.max(view.painted, m.first + m.lines.length);
+    if (view.painted >= Math.min(view.lines.length, view.head.line + AHEAD)) view.held = false;
+  }
+
+  // The sizes a file's editor is drawn with, and its lines cut into rows to fit them.
+  lay(view) {
+    const { size, height, cell } = this.font(), zoom = settings().zoom ?? 1;
+    const gutter = Math.ceil((Math.max(2, String(view.lines.length).length) + 3) * cell);
+    const cols = this.wide ? Math.floor((this.wide - gutter - 16) / cell) : COLS_UNMEASURED;
+    if (view.laid?.cols !== cols) view.laid = { cols, ...layout(view.lines, cols) };
+    view.metrics = { height, gutter, cell, zoom, cols };
+    return view.metrics;
+  }
+
+  // The font code is drawn in: "editor.fontFamily", "editor.fontSize" and "editor.lineHeight"
+  // as shared "ide.settings" carries them, VS Code's own until it does. `cell` is the width
+  // of one character: measured once a ruler is drawn, a guess before.
+  font() {
+    const found = shared("ide.settings"), set = found?.key === this.key ? found : FONT;
+    const size = set.fontSize ?? FONT.fontSize;
+    return { family: set.fontFamily ?? FONT.fontFamily, size, height: set.lineHeight ?? FONT.lineHeight, cell: this.cell ?? size * 0.6 };
+  }
+
+  // Scrolls so the cursor shows, by as little as it takes (which is what the list's "top"
+  // does). A row the list has not been drawn with yet waits for the next render.
+  seek(view) {
+    const m = this.lay(view), row = rowOf(view.laid, view.lines, view.head);
+    const top = row * m.height, seen = Math.abs(view.scroll.offset().y), tall = view.scroll.viewport_size().height;
+    if (tall > 0 && top >= seen && top + m.height <= seen + tall) return;
+    if (row < view.drawn) view.scroll.scroll_to_item(row, "top");
+    else view.goto = "near";
+  }
+
+  // Runs one of the editor's commands (edit.js's, by name). False when it isn't one.
+  perform(view, name, cx, text) {
+    let arg = text;
+    if (name === "collapse") { view.anchor = view.head; return true; }
+    if (name === "paste") arg = cx.read_from_clipboard();
+    if (name.endsWith("page-up") || name.endsWith("page-down")) arg = Math.floor(view.scroll.viewport_size().height / (view.metrics?.height ?? 20)) - 1;
+    this.lay(view); // up and down go by the rows as they are drawn
+    const out = act(view, name, arg);
+    if (!out) return false;
+    if (out.clip !== null) cx.write_to_clipboard(out.clip);
+    if (out.splices.length) {
+      view.guides = guidesOf(view.lines, view.tabSize);
+      view.laid = null;
+      view.dirty = stateOf(view) !== view.saved;
+      if (view.dirty) { view.editedAt = Date.now(); view.failed = null; keep(view.key, view.tab.id); }
+      this.recolor(view, out.splices);
+    }
+    this.seek(view);
+    return true;
+  }
+
+  // The position under the mouse in a file's editor, or null before its first frame.
+  under(view, e) {
+    const m = view.metrics, at = e.local_position;
+    if (!m || !at || !view.laid) return null;
+    const y = at.y / m.zoom + Math.abs(view.scroll.offset().y), x = (at.x / m.zoom - m.gutter) / m.cell;
+    return hit(view.laid, view.lines, Math.floor(y / m.height), x);
+  }
+
+  // A click puts the cursor, a second one takes the word, a third the line; shift extends.
+  press(view, e, cx) {
+    this.handle.focus();
+    const pos = this.under(view, e);
+    // A press on the scrollbar, which lies over the right edge, is the scrollbar's.
+    if (!pos || e.local_position.x / view.metrics.zoom > this.wide - SCROLLBAR) return;
+    seal(view);
+    view.closers = []; view.x = null;
+    if (e.click_count === 2) [view.anchor, view.head] = wordAt(view.lines, pos);
+    else if (e.click_count > 2) {
+      view.anchor = { line: pos.line, col: 0 };
+      view.head = pos.line < view.lines.length - 1 ? { line: pos.line + 1, col: 0 } : { line: pos.line, col: view.lines[pos.line].raw.length };
+    } else {
+      view.head = pos;
+      if (!e.modifiers.shift) view.anchor = pos;
+      this.drag = view;
+    }
+    cx.notify();
+  }
+
+  // The window's mouse moves, while the button that started a selection is still down.
+  pull(view, e, cx) {
+    if (this.drag !== view) return;
+    if (e.pressed_button !== "left") { this.drag = null; return; }
+    const pos = this.under(view, e);
+    if (!pos || same(pos, view.head)) return;
+    view.head = pos;
+    this.seek(view);
+    cx.notify();
   }
 
   // "files.autoSave" for a view's workspace; off while its settings aren't the ones published.
@@ -337,11 +612,12 @@ export default class IdeEditor extends View {
     return found?.key === view.key ? found : { autoSave: "off", autoSaveDelay: 1000 };
   }
 
-  autoSave(view, cx, blurred) {
-    if (view.kind !== "file" || !view.dirty || view.saving || view.conflict || view.failed || view.asking) return;
+  autoSave(view, cx) {
+    if (!view.dirty || view.saving || view.conflict || view.failed || view.asking) return;
     const { autoSave, autoSaveDelay } = this.auto(view);
+    const here = this.handle.is_focused() && view.key === this.key && view.tab.id === this.active;
     const due = autoSave === "afterDelay" ? Date.now() - view.editedAt >= autoSaveDelay
-      : autoSave === "onFocusChange" ? blurred || this.typing !== view
+      : autoSave === "onFocusChange" ? !here
       : autoSave === "onWindowChange" ? window()?.active === false
       : false;
     if (due) this.save(view, cx, false);
@@ -349,16 +625,17 @@ export default class IdeEditor extends View {
 
   // `overwrite`: the disk version of a conflict is replaced with the editor's.
   save(view, cx, overwrite) {
-    if (view.kind !== "file" || view.lock || view.saving || !view.dirty) return;
+    if (view.kind !== "code" || view.lock || view.saving || !view.dirty) return;
     if (view.conflict && !overwrite) return;
-    const text = view.state.value(), expected = view.conflict ? view.conflict.disk : view.disk;
+    seal(view);
+    const text = view.lines.map((line) => line.raw).join(view.eol), state = stateOf(view), expected = view.conflict ? view.conflict.disk : view.disk;
     const path = `${view.ws.root}/${view.tab.path}`;
     view.saving = true; view.failed = null;
     cx.spawn(async (cx) => {
       try {
         await write(path, text, expected, view.ws.on);
-        view.disk = text; view.conflict = null;
-        if (!view.gone) view.dirty = view.state.value() !== text; // typed on while it was written
+        view.disk = text; view.conflict = null; view.saved = state;
+        view.dirty = stateOf(view) !== state; // typed on while it was written
         if (view.leaving && !view.dirty && view.key === this.key) this.close(view.tab.id, view.leaving.refocus, cx);
       } catch (e) {
         view.leaving = null;
@@ -376,30 +653,24 @@ export default class IdeEditor extends View {
   // Drops the edits for what is on disk now.
   useDisk(view, cx) {
     const k = viewKey(view.key, view.tab.id), disk = view.conflict?.disk;
-    view.dirty = false; view.asking = false; view.leaving = null;
-    if (disk === null) { this.drop(k); this.problems.set(k, GONE); }
-    else if (disk !== undefined) this.fill(k, view.tab, view.ws, view.key, disk);
+    view.asking = false; view.leaving = null;
+    if (disk === null) { view.dirty = false; this.drop(k); this.problems.set(k, GONE); }
+    else if (disk !== undefined) this.refill(view, disk);
     cx.notify();
   }
 
   // Finishes a pending reveal once its file is in a view: the cursor, then the keyboard.
   land() {
     const view = this.jump && this.view(this.jump.id);
-    if (view?.kind !== "file") return;
-    const { line, column, focus } = this.jump, text = view.state.value();
+    if (view?.kind !== "code") return;
+    const { line, column, focus } = this.jump;
     this.jump = null;
     if (line !== null) {
-      let offset = 0;
-      for (let n = 1; n < line; n++) {
-        const next = text.indexOf("\n", offset);
-        if (next < 0) break;
-        offset = next + 1;
-      }
-      const end = text.indexOf("\n", offset);
-      offset = Math.min(offset + Math.max(0, column - 1), end < 0 ? text.length : end);
-      view.state.set_selected_range({ start: offset, end: offset });
+      view.anchor = view.head = clamp({ line: line - 1, col: column - 1 }, view.lines);
+      view.x = null; view.goto = "center";
+      seal(view);
     }
-    if (focus) view.state.focus();
+    if (focus) this.handle.focus();
   }
 
   reveal({ path, line = null, column = 1, keep: stays = true, focus = true }) {
@@ -415,23 +686,16 @@ export default class IdeEditor extends View {
     this.land();
   }
 
-  // A file's editor takes the keyboard itself; a diff, or a file still loading, leaves it on the mod.
-  focusTab(id) {
-    const view = this.view(id);
-    if (view?.kind === "file") view.state.focus();
-    else this.handle.focus();
-  }
-
   show(id) {
     setOpen(this.key, { ...readOpen(this.key), active: id });
-    this.focusTab(id);
+    this.handle.focus();
   }
 
-  // `refocus`: the keyboard was here, so it follows to the next tab, or leaves with the last one.
+  // `refocus`: the keyboard was here, so it stays for the next tab, or leaves with the last one.
   close(id, refocus, cx) {
     const open = readOpen(this.key), at = open.tabs.findIndex((tab) => tab.id === id), view = this.view(id);
     if (at < 0) return;
-    if (view?.kind === "file" && view.dirty) {
+    if (view?.dirty) {
       // With autosave the edits are written on the way out; without it, or when the save
       // already needs an answer, the tab shows and asks.
       if (this.auto(view).autoSave !== "off" && !view.conflict && !view.failed) {
@@ -449,18 +713,33 @@ export default class IdeEditor extends View {
     this.drop(viewKey(this.key, id));
     setOpen(this.key, { tabs, active });
     if (!refocus) return;
-    if (active) this.focusTab(active);
+    if (active) this.handle.focus();
     else run("pane.go", { direction: "left" });
   }
 
   command(name, cx) {
     if (!this.key) return;
     const open = readOpen(this.key), at = open.tabs.findIndex((tab) => tab.id === open.active);
-    const view = open.active ? this.view(open.active) : null;
-    if (name === "focus") this.focusTab(open.active);
+    const view = open.active ? this.view(open.active) : null, colon = name.indexOf(":");
+    if (name === "focus") this.handle.focus();
     else if (name === "save" && view) this.save(view, cx, false);
-    else if (name === "close" && open.active) this.close(open.active, this.handle.is_focused() || this.typing !== null, cx);
+    else if (name === "close" && open.active) this.close(open.active, this.handle.is_focused(), cx);
     else if ((name === "next" || name === "prev") && open.tabs.length > 1) this.show(open.tabs[(at + (name === "next" ? 1 : open.tabs.length - 1)) % open.tabs.length].id);
+    else if (view?.kind === "code" && colon > 0) this.perform(view, name.slice(0, colon), cx, name.slice(colon + 1));
+    else if (view?.kind === "code") this.perform(view, name, cx);
+  }
+
+  // A key, while the editor has the keyboard: one of KEYS, or a character to type.
+  typed(e, cx) {
+    const view = this.key && this.active ? this.view(this.active) : null, m = e.modifiers;
+    if (view?.kind !== "code" || view.held) return;
+    const chord = `${m.control ? "ctrl-" : ""}${m.alt ? "alt-" : ""}${m.platform ? "cmd-" : ""}${m.shift ? "shift-" : ""}${e.key}`;
+    const types = !m.control && !m.platform && e.key_char !== undefined && e.key_char >= " ";
+    const name = KEYS[chord] ?? (types ? "insert" : null);
+    if (!name) return;
+    this.perform(view, name, cx, name === "insert" ? e.key_char : undefined);
+    cx.stop_propagation();
+    cx.notify();
   }
 
   tab(tab, open, t) {
@@ -479,8 +758,8 @@ export default class IdeEditor extends View {
       .child(FileIcon(tab.path, { size: 15 }))
       .child(div().max_w(220).truncate().when(Boolean(tab.preview), (el) => el.italic()).child(name))
       // Two open files with one name: say which folder each is in.
-      .when(twin, (el) => el.child(div().max_w(160).truncate().text_size(11).text_color(t.dim).child(tab.path.split("/").slice(-2, -1)[0] ?? "/")))
-      .when(tab.kind === "diff", (el) => el.child(div().flex_none().text_size(11).text_color(t.ansi3).child("diff")))
+      .when(twin, (el) => el.child(div().max_w(160).truncate().text_size(12).text_color(t.dim).child(tab.path.split("/").slice(-2, -1)[0] ?? "/")))
+      .when(tab.kind === "diff", (el) => el.child(div().flex_none().text_size(12).text_color(t.ansi3).child("diff")))
       .child(div().id(`close-${tab.id}`).size(18).flex_none().flex().items_center().justify_center().rounded(4).text_color(t.dim)
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_mouse_down("left", stop)
@@ -492,7 +771,7 @@ export default class IdeEditor extends View {
   crumbs(tab, t) {
     const parts = tab.kind === "diff" ? ["Changes", base(tab.repo), ...tab.path.split("/")] : tab.path.split("/");
     const last = parts.length - 1;
-    return h_flex().h(24).flex_none().min_w(0).px(12).gap(4).items_center().overflow_hidden().text_size(11.5).text_color(t.dim)
+    return h_flex().h(22).flex_none().min_w(0).px(12).gap(4).items_center().overflow_hidden().text_color(t.dim)
       .children(parts.flatMap((part, i) => [
         ...(i ? [svg("mods/workspace-chrome/chevron-right.svg").size(10).flex_none()] : []),
         ...(i === last ? [FileIcon(tab.path, { size: 14 })] : []),
@@ -506,7 +785,7 @@ export default class IdeEditor extends View {
       .bg(t.raised).text_color(t.foreground).hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { act(cx); cx.notify(); })
       .child(label);
-    const bar = (color, text, buttons) => h_flex().flex_none().min_h(30).px(12).gap(8).items_center().text_size(12).bg(t.chrome).border_b(1).border_color(t.border)
+    const bar = (color, text, buttons) => h_flex().flex_none().min_h(30).px(12).gap(8).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .child(div().flex_1().min_w(0).truncate().text_color(color).child(text))
       .children(buttons);
     if (view.asking) {
@@ -528,8 +807,9 @@ export default class IdeEditor extends View {
     return null;
   }
 
-  diff(tab, view, t, font) {
-    const size = font.font_size, height = rowHeight(size), gutter = Math.ceil(Math.max(4, view.gutter) * charWidth(size)) + 2;
+  // A diff, in the editor's font and rows of its line height, so only the ones on screen are drawn.
+  diff(tab, view, t) {
+    const { family, size, height, cell } = this.font(), gutter = Math.ceil(Math.max(4, view.gutter) * cell) + 2;
     const row = ({ kind, number, text }) => kind === "@"
       ? div().w_full().px(12).h(height).flex_none().truncate().bg(t.raised).text_color(t.dim).child(text)
       : h_flex().w_full().h(height).flex_none().gap(10)
@@ -537,11 +817,71 @@ export default class IdeEditor extends View {
         .child(div().w(gutter).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
         .child(div().flex_1().min_w(0).truncate().child(text));
     const list = `ide-diff-${tab.id}`;
-    return div().flex_1().min_h(0).relative().font_family(font.font_family ?? "JetBrains Mono").text_size(size)
+    return div().flex_1().min_h(0).relative().font_family(family).text_size(size)
       .child(div().id(`${list}-x`).size_full().overflow_x_scrollbar()
-        .child(div().w_full().min_w(Math.max(300, view.longest * charWidth(size) + gutter + 20)).h_full()
+        .child(div().w_full().min_w(Math.max(300, view.longest * cell + gutter + 20)).h_full()
           .child(v_virtual_list(list, view.rows.length, height, (i) => String(i), (range) => view.rows.slice(range.start, range.end).map(row)).size_full())))
       .child(Scrollbar.vertical(list).viewport_from_layout().absolute().inset_0());
+  }
+
+  // A file's editor: rows of colored text, one element per run of one color, with line
+  // numbers, indent guides, the selection and the cursor. Everything is placed by the width
+  // of one character, which a hidden ruler measures.
+  code(tab, view, t, cx) {
+    const { height, gutter, cell, zoom } = this.lay(view), { lines, guides, tabSize } = view, { colors, ui } = view.doc, { rows } = view.laid;
+    const { family, size } = this.font();
+    view.drawn = rows.length;
+    if (view.goto) {
+      const how = view.goto;
+      view.goto = null;
+      // The list takes a scroll request between frames, not inside this one.
+      cx.spawn(async (cx) => {
+        if (view.gone || !view.laid) return;
+        view.scroll.scroll_to_item(rowOf(view.laid, view.lines, view.head), how === "center" ? "center" : "top");
+        cx.notify();
+      });
+    }
+    const [from, to] = ordered(view.anchor, view.head), selecting = !same(from, to), focused = this.handle.is_focused();
+    const cursor = rowOf(view.laid, lines, view.head), caret = colOf(lines[view.head.line], view.head.col);
+    const fromCol = colOf(lines[from.line], from.col), toCol = colOf(lines[to.line], to.col);
+    const left = (r, col) => gutter + (col - r.start + r.pad) * cell;
+    const piece = ({ text, color, style }) => {
+      let el = div().flex_none().h_full().flex().items_center().whitespace_nowrap().text_color(colors[color] ?? t.foreground).child(text);
+      if (style & 1) el = el.italic();
+      if (style & 2) el = el.font_bold();
+      if (style & 4) el = el.underline();
+      if (style & 8) el = el.line_through();
+      return el;
+    };
+    const row = (r, at) => {
+      const line = lines[r.line], current = r.line === view.head.line;
+      let el = h_flex().w_full().h(height).flex_none().relative();
+      if (current && !selecting && ui.lineHighlight) el = el.bg(ui.lineHighlight);
+      if (selecting && r.line >= from.line && r.line <= to.line) {
+        // A selected line end shows as one more cell.
+        const a = Math.max(r.start, r.line === from.line ? fromCol : 0), z = r.line === to.line ? Math.min(r.end, toCol) : r.end + (r.end === line.shown.length ? 1 : 0);
+        if (z > a) el = el.child(div().absolute().top(0).bottom(0).left(left(r, a)).w((z - a) * cell).bg(ui.selection ?? t.selection));
+      }
+      el = el.child(div().w(gutter).flex_none().h_full().flex().items_center().justify_end().pr(Math.round(cell * 1.5))
+        .text_color(current ? ui.lineNumberActive ?? t.foreground : ui.lineNumber ?? t.dim).child(r.start ? "" : String(r.line + 1)));
+      if (r.pad > 0) el = el.child(div().w(r.pad * cell).flex_none());
+      el = el.children(pieces(line, r).map(piece));
+      // A wrapped row keeps the guides its indentation reaches.
+      const bars = r.start ? Math.min(guides[r.line], Math.ceil(r.pad / tabSize)) : guides[r.line];
+      for (let level = 0; level < bars; level++) el = el.child(div().absolute().top(0).bottom(0).left(gutter + level * tabSize * cell).w(1).bg(ui.guide ?? t.border));
+      if (focused && at === cursor) el = el.child(div().absolute().top(2).bottom(2).left(left(r, caret)).w(2).bg(ui.cursor ?? t.foreground));
+      return el;
+    };
+    const list = `ide-code-${tab.id}`;
+    return div().id(`${list}-area`).flex_1().min_h(0).relative().cursor_text().font_family(family).text_size(size)
+      .on_size_change((box, cx) => { if (Math.abs(box.width / zoom - this.wide) >= 1) { this.wide = box.width / zoom; cx.notify(); } })
+      .on_mouse_down("left", (e, cx) => this.press(view, e, cx))
+      .on_window_mouse_move((e, cx) => this.pull(view, e, cx))
+      .on_mouse_up("left", () => { this.drag = null; })
+      .child(v_virtual_list(list, rows.length, height, (i) => String(i), (range) => rows.slice(range.start, range.end).map((r, n) => row(r, range.start + n))).track_scroll(view.scroll).size_full())
+      .child(Scrollbar.vertical(list).viewport_from_layout().absolute().inset_0())
+      .child(div().id("ide-code-ruler").absolute().top(0).left(0).invisible().whitespace_nowrap().child("0".repeat(RULER))
+        .on_size_change((box, cx) => { const wide = box.width / zoom / RULER; if (wide > 0 && Math.abs(wide - (this.cell ?? 0)) > 0.01) { this.cell = wide; cx.notify(); } }));
   }
 
   welcome(t, ws) {
@@ -558,20 +898,18 @@ export default class IdeEditor extends View {
   }
 
   render(cx) {
-    const t = theme(), font = settings();
+    const t = theme();
     const ws = shared("ide.workspace") ?? null, key = ws ? workspaceKey(ws) : null;
     if (key !== this.key) this.enter(ws, key, cx);
+    // tokenize.mjs takes a moment to start: have it up before the first file is opened.
+    if (ws && !this.warmed) { this.warmed = true; this.usedAt = Date.now(); this.colors(cx); }
     const open = key ? readOpen(key) : { tabs: [], active: null };
-    // Syntax colors are fixed when a view is made: after a theme change every view without
-    // unsaved edits is made again. So is one whose tab is gone, or whose workspace isn't shown.
-    const look = `${t.background}${t.foreground}${t.ansi5}`, restyled = look !== this.look;
-    this.look = look;
+    // A view whose tab is gone, or whose workspace isn't shown, goes unless it has unsaved edits.
     for (const [k, view] of this.views) {
       const shown = view.key === key && open.tabs.some((tab) => tab.id === view.tab.id);
-      if ((restyled || !shown) && !view.dirty && !view.saving) this.drop(k);
+      if (!shown && !view.dirty && !view.saving) this.drop(k);
     }
     for (const k of this.problems.keys()) if (!open.tabs.some((tab) => viewKey(key, tab.id) === k)) this.problems.delete(k);
-    if (restyled) this.active = null;
 
     const reveal = shared("ide.reveal");
     if (key && reveal?.key === key && reveal.at !== this.revealed && Date.now() - reveal.at < REVEAL_FRESH_MS) {
@@ -586,19 +924,20 @@ export default class IdeEditor extends View {
       this.active = open.active;
       if (tab) this.load(tab, cx);
     }
-    const root = v_flex().id("ide-editor").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(12.5)
+    const root = v_flex().id("ide-editor").size_full().min_h(0).bg(t.background).text_color(t.foreground).font_family(UI_FONT).text_size(13)
       .border_1().border_color(t.background).focus((s) => s.border_color(t.accent))
-      .track_focus(this.handle);
+      .track_focus(this.handle)
+      .on_key_down((e, cx) => this.typed(e, cx));
     if (!tab) return root.on_mouse_down("left", () => this.handle.focus()).child(this.welcome(t, ws));
     const view = this.view(tab.id), problem = this.problems.get(viewKey(key, tab.id));
-    const notice = view?.kind === "file" ? this.notice(view, t) : null;
+    const notice = view?.kind === "code" ? this.notice(view, t) : null;
     return root
-      .child(h_flex().id("ide-editor-tabs").h(34).flex_none().min_w(0).bg(t.chrome).border_b(1).border_color(t.border).overflow_x_scroll()
+      .child(h_flex().id("ide-editor-tabs").h(35).flex_none().min_w(0).bg(t.chrome).border_b(1).border_color(t.border).overflow_x_scroll()
         .children(open.tabs.map((had) => this.tab(had, open, t))))
       .child(this.crumbs(tab, t))
       .when(Boolean(notice), (el) => el.child(notice))
-      .child(view?.kind === "file" ? Editor.new(view.state).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
-        : view?.kind === "diff" ? this.diff(tab, view, t, font)
-        : div().flex_1().min_h(0).p(12).text_size(13).text_color(problem ? t.ansi1 : t.dim).child(problem ?? "Loading…"));
+      .child(view?.kind === "code" ? (view.held ? div().flex_1().min_h(0) : this.code(tab, view, t, cx))
+        : view?.kind === "diff" ? this.diff(tab, view, t)
+        : div().flex_1().min_h(0).p(12).text_color(problem ? t.ansi1 : t.dim).child(problem ?? (ws.on ? "Loading…" : "")));
   }
 }

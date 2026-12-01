@@ -198,7 +198,10 @@
     "ctrl-tab": "ide-editor.next",
     "ctrl-shift-tab": "ide-editor.prev",
     "cmd-shift-]": "ide-editor.next",
-    "cmd-shift-[": "ide-editor.prev"
+    "cmd-shift-[": "ide-editor.prev",
+    "cmd-/": "ide-editor.comment",
+    "cmd-]": "ide-editor.indent",
+    "cmd-[": "ide-editor.outdent"
   },
   "terminal": {
     "cmd-f": "terminal.search",
