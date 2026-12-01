@@ -9,10 +9,11 @@
 // Commands: "focus", "problems", "ports" (show that tab), "check" (run the checks).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { exec, readTextFile, theme, settings, home, window, layout, shared, setShared, nextCommand, run, checking } from "herdr";
+import { exec, readTextFile, theme, home, window, layout, shared, setShared, nextCommand, run, checking } from "herdr";
 import { CHECK_FILES, checksFrom, parseFolders, parsePorts, parseProblems, placeOf } from "./core.js";
 import { loadIcons, FileIcon } from "./icons.js";
 
+const UI_FONT = ".SystemUIFont"; // the system's interface font, which is VS Code's
 const MAX_PROBLEMS = 500; // listed per check
 const NOTE_LINES = 6; // of a failed check's output, when no problem could be read from it
 const CHECK_TIMEOUT_MS = 600000; // the longest a program may run
@@ -246,33 +247,33 @@ export default class IdePanel extends View {
       return v_flex().flex_none()
         .child(pick(el.h(26).pl(12), false)
           .child(div().flex_none().font_semibold().child(run.check.label))
-          .child(div().flex_none().text_size(11).text_color(t.dim).child(run.check.dir || base(ws.root)))
-          .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(color).child(state)))
-        .when(Boolean(run.note), (el) => el.children((run.note ?? []).map((line, i) => div().pl(28).pr(12).truncate().text_size(11).text_color(i ? t.dim : t.ansi3).child(line))));
+          .child(div().flex_none().text_size(12).text_color(t.dim).child(run.check.dir || base(ws.root)))
+          .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(color).child(state)))
+        .when(Boolean(run.note), (el) => el.children((run.note ?? []).map((line, i) => div().pl(28).pr(12).truncate().text_size(12).text_color(i ? t.dim : t.ansi3).child(line))));
     }
     if (row.problems) {
       const path = row.problems[0].path, parts = row.file.split("/"), name = parts.pop();
       return pick(el.pl(22), Boolean(path)).when(!path, (el) => el.tooltip("This path matches no single file in the folder, so it can't be opened"))
         .child(FileIcon(row.file))
         .child(div().flex_none().max_w(260).truncate().text_color(path ? t.foreground : t.muted).child(name))
-        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(parts.join("/")))
-        .child(div().flex_none().px(5).rounded(8).bg(t.raised).text_size(10.5).text_color(t.muted).child(String(row.problems.length)));
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(parts.join("/")))
+        .child(div().flex_none().px(5).rounded(8).bg(t.raised).text_size(11).text_color(t.muted).child(String(row.problems.length)));
     }
     if (row.problem) {
       const { problem } = row;
       return pick(el.pl(44), Boolean(problem.path))
         .child(div().size(7).flex_none().rounded(4).bg(problem.severity === "warning" ? t.ansi3 : t.ansi1))
         .child(div().flex_1().min_w(0).truncate().child(problem.message))
-        .child(div().flex_none().text_size(11).text_color(t.dim).child(`[Ln ${problem.line}, Col ${problem.column}]`));
+        .child(div().flex_none().text_size(12).text_color(t.dim).child(`[Ln ${problem.line}, Col ${problem.column}]`));
     }
-    const { port } = row, mono = settings().font_family;
+    const { port } = row;
     const folder = port.folder === null ? "" : port.here ? `./${port.folder.slice(ws.root.length + 1)}` : port.folder.startsWith(`${home()}/`) ? `~${port.folder.slice(home().length)}` : port.folder;
     return pick(el.h(24).pl(12).gap(12), !ws.on).when(!ws.on, (el) => el.tooltip(`Open http://localhost:${port.port}`))
-      .child(div().w(52).flex_none().font_family(mono).text_color(port.here ? t.accent : t.muted).child(String(port.port)))
+      .child(div().w(52).flex_none().text_color(port.here ? t.accent : t.muted).child(String(port.port)))
       .child(div().w(150).flex_none().truncate().text_color(port.here ? t.foreground : t.muted).child(port.command ?? "another user's program"))
-      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(folder))
-      .child(div().flex_none().text_size(11).text_color(t.dim).child(port.hosts.join(", ")))
-      .when(port.pid !== null, (el) => el.child(div().w(70).flex_none().text_right().text_size(11).text_color(t.dim).child(`pid ${port.pid}`)));
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(folder))
+      .child(div().flex_none().text_size(12).text_color(t.dim).child(port.hosts.join(", ")))
+      .when(port.pid !== null, (el) => el.child(div().w(70).flex_none().text_right().text_size(12).text_color(t.dim).child(`pid ${port.pid}`)));
   }
 
   // What to say in place of rows, or null.
@@ -295,17 +296,17 @@ export default class IdePanel extends View {
     const problems = (result?.runs ?? []).reduce((sum, run) => sum + run.problems.length + run.more, 0);
     const here = (this.ports ?? []).filter((port) => port.here).length;
     const running = result?.runs.find((run) => run.state === "running");
-    const tab = (id, label, count) => h_flex().id(`tab-${id}`).h_full().px(10).gap(6).items_center().cursor_pointer().text_size(11.5)
+    const tab = (id, label, count) => h_flex().id(`tab-${id}`).h_full().px(10).gap(6).items_center().cursor_pointer().text_size(12)
       .border_b(1).border_color(this.shown === id ? t.foreground : t.background)
       .text_color(this.shown === id ? t.foreground : t.dim).hover((s) => s.text_color(t.foreground))
       .on_click((_e, cx) => { this.show(id, cx); cx.notify(); })
       .child(label)
-      .when(count > 0, (el) => el.child(div().flex_none().px(5).rounded(8).bg(t.accent).text_size(10.5).text_color(t.accent_foreground).child(String(count))));
+      .when(count > 0, (el) => el.child(div().flex_none().px(5).rounded(8).bg(t.accent).text_size(11).text_color(t.accent_foreground).child(String(count))));
     const button = (id, tip, action, child) => h_flex().id(id).h(22).px(6).gap(5).flex_none().items_center().rounded(5).cursor_pointer()
-      .text_size(11.5).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip)
+      .text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip)
       .on_click((_e, cx) => { action(cx); cx.notify(); })
       .children(child);
-    return v_flex().id("ide-panel").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(12.5)
+    return v_flex().id("ide-panel").size_full().min_h(0).bg(t.background).text_color(t.foreground).font_family(UI_FONT).text_size(13)
       .border_1().border_color(t.background).focus((s) => s.border_color(t.accent))
       .track_focus(this.handle)
       .on_key_down((e, cx) => this.key(e, cx))
@@ -315,7 +316,7 @@ export default class IdePanel extends View {
         .child(tab("ports", "Ports", here))
         .child(div().flex_1())
         .when(this.shown === "problems" && Boolean(result?.checks?.length), (el) => el.child(result.running
-          ? div().flex_none().px(6).text_size(11.5).text_color(t.dim).child(running ? `Running ${running.check.label}…` : "Looking for checks…")
+          ? div().flex_none().px(6).text_size(12).text_color(t.dim).child(running ? `Running ${running.check.label}…` : "Looking for checks…")
           : button("run-checks", "Run this folder's typecheck, lint and vet", (cx) => this.check(cx), [svg("mods/workspace-chrome/circle-check.svg").size(13), div().child(result.runs.length ? "Run again" : "Run checks")])))
         .child(button("close-panel", "Hide the panel", () => run("layout.hide", { id: "panel" }), [svg("mods/pane/close.svg").size(11)])))
       .child(v_flex().id("ide-panel-rows").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).pb(8)

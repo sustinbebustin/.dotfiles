@@ -2,7 +2,7 @@
 // It is the one IDE mod that is always on screen, so it also decides what the others show
 // and publishes it as shared state they only read:
 //   "ide.workspace": { root, on }   the IDE's folder (on: its machine, null here)
-//   "ide.settings": { key, exclude, autoSave, autoSaveDelay, problem }
+//   "ide.settings": { key, exclude, ignore, autoSave, autoSaveDelay, fontFamily, fontSize, lineHeight, problem }
 //       that folder's VS Code settings (vscode.js); key: the workspace they were read for
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
@@ -15,6 +15,7 @@ const USER_SETTINGS = [
   { name: "VS Code's settings.json", path: "Library/Application Support/Code/User/settings.json" },
 ];
 const LOCAL_MS = 5000, REMOTE_MS = 30000;
+const UI_FONT = ".SystemUIFont"; // the system's interface font, which is VS Code's
 
 const workspaceKey = (ws) => JSON.stringify([ws.on ?? null, ws.root]);
 
@@ -98,7 +99,7 @@ export default class IdeTitle extends View {
     return h_flex().size_full().min_w(0).px(8).gap(8).items_center().bg(t.background).border_b(1).border_color(t.border)
       .child(h_flex().flex_1().min_w(0).items_center()
         .child(button("toggle-side", "panel-left", "Toggle the side panel", () => run("layout.toggle", { id: "side" }))))
-      .child(div().flex_none().max_w(480).truncate().text_size(12.5).text_color(t.muted).child(title))
+      .child(div().flex_none().max_w(480).truncate().font_family(UI_FONT).text_size(13).text_color(t.muted).child(title))
       .child(h_flex().flex_1().min_w(0).gap(2).items_center().justify_end()
         .child(button("toggle-panel", "panel-bottom", "Toggle the bottom panel", () => run("layout.toggle", { id: "panel" })))
         .child(button("find", "search", "Find a space or tab", () => run("mod.open", { name: "picker" })))

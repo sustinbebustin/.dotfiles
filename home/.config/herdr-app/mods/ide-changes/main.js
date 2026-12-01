@@ -12,6 +12,7 @@ import { exec, watchFolder, theme, window, layout, shared, setShared, nextComman
 import { loadIcons, FileIcon } from "./icons.js";
 
 const PER_REPO = 500;
+const UI_FONT = ".SystemUIFont"; // the system's interface font, which is VS Code's
 const POLL_MS = 10000, SETTLE_MS = 300;
 const MAX_TABS = 12, MAX_WORKSPACES = 30;
 const KEYS = { up: "up", k: "up", down: "down", j: "down", left: "left", h: "left", right: "right", l: "right", space: "open", enter: "edit" };
@@ -233,11 +234,11 @@ export default class IdeChanges extends View {
         .child(svg(`mods/files/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none().text_color(t.dim))
         .child(div().flex_none().max_w(160).truncate().font_semibold().child(repo.name))
         .child(repo.problem
-          ? div().flex_1().min_w(0).truncate().text_size(11).text_color(t.ansi1).child(repo.problem)
-          : h_flex().flex_1().min_w(0).gap(4).items_center().text_size(11).text_color(t.dim)
+          ? div().flex_1().min_w(0).truncate().text_size(12).text_color(t.ansi1).child(repo.problem)
+          : h_flex().flex_1().min_w(0).gap(4).items_center().text_size(12).text_color(t.dim)
             .child(svg("mods/workspace-chrome/branch.svg").size(11).flex_none())
             .child(div().min_w(0).truncate().child(repo.branch)))
-        .when(count > 0, (el) => el.child(div().flex_none().px(5).rounded(8).bg(t.raised).text_size(10.5).text_color(t.muted).child(`${count}${repo.more ? "+" : ""}`)));
+        .when(count > 0, (el) => el.child(div().flex_none().px(5).rounded(8).bg(t.raised).text_size(11).text_color(t.muted).child(`${count}${repo.more ? "+" : ""}`)));
     }
     const colors = { A: t.ansi2, M: t.ansi3, D: t.ansi1, U: t.ansi1 };
     const parts = file.path.split("/"), name = parts.pop();
@@ -246,7 +247,7 @@ export default class IdeChanges extends View {
       .on_click(pick((e) => openTab(ws.key, diffTab(repo, file), e.click_count > 1)))
       .child(FileIcon(file.path))
       .child(div().flex_none().max_w(180).truncate().text_color(colors[file.status]).child(name))
-      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(parts.join("/")))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(parts.join("/")))
       .child(div().flex_none().text_size(11).text_color(colors[file.status]).child(file.status));
   }
 
@@ -258,7 +259,7 @@ export default class IdeChanges extends View {
     const t = theme(), ws = this.ws;
     const rows = ws ? this.visible() : [], active = ws ? readOpen(ws.key).active : null;
     const note = this.error ?? (this.repos?.length ? null : !ws ? "No folder" : this.repos ? "No git repository in or around this folder" : "Looking for repositories…");
-    return v_flex().id("ide-changes").size_full().min_h(0).bg(t.chrome).text_color(t.foreground).text_size(13)
+    return v_flex().id("ide-changes").size_full().min_h(0).bg(t.chrome).text_color(t.foreground).font_family(UI_FONT).text_size(13)
       .border_1().border_color(t.chrome).focus((s) => s.border_color(t.accent))
       .track_focus(this.handle)
       .on_key_down((e, cx) => this.key(e, cx))

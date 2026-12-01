@@ -16,6 +16,7 @@ const POLL_MS = 10000, SETTLE_MS = 300;
 const MAX_TABS = 12, MAX_WORKSPACES = 30;
 // A new workspace's first listing waits this long for its settings, so excluded files don't flash by.
 const WAIT_SETTINGS_MS = 1500;
+const UI_FONT = ".SystemUIFont"; // the system's interface font, which is VS Code's
 const KEYS = { up: "up", k: "up", down: "down", j: "down", left: "left", h: "left", right: "right", l: "right", space: "open", enter: "edit" };
 
 // The editor's tabs, shared by ide-explorer, ide-changes and ide-editor:
@@ -325,7 +326,7 @@ export default class IdeExplorer extends View {
     const title = ws ? `${name}${ws.on ? ` [SSH: ${ws.on}]` : ""}`.toUpperCase() : "EXPLORER";
     const rows = ws ? this.visible() : [], active = ws ? readOpen(ws.key).active : null;
     const note = this.error ?? (rows.length ? null : this.busy ? "Loading files…" : ws ? "No files" : "No folder");
-    return v_flex().id("ide-explorer").size_full().min_h(0).bg(t.chrome).text_color(t.foreground).text_size(13)
+    return v_flex().id("ide-explorer").size_full().min_h(0).bg(t.chrome).text_color(t.foreground).font_family(UI_FONT).text_size(13)
       .border_1().border_color(t.chrome).focus((s) => s.border_color(t.accent))
       .track_focus(this.handle)
       .on_key_down((e, cx) => this.key(e, cx))

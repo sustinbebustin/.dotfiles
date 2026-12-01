@@ -9,7 +9,8 @@ import { exec, theme, props, run, closeOverlay, shared, setShared, checking } fr
 import { parseQuery, prepare, match, wordsOf, best } from "./rank.js";
 import { loadIcons, FileIcon } from "./icons.js";
 
-const SHOWN = 14, ROW = 28; // rows on screen, and their height
+const SHOWN = 14, ROW = 22; // rows on screen, and their height
+const UI_FONT = ".SystemUIFont"; // the system's interface font, which is VS Code's
 const LIMIT = 60; // matches kept: more than that is a query to narrow, not a list to read
 const SLICE = 2000; // paths ranked between two frames, so typing never waits on a big folder
 const MAX_BYTES = 4000000; // of file names read
@@ -145,8 +146,8 @@ export default class IdeQuickOpen extends View {
       .on_click(() => this.go(this.results[index]))
       .child(FileIcon(item.path))
       .child(h_flex().flex_none().max_w(360).overflow_hidden().children(pieces(item.path, item.nameAt, positions).map((piece) => div().flex_none().when(piece.hit, (el) => el.text_color(t.accent).font_semibold()).child(piece.text))))
-      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(folder))
-      .when(index === this.at && this.place.line !== null, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child(`line ${this.place.line}`)));
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(folder))
+      .when(index === this.at && this.place.line !== null, (el) => el.child(div().flex_none().text_size(12).text_color(t.muted).child(`line ${this.place.line}`)));
   }
 
   render() {
@@ -156,7 +157,7 @@ export default class IdeQuickOpen extends View {
       : this.items === null ? "Listing files…"
       : !count ? (this.place.line !== null && !wordsOf(parseQuery(this.input.value()).text).length ? "No file is shown in the editor to go to a line of." : "No file matches.")
       : `${total} files${this.cut ? ", and more that were not read" : ""}${count === LIMIT ? `, the best ${LIMIT} shown` : ""}`);
-    return v_flex().id("ide-quick-open").track_focus(this.handle).w_full().min_h(0).p(10).gap(8).bg(t.popover).text_color(t.foreground).text_size(13)
+    return v_flex().id("ide-quick-open").track_focus(this.handle).w_full().min_h(0).p(10).gap(8).bg(t.popover).text_color(t.foreground).font_family(UI_FONT).text_size(13)
       .on_key_down((e, cx) => this.key(e, cx))
       .child(h_flex().h(34).flex_none().mx(4).px(10).gap(8).items_center().rounded(7).border_1().border_color(t.accent).bg(t.background)
         .child(svg("mods/workspace-chrome/search.svg").size(14).flex_none().text_color(t.dim))

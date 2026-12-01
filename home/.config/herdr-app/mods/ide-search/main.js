@@ -13,6 +13,7 @@ import { exec, theme, shared, setShared, nextCommand, run, checking } from "herd
 import { rgArgs, parseMatches, byFile, mark } from "./core.js";
 import { loadIcons, FileIcon } from "./icons.js";
 
+const UI_FONT = ".SystemUIFont"; // the system's interface font, which is VS Code's
 const MIN_QUERY = 2; // one letter matches nearly every line
 const WAIT_MS = 300; // after the last keystroke
 const MAX_MATCHES = 1000; // lines listed
@@ -173,12 +174,12 @@ export default class IdeSearch extends View {
         .child(svg(`mods/files/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none().text_color(t.dim))
         .child(FileIcon(file.path))
         .child(div().flex_none().max_w(170).truncate().child(name))
-        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(parts.join("/")))
-        .child(div().flex_none().px(5).rounded(8).bg(t.raised).text_size(10.5).text_color(t.muted).child(String(file.matches.length)));
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(parts.join("/")))
+        .child(div().flex_none().px(5).rounded(8).bg(t.raised).text_size(11).text_color(t.muted).child(String(file.matches.length)));
     }
     const { before, hit, after } = match.shown;
     // A double-click arrives as two clicks: the first previews, the second keeps.
-    return base.pl(31).gap(0).text_size(12).text_color(t.muted).on_click(pick((e) => this.reveal({ file, match }, e.click_count > 1)))
+    return base.pl(31).gap(0).text_color(t.muted).on_click(pick((e) => this.reveal({ file, match }, e.click_count > 1)))
       .child(div().flex_none().child(before))
       .when(Boolean(hit), (el) => el.child(div().flex_none().rounded(2).bg(`${t.ansi3}44`).text_color(t.foreground).child(hit)))
       .child(div().flex_1().min_w(0).truncate().child(after));
@@ -200,16 +201,16 @@ export default class IdeSearch extends View {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { this.options[id] = !this.options[id]; this.search(cx, false); cx.notify(); })
       .child(label);
-    return v_flex().id("ide-search").size_full().min_h(0).bg(t.chrome).text_color(t.foreground).text_size(13)
+    return v_flex().id("ide-search").size_full().min_h(0).bg(t.chrome).text_color(t.foreground).font_family(UI_FONT).text_size(13)
       .border_1().border_color(this.typing ? t.accent : t.chrome).focus((s) => s.border_color(t.accent))
       .track_focus(this.handle)
       .on_key_down((e, cx) => this.key(e, cx))
       .child(h_flex().h(30).flex_none().px(12).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(11).font_bold().child("SEARCH")))
       .child(h_flex().h(28).flex_none().mx(8).pl(8).pr(3).gap(2).items_center().rounded(5).border_1().border_color(this.typing ? t.accent : t.border).bg(t.background)
-        .child(Input.new(this.input).flex_1().min_w(0).h_full().text_size(12.5).text_color(t.foreground))
+        .child(Input.new(this.input).flex_1().min_w(0).h_full().text_size(13).text_color(t.foreground))
         .children(OPTIONS.map(option)))
-      .child(div().flex_none().px(12).py(6).text_size(11.5).text_color(this.problem ? t.ansi1 : t.dim).child(summary))
+      .child(div().flex_none().px(12).py(6).text_size(12).text_color(this.problem ? t.ansi1 : t.dim).child(summary))
       .child(v_flex().id("ide-search-rows").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).pb(8)
         .on_mouse_down("left", () => this.handle.focus())
         .children(rows.map((row) => this.row(row, t))));
