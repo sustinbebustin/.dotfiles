@@ -1,10 +1,13 @@
 // The IDE side panel's file tree, for the folder in shared "ide.workspace" (ide-title decides it).
 // It hides what "files.exclude" in shared "ide.settings" says (also ide-title's).
-// Mouse: click opens a preview tab, double-click a tab that stays, drag a row onto a
-// terminal to paste its path.
+// Mouse: click opens a preview tab, double-click a tab that stays, alt-click opens the file
+// to the side; drag a row onto a terminal to paste its path, or a file onto the editor to
+// open it there (shared "ide.drag" tells ide-editor of the drag). Right-click opens a menu
+// (ide-menu) for the row under it.
 // Keyboard, once focused (pane.go, a click, or the "focus" command): up/down or k/j move,
 // left/right or h/l fold and unfold, space previews a file and stays, enter opens it and
-// moves to the editor, escape goes back to the terminal.
+// moves to the editor, ctrl-enter opens it to the side ("open-side"), escape goes back to
+// the terminal.
 // The header's buttons show while the explorer has the keyboard, as in VS Code: new file,
 // new folder, refresh, collapse all (commands "new-file", "new-folder", "refresh",
 // "collapse"). A new entry is named in a row of the tree, inside the folder under the cursor
@@ -12,7 +15,7 @@
 // with slashes makes the folders on the way.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
-import { exec, watchFolder, theme, window, layout, shared, setShared, nextCommand, run, notify, checking } from "herdr";
+import { exec, watchFolder, theme, window, layout, shared, setShared, nextCommand, run, notify, openOverlay, checking } from "herdr";
 import { excluder } from "./globs.js";
 import { loadIcons, FileIcon } from "./icons.js";
 
@@ -22,6 +25,7 @@ const MAX_TABS = 12, MAX_WORKSPACES = 30;
 // A new workspace's first listing waits this long for its settings, so excluded files don't flash by.
 const WAIT_SETTINGS_MS = 1500;
 const UI_FONT = ".SystemUIFont"; // the system's interface font, which is VS Code's
+const DRAG_PX = 5; // a press on a file that moves this far is a drag
 const KEYS = { up: "up", k: "up", down: "down", j: "down", left: "left", h: "left", right: "right", l: "right", space: "open", enter: "edit" };
 // The header's buttons, by command. `creates`: the kind of entry the command starts naming.
 const ACTIONS = [
@@ -33,11 +37,16 @@ const ACTIONS = [
 // $1: f or d, $2: the path. Never writes over what is there.
 const CREATE = 'if [ -e "$2" ] || [ -L "$2" ]; then echo "It already exists." >&2; exit 3; fi; if [ "$1" = d ]; then mkdir -p -- "$2"; else mkdir -p -- "$(dirname -- "$2")" && set -C && : > "$2"; fi';
 
-// The editor's tabs, shared by ide-explorer, ide-changes and ide-editor:
+// The tabs of the editor group that has, or last had, the keyboard, shared by ide-explorer,
+// ide-changes and ide-editor:
 //   "ide.open": { [workspaceKey]: { tabs: [Tab], active: Tab id or null } }
 //   Tab: { id, kind: "file", path }             path from the workspace root; id is the path
 //        { id, kind: "diff", repo, path, fresh } repo: its absolute folder; fresh: untracked
 //        either with preview: true while it is the one tab the next preview replaces
+// A file for ide-editor to show (here: to the side of the group with the keyboard):
+//   "ide.reveal": { key: workspaceKey, path, at: when it was asked (ms), side: true }
+// A file being dragged out of the tree, for ide-editor; null once it is let go:
+//   "ide.drag": { key: workspaceKey, path, at: when it began (ms) }
 const workspaceKey = (ws) => JSON.stringify([ws.on ?? null, ws.root]);
 
 function readOpen(key) {
@@ -118,6 +127,7 @@ export default class IdeExplorer extends View {
     this.ws = null;
     this.handle = cx.focus_handle();
     this.focused = false; // the tree had the keyboard when last drawn
+    this.pressed = null; // { path, x, y, out }: a file the mouse went down on; out: it is being dragged
     this.scroll = ScrollHandle.new();
     this.input = InputState.new();
     this.input.on("change", (_e, cx) => cx.notify());
@@ -350,6 +360,32 @@ export default class IdeExplorer extends View {
     openTab(this.ws.key, { id: path, kind: "file", path }, keep);
   }
 
+  // The window's mouse moves: a press on a file that moves on is a drag, which ide-editor
+  // hears of, so it can show where the file would open.
+  drag(e) {
+    const pressed = this.pressed;
+    if (!pressed) return;
+    if (e.pressed_button !== "left") return this.letGo(); // it ended where no release was seen
+    if (pressed.out || !this.ws || Math.hypot(e.position.x - pressed.x, e.position.y - pressed.y) <= DRAG_PX) return;
+    pressed.out = true;
+    setShared("ide.drag", { key: this.ws.key, path: pressed.path, at: Date.now() });
+  }
+
+  letGo() {
+    if (this.pressed?.out) setShared("ide.drag", null);
+    this.pressed = null;
+  }
+
+  // The right-click menu, for the row the cursor was just put on (`dir`: a folder, or the
+  // tree's own empty space).
+  menu(dir) {
+    openOverlay({ mod: "ide-menu", kind: "popup", at: "pointer", width: 220, props: { items: [
+      ...(dir ? [] : [{ label: "Open to the Side", run: "ide-explorer.open-side" }]),
+      { label: "New File...", run: "ide-explorer.new-file", rule: true },
+      { label: "New Folder...", run: "ide-explorer.new-folder" },
+    ] } });
+  }
+
   // From a key, or from keys.json and other mods as "ide-explorer.<name>".
   command(name, cx) {
     const ws = this.ws;
@@ -363,9 +399,14 @@ export default class IdeExplorer extends View {
     }
     const rows = this.visible(), at = rows.findIndex((r) => r.path === this.cursor), row = rows[at];
     if (name === "focus") {
+      // Herdr sends it again when a popup over the tree closes: a name being typed (the
+      // menu's "New File...") keeps the keyboard.
+      if (this.naming) return this.input.focus();
       this.handle.focus();
       // Start on the file the editor shows, else at the top.
       if (!row) this.move(rows, rows.findIndex((r) => r.path === readOpen(ws.key).active));
+    } else if (name === "open-side") {
+      if (row && !row.entry.dir) setShared("ide.reveal", { key: ws.key, path: row.path, at: Date.now(), side: true });
     } else if (name === "up") this.move(rows, at - 1);
     else if (name === "down") this.move(rows, at + 1);
     else if (name === "left") {
@@ -385,8 +426,9 @@ export default class IdeExplorer extends View {
 
   key(e, cx) {
     const held = e.modifiers;
-    if (held.platform || held.control || held.alt) return;
-    if (this.naming) {
+    if (held.control && !held.platform && !held.alt && e.key === "enter" && !this.naming) this.command("open-side", cx);
+    else if (held.platform || held.control || held.alt) return;
+    else if (this.naming) {
       // Every other key in the row is the name's text.
       if (e.key !== "escape") return;
       this.naming = null;
@@ -406,12 +448,20 @@ export default class IdeExplorer extends View {
       .when(path === this.cursor, (el) => el.bg(t.hover))
       .hover((s) => s.bg(t.hover))
       .drag_paths([`${ws.root}/${path}`], { on: ws.on })
+      .on_mouse_down("left", (e) => { this.pressed = entry.dir ? null : { path, x: e.position.x, y: e.position.y, out: false }; })
+      .on_mouse_down("right", (_e, cx) => {
+        cx.stop_propagation();
+        this.cursor = path;
+        this.menu(entry.dir);
+        cx.notify();
+      })
       .on_click((e, cx) => {
         this.handle.focus();
         this.cursor = path;
         // A double-click arrives as two clicks: the first previews, the second keeps.
-        if (!entry.dir) this.openFile(path, e.click_count > 1);
-        else if (e.click_count < 2) this.toggle(path, cx);
+        if (entry.dir) { if (e.click_count < 2) this.toggle(path, cx); }
+        else if (e.modifiers.alt) this.command("open-side", cx);
+        else this.openFile(path, e.click_count > 1);
         cx.notify();
       })
       .child(entry.dir ? svg(`mods/files/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none().text_color(t.dim) : div().w(11).flex_none())
@@ -475,11 +525,15 @@ export default class IdeExplorer extends View {
       .track_focus(this.handle)
       .on_key_down((e, cx) => this.key(e, cx))
       .on_mouse_down("left", (_e, cx) => { this.handle.focus(); cx.notify(); })
+      .on_window_mouse_move((e) => this.drag(e))
+      .on_window_mouse_up("left", () => this.letGo())
       .child(h_flex().h(30).flex_none().pl(12).pr(6).gap(2).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(11).font_bold().child(title))
         // Shown only while the explorer has the keyboard, as in VS Code. The title gives way to them.
         .when(Boolean(ws) && (naming || this.focused), (el) => el.children(ACTIONS.map(action))))
       .child(v_flex().id("ide-explorer-tree").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).pb(8)
+        // Under the rows: the folder itself.
+        .on_mouse_down("right", (_e, cx) => { if (ws) { this.cursor = null; this.menu(true); cx.notify(); } })
         .children(drawn)
         .when(Boolean(note), (el) => el.child(div().px(12).py(6).text_size(12).text_color(this.error ? t.ansi1 : t.dim).child(note)))
         .when(Boolean(settings?.problem), (el) => el.child(div().px(12).py(6).text_size(11).text_color(t.ansi3).child(settings?.problem ?? "")))
