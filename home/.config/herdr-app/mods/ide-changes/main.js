@@ -21,7 +21,8 @@ const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false"];
 // Repos up to two folders down, skipping dependency trees. A .git file (worktree, submodule) counts.
 const FIND = 'find "$1" -maxdepth 3 \\( -name node_modules -o -name .venv -o -name vendor \\) -prune -o -name .git -print0 -prune';
 
-// The editor's tabs, shared by ide-explorer, ide-changes and ide-editor:
+// The tabs of the editor group that has, or last had, the keyboard, shared by ide-explorer,
+// ide-changes and ide-editor:
 //   "ide.open": { [workspaceKey]: { tabs: [Tab], active: Tab id or null } }
 //   Tab: { id, kind: "file", path }             path from the workspace root; id is the path
 //        { id, kind: "diff", repo, path, fresh } repo: its absolute folder; fresh: untracked

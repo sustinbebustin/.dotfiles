@@ -201,7 +201,13 @@
     "cmd-shift-[": "ide-editor.prev",
     "cmd-/": "ide-editor.comment",
     "cmd-]": "ide-editor.indent",
-    "cmd-[": "ide-editor.outdent"
+    "cmd-[": "ide-editor.outdent",
+    "cmd-\\": "ide-editor.split-right",
+    "cmd-k cmd-\\": "ide-editor.split-down",
+    "cmd-k cmd-left": "ide-editor.group-left",
+    "cmd-k cmd-right": "ide-editor.group-right",
+    "cmd-k cmd-up": "ide-editor.group-up",
+    "cmd-k cmd-down": "ide-editor.group-down"
   },
   "terminal": {
     "cmd-f": "terminal.search",
