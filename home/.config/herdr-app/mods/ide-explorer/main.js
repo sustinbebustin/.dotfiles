@@ -5,19 +5,33 @@
 // Keyboard, once focused (pane.go, a click, or the "focus" command): up/down or k/j move,
 // left/right or h/l fold and unfold, space previews a file and stays, enter opens it and
 // moves to the editor, escape goes back to the terminal.
+// The header's buttons show while the explorer has the keyboard, as in VS Code: new file,
+// new folder, refresh, collapse all (commands "new-file", "new-folder", "refresh",
+// "collapse"). A new entry is named in a row of the tree, inside the folder under the cursor
+// (beside the file under it): enter or leaving the row creates it, escape gives up. A name
+// with slashes makes the folders on the way.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { exec, watchFolder, theme, window, layout, shared, setShared, nextCommand, run, checking } from "herdr";
+import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
+import { exec, watchFolder, theme, window, layout, shared, setShared, nextCommand, run, notify, checking } from "herdr";
 import { excluder } from "./globs.js";
 import { loadIcons, FileIcon } from "./icons.js";
 
 const PER_FOLDER = 500, TOTAL = 5000, MAX_DEPTH = 40;
-const POLL_MS = 10000, SETTLE_MS = 300;
+const POLL_MS = 10000, SETTLE_MS = 300, FOCUS_MS = 150;
 const MAX_TABS = 12, MAX_WORKSPACES = 30;
 // A new workspace's first listing waits this long for its settings, so excluded files don't flash by.
 const WAIT_SETTINGS_MS = 1500;
 const UI_FONT = ".SystemUIFont"; // the system's interface font, which is VS Code's
 const KEYS = { up: "up", k: "up", down: "down", j: "down", left: "left", h: "left", right: "right", l: "right", space: "open", enter: "edit" };
+// The header's buttons, by command. `creates`: the kind of entry the command starts naming.
+const ACTIONS = [
+  { id: "new-file", icon: "mods/ide-explorer/new-file.svg", tip: "New File...", creates: "file" },
+  { id: "new-folder", icon: "mods/workspace-chrome/folder-plus.svg", tip: "New Folder...", creates: "folder" },
+  { id: "refresh", icon: "mods/ide-explorer/refresh.svg", tip: "Refresh Explorer" },
+  { id: "collapse", icon: "mods/ide-explorer/collapse.svg", tip: "Collapse Folders in Explorer" },
+];
+// $1: f or d, $2: the path. Never writes over what is there.
+const CREATE = 'if [ -e "$2" ] || [ -L "$2" ]; then echo "It already exists." >&2; exit 3; fi; if [ "$1" = d ]; then mkdir -p -- "$2"; else mkdir -p -- "$(dirname -- "$2")" && set -C && : > "$2"; fi';
 
 // The editor's tabs, shared by ide-explorer, ide-changes and ide-editor:
 //   "ide.open": { [workspaceKey]: { tabs: [Tab], active: Tab id or null } }
@@ -87,16 +101,36 @@ async function gitChanges(ws, prefix) {
   return { marks, touched };
 }
 
+// Why a new entry can't have this name (VS Code's wording), or null. `siblings`: the names
+// already in its folder.
+function nameProblem(name, siblings) {
+  if (!name) return null;
+  if (name.startsWith("/")) return "A file or folder name cannot start with a slash.";
+  const parts = name.split("/");
+  if (parts.some((part) => !part || part === "." || part === "..")) return `The name ${name} is not valid as a file or folder name. Please choose a different name.`;
+  if (parts.length === 1 && siblings.includes(name)) return `A file or folder ${name} already exists at this location. Please choose a different name.`;
+  return null;
+}
+
 export default class IdeExplorer extends View {
   init(_props, cx) {
     this.saved = new Map(); // workspace key -> { folders, cursor } as they were left
     this.ws = null;
     this.handle = cx.focus_handle();
+    this.focused = false; // the tree had the keyboard when last drawn
     this.scroll = ScrollHandle.new();
+    this.input = InputState.new();
+    this.input.on("change", (_e, cx) => cx.notify());
+    this.input.on("submit", (_e, cx) => { this.create(cx, true); cx.notify(); });
+    // Leaving the row keeps a name that can be used, as VS Code does. The keyboard stays
+    // where it went.
+    this.input.on("blur", (_e, cx) => { this.create(cx, false); this.naming = null; cx.notify(); });
     this.clear();
     if (checking()) return;
     loadIcons(cx);
     cx.timer.every(1000, (cx) => this.tick(cx));
+    // Nothing tells a mod that the keyboard came or went, and the header shows it: look.
+    cx.timer.every(FOCUS_MS, (cx) => { if (this.handle.is_focused() !== this.focused) cx.notify(); });
     cx.spawn(async (cx) => { for (;;) { this.command(await nextCommand(), cx); cx.notify(); } });
   }
 
@@ -105,6 +139,8 @@ export default class IdeExplorer extends View {
     this.marks = new Map(); this.touched = new Set();
     this.stamp = null; this.hides = () => false; this.enteredAt = Date.now();
     this.cursor = null; this.error = null; this.limited = false; this.busy = false; this.dueAt = 0;
+    this.naming = null; // { kind: "file" | "folder", into, seek } while a new entry is being named
+    this.seek = null; // { path, at }: a new entry to scroll to once a listing made after `at` has it
   }
 
   enter(found, cx) {
@@ -193,6 +229,12 @@ export default class IdeExplorer extends View {
           // A slow scan (a huge repo, a far machine) rests five times as long as it took.
           const took = Date.now() - started, rest = took < 500 ? 0 : Math.min(60000, 5 * took);
           this.dueAt = Math.max(Date.now() + rest, Math.min(this.dueAt, Date.now() + POLL_MS));
+          if (this.seek) {
+            const at = this.visible().findIndex((row) => row.path === this.seek.path);
+            if (at >= 0) this.scroll.scroll_to_item(at);
+            // A listing that began before the entry was made may have missed it: the next one won't.
+            if (at >= 0 || started >= this.seek.at) this.seek = null;
+          }
           cx.notify();
         }
       }
@@ -206,21 +248,78 @@ export default class IdeExplorer extends View {
     }
   }
 
+  expand(path, cx) {
+    this.folders.add(path);
+    if (this.entries.has(path) || this.pending.has(path)) return;
+    const ws = this.ws;
+    this.pending.add(path);
+    cx.spawn(async (cx) => {
+      try { await this.loadFolder(ws, path); }
+      catch (e) { if (this.ws === ws) { this.close(path); this.error = String(e); } }
+      finally { if (this.ws === ws) this.pending.delete(path); cx.notify(); }
+    });
+  }
+
   toggle(path, cx) {
     if (this.folders.has(path)) this.close(path);
-    else {
-      this.folders.add(path);
-      if (!this.entries.has(path) && !this.pending.has(path)) {
-        const ws = this.ws;
-        this.pending.add(path);
-        cx.spawn(async (cx) => {
-          try { await this.loadFolder(ws, path); }
-          catch (e) { if (this.ws === ws) { this.close(path); this.error = String(e); } }
-          finally { if (this.ws === ws) this.pending.delete(path); cx.notify(); }
-        });
-      }
-    }
+    else this.expand(path, cx);
     cx.notify();
+  }
+
+  collapse() {
+    this.naming = null;
+    for (const path of [...this.folders]) this.close(path);
+    // The cursor stays on a row that is still there.
+    if (this.cursor?.includes("/")) this.cursor = this.cursor.slice(0, this.cursor.indexOf("/"));
+  }
+
+  // Why the name typed so far can't be used, or null. It knows the folder as far as it is
+  // listed: CREATE has the last word.
+  problem() {
+    const names = (this.entries.get(this.naming.into) ?? []).map((entry) => entry.name);
+    return nameProblem(this.input.value().trim(), names);
+  }
+
+  // Starts naming a new entry in the folder under the cursor, or beside the file under it.
+  begin(kind, cx) {
+    const row = this.visible().find((r) => r.path === this.cursor);
+    const into = !row ? "" : row.entry.dir ? row.path : row.path.slice(0, Math.max(0, row.path.lastIndexOf("/")));
+    if (into) this.expand(into, cx);
+    this.naming = { kind, into, seek: true };
+    this.input.set_value("");
+    this.input.focus();
+  }
+
+  // Makes the entry being named, when its name can be used. `focus`: the keyboard goes to
+  // the tree, then to the new file in the editor.
+  create(cx, focus) {
+    const naming = this.naming, ws = this.ws, name = this.input.value().trim();
+    if (!naming || !ws || this.problem()) return;
+    this.naming = null;
+    if (focus) this.handle.focus();
+    if (!name) return;
+    const path = naming.into ? `${naming.into}/${name}` : name, folder = naming.kind === "folder";
+    cx.spawn(async (cx) => {
+      const failed = (why) => notify({ title: `Cannot create ${path}`, body: `${why} Nothing was changed.`, level: "error" });
+      try {
+        const r = await exec("sh", ["-c", CREATE, "ide-explorer", folder ? "d" : "f", `${ws.root}/${path}`], { on: ws.on });
+        if (r.code !== 0) return failed(r.stderr.trim() || `sh ended with code ${r.code}.`);
+      } catch (e) {
+        return failed(`${e?.message ?? e}.`);
+      }
+      if (this.ws !== ws) return;
+      // Open the folders down to it, and list again so it shows.
+      for (let i = path.indexOf("/"); i > 0; i = path.indexOf("/", i + 1)) this.folders.add(path.slice(0, i));
+      this.cursor = path;
+      this.seek = { path, at: Date.now() };
+      this.dueAt = 0;
+      this.refresh(cx);
+      if (!folder) {
+        this.openFile(path, true);
+        if (focus) run("ide-editor.focus");
+      }
+      cx.notify();
+    });
   }
 
   // The rows on screen, top to bottom: what is drawn and what the keyboard walks.
@@ -255,6 +354,13 @@ export default class IdeExplorer extends View {
   command(name, cx) {
     const ws = this.ws;
     if (!ws) return;
+    const action = ACTIONS.find((a) => a.id === name);
+    if (action?.creates) return this.begin(action.creates, cx);
+    if (name === "collapse") return this.collapse();
+    if (name === "refresh") {
+      this.dueAt = 0;
+      return this.refresh(cx);
+    }
     const rows = this.visible(), at = rows.findIndex((r) => r.path === this.cursor), row = rows[at];
     if (name === "focus") {
       this.handle.focus();
@@ -280,7 +386,12 @@ export default class IdeExplorer extends View {
   key(e, cx) {
     const held = e.modifiers;
     if (held.platform || held.control || held.alt) return;
-    if (e.key === "escape") run("pane.go", { direction: "left" });
+    if (this.naming) {
+      // Every other key in the row is the name's text.
+      if (e.key !== "escape") return;
+      this.naming = null;
+      this.handle.focus();
+    } else if (e.key === "escape") run("pane.go", { direction: "left" });
     else if (KEYS[e.key]) this.command(KEYS[e.key], cx);
     else return;
     cx.stop_propagation();
@@ -310,6 +421,27 @@ export default class IdeExplorer extends View {
       .when(entry.dir && this.touched.has(path), (el) => el.child(div().size(5).flex_none().rounded(3).bg(t.ansi3)));
   }
 
+  // Where the row that names a new entry goes among `rows`: first in its folder for a
+  // folder, after the folder's folders for a file.
+  namingAt(rows) {
+    const { kind, into } = this.naming, depth = into ? into.split("/").length : 0;
+    let at = into ? rows.findIndex((row) => row.path === into) + 1 : 0;
+    if (kind === "file") while (rows[at] && (rows[at].depth > depth || (rows[at].depth === depth && rows[at].entry.dir))) at++;
+    return { at, depth };
+  }
+
+  namingRow(depth, t) {
+    const { kind } = this.naming, folder = kind === "folder", problem = this.problem();
+    return v_flex().id("naming").flex_none()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()) // a click in the name is not a click on the tree
+      .child(h_flex().h(22).flex_none().pl(8 + depth * 12).pr(10).gap(6).items_center()
+        .child(folder ? svg("mods/files/chevron-right.svg").size(11).flex_none().text_color(t.dim) : div().w(11).flex_none())
+        .child(FileIcon(this.input.value().trim() || kind, { dir: folder }))
+        .child(h_flex().flex_1().min_w(0).h(20).px(3).items_center().border_1().border_color(problem ? t.ansi1 : t.accent).bg(t.background)
+          .child(Input.new(this.input).flex_1().min_w(0).h_full().text_size(13).text_color(t.foreground))))
+      .when(Boolean(problem), (el) => el.child(div().flex_none().ml(31 + depth * 12).mr(10).px(5).py(3).border_1().border_color(t.ansi1).bg(t.background).text_size(12).child(problem ?? "")));
+  }
+
   render(cx) {
     const found = shared("ide.workspace") ?? null;
     if ((found ? workspaceKey(found) : null) !== (this.ws?.key ?? null)) this.enter(found, cx);
@@ -325,16 +457,30 @@ export default class IdeExplorer extends View {
     const name = ws ? ws.root.split("/").filter(Boolean).pop() ?? "/" : "";
     const title = ws ? `${name}${ws.on ? ` [SSH: ${ws.on}]` : ""}`.toUpperCase() : "EXPLORER";
     const rows = ws ? this.visible() : [], active = ws ? readOpen(ws.key).active : null;
-    const note = this.error ?? (rows.length ? null : this.busy ? "Loading files…" : ws ? "No files" : "No folder");
+    this.focused = this.handle.is_focused();
+    const naming = this.naming, note = this.error ?? (rows.length || naming ? null : this.busy ? "Loading files…" : ws ? "No files" : "No folder");
+    const drawn = rows.map((row) => this.row(row, t, ws, active));
+    if (naming) {
+      const { at, depth } = this.namingAt(rows);
+      drawn.splice(at, 0, this.namingRow(depth, t));
+      if (naming.seek) this.scroll.scroll_to_item(at);
+      naming.seek = false;
+    }
+    const action = ({ id, icon, tip }) => div().id(`action-${id}`).size(22).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer().tooltip(tip)
+      .hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => { this.command(id, cx); cx.notify(); })
+      .child(svg(icon).size(15));
     return v_flex().id("ide-explorer").size_full().min_h(0).bg(t.chrome).text_color(t.foreground).font_family(UI_FONT).text_size(13)
-      .border_1().border_color(t.chrome).focus((s) => s.border_color(t.accent))
+      .border_1().border_color(naming ? t.accent : t.chrome).focus((s) => s.border_color(t.accent))
       .track_focus(this.handle)
       .on_key_down((e, cx) => this.key(e, cx))
-      .on_mouse_down("left", () => this.handle.focus())
-      .child(h_flex().h(30).flex_none().px(12).items_center()
-        .child(div().flex_1().min_w(0).truncate().text_size(11).font_bold().child(title)))
+      .on_mouse_down("left", (_e, cx) => { this.handle.focus(); cx.notify(); })
+      .child(h_flex().h(30).flex_none().pl(12).pr(6).gap(2).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(11).font_bold().child(title))
+        // Shown only while the explorer has the keyboard, as in VS Code. The title gives way to them.
+        .when(Boolean(ws) && (naming || this.focused), (el) => el.children(ACTIONS.map(action))))
       .child(v_flex().id("ide-explorer-tree").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).pb(8)
-        .children(rows.map((row) => this.row(row, t, ws, active)))
+        .children(drawn)
         .when(Boolean(note), (el) => el.child(div().px(12).py(6).text_size(12).text_color(this.error ? t.ansi1 : t.dim).child(note)))
         .when(Boolean(settings?.problem), (el) => el.child(div().px(12).py(6).text_size(11).text_color(t.ansi3).child(settings?.problem ?? "")))
         .when(this.limited, (el) => el.child(div().px(12).py(6).text_size(11).text_color(t.dim).child(`Showing at most ${PER_FOLDER} entries per folder, ${TOTAL} in all`))));

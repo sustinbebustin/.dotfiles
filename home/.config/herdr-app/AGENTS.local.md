@@ -20,6 +20,7 @@
   - Not in it: several cursors, find and replace, folding, completion, composed input (dead keys, an IME).
   - `render` does not run while the window is hidden, and the file on disk is not reread while the window is inactive: a test that changes a file from outside has to switch tabs to see it.
   - A virtual list's `scroll_to_item(i, "top")` moves only as far as showing the row takes, and the latest request wins.
+- `ide-explorer`'s header buttons (new file, new folder, refresh, collapse) are drawn only while it has the keyboard, as in Cursor. They are commands too (`ide-explorer.new-file`, `new-folder`, `refresh`, `collapse`). A new entry is named in a row of the tree and made by `sh` on the workspace's machine, which never writes over what is there. Its three icons are Lucide's (ISC), like the ones Herdr ships.
 - A save goes through only while the file on disk is the one that was read (`writeTextFile`'s `expected`; on another machine a read, then `hc file write`), so an agent's change is never overwritten without asking. Keep that property in any change to saving.
 - `ide-changes` lists every repo at or up to two folders under the workspace, else the repo around it. It is view-only.
 - `ide-panel`: Problems come from running the folder's own checks on demand (`core.js`: typecheck and lint scripts, `go vet`), since there is no language server; Ports lists listeners on the workspace's machine. `core.js` has no herdr imports: test it with `node`.
