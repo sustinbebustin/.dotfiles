@@ -8,7 +8,11 @@
 // "editor.fontSize" and "editor.lineHeight", as shared "ide.settings" carries them.
 // cmd-s saves, and "files.autoSave" in shared "ide.settings" (ide-title's) saves by itself. A
 // save goes through only while the file on disk is still the one that was read; otherwise
-// the view asks which version to keep. Diffs are read-only.
+// the view asks which version to keep.
+// A diff is the file as its last commit has it beside the file as it is, both whole, lines
+// facing each other (diff.js): what was taken out is marked on the left, what was put in on
+// the right, and the lines one side has more of face empty rows. It is read-only, and so is
+// a deleted file, which shows as its last commit has it.
 // The area splits into groups, side by side or stacked, each with its own tabs (groups.js).
 // A file open in two groups is one text with a cursor and a scroll position in each. A tab,
 // or a file dragged out of ide-explorer (shared "ide.drag"), let go over a group opens in it:
@@ -30,10 +34,12 @@ import { loadIcons, FileIcon } from "./icons.js";
 import { lineOf, plainLine, colOf, guidesOf, layout, same, ordered, clamp, rowOf, hit, wordAt, pieces, shifted } from "./code.js";
 import { LANG, langOf, stateOf, seal, act } from "./edit.js";
 import { sanitize, restore, stored, withTab, beside, divide, shut, place, zone, moved, withSizes } from "./groups.js";
+import { sidesOf, marksOf, rowsOf } from "./diff.js";
 
 const LIMIT = 400000; // characters shown per file; a longer file is cut short and read-only
 const REMOTE_EDIT_LIMIT = 200000; // a save to another machine travels as one program argument
-const MAX_DIFF_LINES = 3000, MAX_LINE = 4000;
+const MAX_DIFF = 2 * LIMIT; // characters of git's diff of a file, which holds both sides
+const WHOLE = 1000000; // lines of context that make a diff hold the whole file
 const TABS = 35; // the tab bar's height
 const DRAG_PX = 5; // a press on a tab that moves this far is a drag
 const DRAG_FRESH_MS = 60000; // an older "ide.drag" is one whose end was missed
@@ -78,14 +84,16 @@ const LOCKS = {
   cut: "Read-only: only the start of this large file is shown.",
   far: "Read-only: this file is too large to save to another machine.",
   changes: "Read-only: this file mixes line endings, which saving from here would change.",
+  deleted: "Read-only: this file was deleted. This is how its last commit has it.",
 };
+const HALVES = ["before", "after"]; // a diff's two sides, left and right
 const GONE = "This file is no longer on disk.";
 
 // The tabs of the editor group that has, or last had, the keyboard, shared by ide-explorer,
 // ide-changes and ide-editor: what the other mods open into, and read.
 //   "ide.open": { [workspaceKey]: { tabs: [Tab], active: Tab id or null } }
 //   Tab: { id, kind: "file", path }             path from the workspace root; id is the path
-//        { id, kind: "diff", repo, path, fresh } repo: its absolute folder; fresh: untracked
+//        { id, kind: "diff", repo, path }        repo: its absolute folder; path: from there
 //        either with preview: true while it is the one tab the next preview replaces
 // The other groups and how they are laid out, written only here, absent with one group:
 //   "ide.groups": { [workspaceKey]: { tree, at, rest: { [group id]: { tabs, active } } } }
@@ -142,7 +150,8 @@ function find(node, id) {
 }
 
 const base = (path) => path.split("/").pop();
-const cut = (text) => (text.length > LIMIT ? `${text.slice(0, LIMIT)}\n… (file truncated)` : text);
+// Where a tab's file is on its machine.
+const pathOf = (ws, tab) => `${tab.kind === "file" ? ws.root : tab.repo}/${tab.path}`;
 
 const HINTS = [
   ["Command palette", "app.palette"],
@@ -164,22 +173,15 @@ function caps(action) {
   return parts.map((p) => names[p.toLowerCase()] ?? p.toUpperCase());
 }
 
-// Text draws a tab as nothing: pad each to the next 4-column stop.
-const untab = (text) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd((s.length - 1) - (s.length - 1) % 4 + 4));
-
-function diffRows(lines) {
-  let old = 0, next = 0;
-  return lines.map((raw) => {
-    const line = raw.length > MAX_LINE ? `${raw.slice(0, MAX_LINE)}… (line truncated)` : raw;
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
-    if (hunk) { old = +hunk[1]; next = +hunk[2]; return { kind: "@", text: line }; }
-    const kind = line[0], text = untab(line.slice(1)) || " ";
-    if (kind === "-") return { kind, number: old++, text };
-    if (kind === "+") return { kind, number: next++, text };
-    if (kind === " ") { old++; return { kind, number: next++, text }; }
-    return { kind: "", text: line };
-  });
-}
+// What a row draws of a line (code.js's pieces), each run of one color an element.
+const drawn = (colors, t) => ({ text, color, style }) => {
+  let el = div().flex_none().h_full().flex().items_center().whitespace_nowrap().text_color(colors[color] ?? t.foreground).child(text);
+  if (style & 1) el = el.italic();
+  if (style & 2) el = el.font_bold();
+  if (style & 4) el = el.underline();
+  if (style & 8) el = el.line_through();
+  return el;
+};
 
 // How the file is already indented, as VS Code guesses it: tabs, or the step in spaces that
 // its lines most often move by.
@@ -206,25 +208,28 @@ function parse(ws, text) {
   return { rows, eol, lock };
 }
 
-// What a tab shows now: { ok: true, text } for a file (all of it), { ok: true, lines } for a
-// diff, or { ok: false, problem, missing } when there is nothing to show.
+// What a tab shows now: { ok: true, text, lock } for a file (all of it; lock: why it can't
+// be edited, when that isn't for its text), { ok: true, patch } for a diff (git's, from its
+// first "@@" on, with the whole file in it), or { ok: false, problem, missing } when there is
+// nothing to show.
 async function read(tab, ws) {
-  if (tab.kind === "file" || tab.fresh) {
-    const text = await readTextFile(tab.kind === "file" ? `${ws.root}/${tab.path}` : `${tab.repo}/${tab.path}`, { on: ws.on });
+  if (tab.kind === "file") {
+    const text = await readTextFile(pathOf(ws, tab), { on: ws.on });
     if (text === null) return { ok: false, problem: GONE, missing: true };
     if (text.includes("\0")) return { ok: false, problem: "This is a binary file: there is no text to show.", missing: false };
-    if (tab.kind === "file") return { ok: true, text };
-    // An untracked file has no diff: every line of it is new.
-    const lines = cut(text).replace(/\n$/, "").split("\n");
-    return { ok: true, lines: [`@@ -0,0 +1,${lines.length} @@`, ...lines.map((line) => `+${line}`)] };
+    return { ok: true, text, lock: null };
   }
-  const diff = (against) => exec("git", [...READ, "diff", ...against, "--no-ext-diff", "--no-textconv", "--no-color", "--", tab.path], { cwd: tab.repo, on: ws.on });
+  const diff = (against) => exec("git", [...READ, "diff", ...against, "--no-ext-diff", "--no-textconv", "--no-color", `--unified=${WHOLE}`, "--", tab.path], { cwd: tab.repo, on: ws.on });
   let r = await diff(["HEAD"]);
   if (r.code !== 0) r = await diff(["--cached"]); // a repo without a commit has no HEAD
   if (r.code !== 0) return { ok: false, problem: `git diff failed in ${tab.repo}: ${r.stderr.trim() || "no output"}`, missing: false };
+  if (r.stdout.length > MAX_DIFF) return { ok: false, problem: "This file is too large to compare here. Open it from the explorer to read it as it is now.", missing: false };
   const all = r.stdout.replace(/\n$/, "").split("\n"), first = all.findIndex((line) => line.startsWith("@@"));
   if (first < 0) return { ok: false, problem: r.stdout.includes("Binary files") ? "A binary file changed: there is no text diff." : "This file has no uncommitted changes left.", missing: false };
-  return { ok: true, lines: all.slice(first) };
+  const patch = all.slice(first);
+  // A deleted file has one side: it shows as a file, the way its last commit has it.
+  if (all.slice(0, first).some((line) => line.startsWith("deleted file mode"))) return { ok: true, text: sidesOf(patch).before.join("\n"), lock: LOCKS.deleted };
+  return { ok: true, patch };
 }
 
 // Replaces a file only if it still reads `expected` (null: it must not exist). Here Herdr
@@ -244,10 +249,11 @@ export default class IdeEditor extends View {
     this.key = null;
     this.handle = cx.focus_handle();
     // viewKey -> a file's editor, which is edit.js's buffer and more:
-    //   { kind: "code", key, ws, tab, lines, anchor, head, x, undo, redo, serial, closers,
-    //     tabSize, hardTabs, lang, lock, laid,
+    //   { kind: "code", key, ws, tab, id, name, lines, anchor, head, x, undo, redo, serial,
+    //     closers, tabSize, hardTabs, lang, lock, laid,
     //     eol, guides, scroll, goto, metrics, drawn, doc, sync, held, painted,
     //     disk, saved, dirty, editedAt, saving, conflict, failed, asking, leaving }
+    //   id: what tokenize.mjs knows it by (its viewKey); name: its path on its machine
     //   eol: how its lines end on disk; guides: code.js's; goto: "center" or "near" when the
     //   cursor has to be scrolled to once drawn; metrics, drawn: the last render's
     //   { height, gutter, cell, zoom, cols } and row count
@@ -261,7 +267,13 @@ export default class IdeEditor extends View {
     //   leaving: { refocus, group } when the tab closes there as soon as it is saved
     //   bound, panes: the group whose cursor and scroll position (PANE) the view holds now
     //   (null: the first to draw it), and those of the other groups that show the file
-    // or a diff: { kind: "diff", key, ws, tab, rows, longest, gutter, text }.
+    // or a diff:
+    //   { kind: "diff", key, ws, tab, text, sides: { before, after }, pairs, marks,
+    //     scroll, goto, metrics, drawn, laid, bound, panes }
+    //   text: git's diff, as read; pairs, marks: diff.js's; laid: { cols, rows } (rowsOf)
+    //   a side is what tokenize.mjs colors of it, with the fields of a file's editor that
+    //   takes: { id, name, lines, tabSize, guides, doc, sync, held, painted, head }
+    //   head: its first changed line, which has to be colored for the diff to show
     // A file with unsaved edits keeps its view while another workspace is shown.
     this.views = new Map();
     this.problems = new Map(); // viewKey -> why it has no view
@@ -304,23 +316,34 @@ export default class IdeEditor extends View {
     return [...this.views.values()].filter((view) => view.kind === "code");
   }
 
+  // Everything tokenize.mjs colors: each file's editor, and both sides of each diff.
+  texts() {
+    return [...this.views.values()].flatMap((view) => (view.kind === "code" ? [view] : HALVES.map((half) => view.sides[half])));
+  }
+
+  // The one of them it knows by `id`.
+  colored(id) {
+    const view = this.views.get(id), cut = id.lastIndexOf("\n");
+    return view?.kind === "code" ? view : this.views.get(id.slice(0, cut))?.sides?.[id.slice(cut + 1)] ?? null;
+  }
+
   drop(k) {
     const view = this.views.get(k);
     if (!view) return;
     view.gone = true;
-    view.scroll?.release();
-    for (const pane of view.panes?.values() ?? []) pane.scroll.release();
+    view.scroll.release();
+    for (const pane of view.panes.values()) pane.scroll.release();
     this.views.delete(k);
     if (this.drag?.view === view) this.drag = null;
-    if (view.sync) this.send({ op: "close", doc: k });
+    for (const text of view.kind === "code" ? [view] : HALVES.map((half) => view.sides[half])) if (text.sync) this.send({ op: "close", doc: text.id });
   }
 
-  // Gives a file's view the cursor and the scroll position it has in a group, and puts
-  // aside the ones it held. A group new to the file starts where the last one was.
-  // False when the group is new to the file and has to wait a frame: its scroll handle can't
+  // Gives a view the cursor and the scroll position it has in a group, and puts aside the
+  // ones it held. A group new to it starts where the last one was.
+  // False when the group is new to the view and has to wait a frame: its scroll handle can't
   // be made while `rendering`, and none was made ahead (stock).
   bind(view, gid, rendering = false) {
-    if (view.kind !== "code" || view.bound === gid) return true;
+    if (view.bound === gid) return true;
     if (view.bound !== null) {
       let pane = view.panes.get(gid);
       if (!pane) {
@@ -394,7 +417,7 @@ export default class IdeEditor extends View {
   tick(cx) {
     const files = this.files();
     for (const view of files) this.autoSave(view, cx);
-    if (files.length) this.usedAt = Date.now();
+    if (this.views.size) this.usedAt = Date.now();
     else if (this.link && Date.now() - this.usedAt > IDLE_MS) this.hang();
     if (!this.ws || window()?.active === false || find(shownLayout(), "ide")?.hidden || Date.now() < this.dueAt) return;
     this.dueAt = Date.now() + (this.ws.on ? REMOTE_POLL_MS : LOCAL_POLL_MS);
@@ -421,13 +444,15 @@ export default class IdeEditor extends View {
           return;
         }
         this.problems.delete(k);
-        if (tab.kind === "diff") {
-          const text = got.lines.join("\n");
-          if (view?.text === text) return;
-          const rows = diffRows(got.lines.slice(0, MAX_DIFF_LINES));
-          this.views.set(k, { kind: "diff", key, ws, tab, text, rows, longest: Math.max(0, ...rows.map((row) => row.text.length)), gutter: String(Math.max(0, ...rows.map((row) => row.number ?? 0))).length });
-        } else if (!view) this.open(k, tab, ws, key, got.text, cx);
-        else if (got.text === view.disk) view.conflict = null; // the disk is back to what was read
+        if (got.patch) {
+          const text = got.patch.join("\n");
+          if (view?.kind === "diff" && view.text === text) return;
+          if (view?.kind === "code") this.drop(k); // deleted when it was read last, and back
+          this.compare(k, tab, ws, key, got.patch, text, cx);
+        } else if (view?.kind !== "code") {
+          this.drop(k); // a diff, of a file that is deleted now
+          this.open(k, tab, ws, key, got.text, got.lock, cx);
+        } else if (got.text === view.disk) view.conflict = null; // the disk is back to what was read
         else if (view.dirty || view.saving) view.conflict = { disk: got.text };
         else this.refill(view, got.text);
         this.land();
@@ -446,11 +471,12 @@ export default class IdeEditor extends View {
   }
 
   // Makes a file's editor. It shows once its colors are there, or after HOLD_MS without.
-  open(k, tab, ws, key, text, cx) {
+  // `locked`: why it can't be edited, when that isn't for its text.
+  open(k, tab, ws, key, text, locked, cx) {
     const { rows, eol, lock } = parse(ws, text), { tabSize, hardTabs } = indentOf(text);
     const lines = rows.map((row) => plainLine(row, tabSize)), start = { line: 0, col: 0 };
     const view = {
-      kind: "code", key, ws, tab, lines, anchor: start, head: start, x: null, undo: [], redo: [], serial: 0, closers: [], tabSize, hardTabs, lang: LANG, lock, laid: null,
+      kind: "code", key, ws, tab, id: k, name: pathOf(ws, tab), lines, anchor: start, head: start, x: null, undo: [], redo: [], serial: 0, closers: [], tabSize, hardTabs, lang: LANG, lock: locked ?? lock, laid: null,
       eol, guides: guidesOf(lines, tabSize), scroll: VirtualListScrollHandle.new(), goto: null, metrics: null, drawn: 0, doc: { colors: [], ui: {} }, sync: null, held: !this.colorless, painted: 0,
       disk: text, saved: 0, dirty: false, editedAt: 0, saving: false, conflict: null, failed: null, asking: false, leaving: null,
       bound: null, panes: new Map(),
@@ -461,6 +487,40 @@ export default class IdeEditor extends View {
     else this.colors(cx);
     if (view.held) cx.spawn(async (cx) => { await cx.sleep(HOLD_MS); if (view.held) { view.held = false; cx.notify(); } });
     return view;
+  }
+
+  // Makes a diff's view, or shows the change as it is now in the one it has: its place on
+  // screen stays, and so do the colors of the lines it had.
+  compare(k, tab, ws, key, patch, text, cx) {
+    const found = sidesOf(patch), marks = marksOf(found), had = this.views.get(k) ?? null;
+    // One tab size for both sides, so that the lines that stayed look the same in each.
+    const { tabSize } = indentOf((found.after.length ? found.after : found.before).join("\n"));
+    const sides = Object.fromEntries(HALVES.map((half) => [half, this.side(`${k}\n${half}`, pathOf(ws, tab), found[half], tabSize, Math.max(0, marks[half].findIndex(Boolean)), had?.sides[half] ?? null)]));
+    this.usedAt = Date.now();
+    if (!this.socket) this.colors(cx);
+    if (had) {
+      Object.assign(had, { text, sides, pairs: found.pairs, marks, laid: null });
+      for (const pane of had.panes.values()) pane.laid = null;
+      return;
+    }
+    const view = { kind: "diff", key, ws, tab, text, sides, pairs: found.pairs, marks, scroll: VirtualListScrollHandle.new(), goto: "center", metrics: null, drawn: 0, laid: null, bound: null, panes: new Map() };
+    this.views.set(k, view);
+    cx.spawn(async (cx) => {
+      await cx.sleep(HOLD_MS);
+      for (const half of HALVES) view.sides[half].held = false;
+      cx.notify();
+    });
+  }
+
+  // One side of a diff. `first`: its first changed line. `had`: the side it takes the place
+  // of, whose lines keep their colors where the text is the same; without one it is held
+  // back until its colors are there, as a file is.
+  side(id, name, rows, tabSize, first, had) {
+    const known = new Map(had?.tabSize === tabSize ? had.lines.map((line) => [line.raw, line]) : []);
+    const lines = rows.map((row) => known.get(row) ?? plainLine(row, tabSize));
+    const side = { id, name, lines, tabSize, guides: guidesOf(lines, tabSize), doc: had?.doc ?? { colors: [], ui: {} }, sync: null, held: !had && !this.colorless, painted: 0, head: { line: first, col: 0 } };
+    if (this.socket) this.tell(side);
+    return side;
   }
 
   // Shows what is on disk now in a file's editor: the cursor stays, and so do the lines
@@ -486,19 +546,19 @@ export default class IdeEditor extends View {
     const link = (this.link = {});
     cx.spawn(async (cx) => {
       while (this.link === link) {
-        if (!this.files().length && Date.now() - this.usedAt > IDLE_MS) { this.link = null; return; }
+        if (!this.views.size && Date.now() - this.usedAt > IDLE_MS) { this.link = null; return; }
         const socket = await this.dial(cx);
         if (this.link !== link) { socket?.close(); return; }
         this.colorless = !socket;
         if (!socket) {
-          for (const view of this.files()) view.held = false;
+          for (const text of this.texts()) text.held = false;
           cx.notify();
           await cx.sleep(RETRY_MS);
           continue;
         }
         this.socket = socket; this.sent = Promise.resolve();
         this.send({ op: "warm" });
-        for (const view of this.files()) this.tell(view);
+        for (const text of this.texts()) this.tell(text);
         await this.listen(socket, link, cx).catch(() => {}); // an answer that isn't JSON ends it too
         if (this.link !== link) return;
         this.socket = null;
@@ -578,11 +638,13 @@ export default class IdeEditor extends View {
     this.sent = this.sent.then(() => socket.write(data)).catch(() => { if (this.socket === socket) socket.close(); });
   }
 
-  // Tells tokenize.mjs of a file as it is now.
+  // Tells tokenize.mjs of a file, or of a side of a diff, as it is now.
   tell(view) {
+    // A diff's empty side has no line to color, where an empty file has one.
+    if (!view.lines.length) { view.held = false; return; }
     const n = ++this.asked;
     view.sync = { opened: n, later: [], tries: (view.sync?.tries ?? -1) + 1 };
-    this.send({ op: "open", doc: viewKey(view.key, view.tab.id), n, name: `${view.ws.root}/${view.tab.path}`, text: view.lines.map((line) => line.raw).join("\n") });
+    this.send({ op: "open", doc: view.id, n, name: view.name, text: view.lines.map((line) => line.raw).join("\n") });
   }
 
   // Tells it of edits (edit.js's splices), which it answers with the lines' new colors.
@@ -591,15 +653,15 @@ export default class IdeEditor extends View {
     splices.forEach((splice, i) => {
       const n = ++this.asked, last = i === splices.length - 1;
       view.sync.later.push({ n, from: splice.from, drop: splice.drop, add: splice.texts.length });
-      this.send({ op: "edit", doc: viewKey(view.key, view.tab.id), n, from: splice.from, drop: splice.drop, lines: splice.texts, ...(last ? { count: view.lines.length } : {}) });
+      this.send({ op: "edit", doc: view.id, n, from: splice.from, drop: splice.drop, lines: splice.texts, ...(last ? { count: view.lines.length } : {}) });
     });
   }
 
   // Colors from tokenize.mjs, for the lines as they were at message `n`: edits made since
   // have moved them, and the ones an edit replaced are left for that edit's own answer.
   answer(m) {
-    const view = this.views.get(m.doc);
-    if (view?.kind !== "code" || !view.sync || m.n < view.sync.opened) return;
+    const view = this.colored(m.doc);
+    if (!view?.sync || m.n < view.sync.opened) return;
     const again = () => { if (view.sync.tries < RESYNCS) this.tell(view); else view.held = false; };
     if (m.lost) return again();
     if (m.problem || !Array.isArray(m.lines)) { view.held = false; return; }
@@ -736,7 +798,7 @@ export default class IdeEditor extends View {
     if (view.conflict && !overwrite) return;
     seal(view);
     const text = view.lines.map((line) => line.raw).join(view.eol), state = stateOf(view), expected = view.conflict ? view.conflict.disk : view.disk;
-    const path = `${view.ws.root}/${view.tab.path}`;
+    const path = view.name;
     view.saving = true; view.failed = null;
     cx.spawn(async (cx) => {
       try {
@@ -759,7 +821,7 @@ export default class IdeEditor extends View {
 
   // Drops the edits for what is on disk now.
   useDisk(view, cx) {
-    const k = viewKey(view.key, view.tab.id), disk = view.conflict?.disk;
+    const k = view.id, disk = view.conflict?.disk;
     view.asking = false; view.leaving = null;
     if (disk === null) { view.dirty = false; this.drop(k); this.problems.set(k, GONE); }
     else if (disk !== undefined) this.refill(view, disk);
@@ -873,7 +935,9 @@ export default class IdeEditor extends View {
   // `here`: its group has the keyboard, or had it last. `drag`: while something is dragged,
   // { slot }: the place among the group's tabs it would land at (null: not among them).
   tab(gid, tab, index, open, here, drag, t) {
-    const on = tab.id === open.active, name = base(tab.path), dirty = Boolean(this.view(tab.id)?.dirty);
+    const on = tab.id === open.active, name = base(tab.path), view = this.view(tab.id), dirty = Boolean(view?.dirty);
+    // Cursor's names for what a diff tab shows: a deleted file is read as a file.
+    const what = tab.kind !== "diff" ? null : view?.kind === "code" ? "(Deleted)" : "(Working Tree)";
     // A line where the dragged tab would go: before this one, or after it as the last.
     const edge = !drag || drag.slot === null ? null : drag.slot === index ? "left" : index === open.tabs.length - 1 && drag.slot > index ? "right" : null;
     const twin = open.tabs.some((other) => other.id !== tab.id && other.kind === tab.kind && base(other.path) === name);
@@ -893,10 +957,9 @@ export default class IdeEditor extends View {
       .when(edge === "left", (el) => el.child(div().absolute().top(0).bottom(0).left(0).w(2).bg(t.accent)))
       .when(edge === "right", (el) => el.child(div().absolute().top(0).bottom(0).right(0).w(2).bg(t.accent)))
       .child(FileIcon(tab.path, { size: 15 }))
-      .child(div().max_w(220).truncate().when(Boolean(tab.preview), (el) => el.italic()).child(name))
+      .child(div().max_w(260).truncate().when(Boolean(tab.preview), (el) => el.italic()).child(what ? `${name} ${what}` : name))
       // Two open files with one name: say which folder each is in.
       .when(twin, (el) => el.child(div().max_w(160).truncate().text_size(12).text_color(t.dim).child(tab.path.split("/").slice(-2, -1)[0] ?? "/")))
-      .when(tab.kind === "diff", (el) => el.child(div().flex_none().text_size(12).text_color(t.ansi3).child("diff")))
       .child(div().id(`close-${tab.id}`).size(18).flex_none().flex().items_center().justify_center().rounded(4).text_color(t.dim)
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_mouse_down("left", stop)
@@ -944,21 +1007,87 @@ export default class IdeEditor extends View {
     return null;
   }
 
-  // A diff, in the editor's font and rows of its line height, so only the ones on screen are drawn.
-  diff(gid, tab, view, t) {
-    const { family, size, height, cell } = this.font(), gutter = Math.ceil(Math.max(4, view.gutter) * cell) + 2;
-    const row = ({ kind, number, text }) => kind === "@"
-      ? div().w_full().px(12).h(height).flex_none().truncate().bg(t.raised).text_color(t.dim).child(text)
-      : h_flex().w_full().h(height).flex_none().gap(10)
-        .when(kind === "+", (el) => el.bg(`${t.ansi2}18`)).when(kind === "-", (el) => el.bg(`${t.ansi1}18`))
-        .child(div().w(gutter).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
-        .child(div().flex_1().min_w(0).truncate().child(text));
+  // The sizes a diff is drawn with, and both sides' lines cut into the rows that fit a half.
+  layDiff(view) {
+    const { height, cell } = this.font(), zoom = settings().zoom ?? 1, { before, after } = view.sides;
+    const gutter = Math.ceil((Math.max(2, String(Math.max(before.lines.length, after.lines.length)).length) + 3) * cell), wide = this.wide.get(view.bound);
+    const cols = wide ? Math.floor((wide / 2 - gutter - 16) / cell) : COLS_UNMEASURED / 2;
+    if (view.laid?.cols !== cols) view.laid = { cols, rows: rowsOf(view.pairs, layout(before.lines, cols), layout(after.lines, cols)) };
+    view.metrics = { height, gutter, cell, zoom, cols };
+    return view.metrics;
+  }
+
+  // A diff: the file as it was on the left and as it is on the right, drawn as a file's
+  // editor draws its rows. One row here holds a row of each side (rowsOf), so the two scroll
+  // as one. A changed line is tinted, more where it changed (marks), and has a sign after
+  // its number; the tints are the theme's ("diffEditor" colors), else Herdr's red and green.
+  // It opens on its first change. What is drawn is this group's view of it (bind).
+  diff(gid, tab, view, t, cx) {
+    const bound = this.bind(view, gid, true);
+    this.stock(cx);
+    if (!bound) return div().flex_1().min_h(0);
+    const { height, gutter, cell, zoom } = this.layDiff(view), { rows } = view.laid, { sides, marks } = view, { family, size } = this.font();
+    const ui = { ...sides.before.doc.ui, ...sides.after.doc.ui };
+    view.drawn = rows.length;
+    // The rows are cut for the group's width: until that is known, the place would be another.
+    if (view.goto && this.wide.has(gid)) {
+      view.goto = null;
+      // The list takes a scroll request between frames, not inside this one.
+      cx.spawn(async (cx) => {
+        if (view.gone || this.shown.get(gid) !== tab.id) return;
+        this.bind(view, gid);
+        if (!view.laid) return;
+        const first = view.laid.rows.findIndex((row) => HALVES.some((half) => row[half] && view.marks[half][row[half].line]));
+        if (first > 0) view.scroll.scroll_to_item(first, "center");
+        cx.notify();
+      });
+    }
+    const tintOf = (kind, color, sign) => {
+      const line = ui[`${kind}Line`] ?? ui[`${kind}Text`] ?? `${color}20`;
+      return { line, text: ui[`${kind}Text`] ?? line, edge: ui[`${kind}Border`] ?? null, gutter: ui[`${kind}Gutter`] ?? line, sign };
+    };
+    const tints = { before: tintOf("removed", t.ansi1, "-"), after: tintOf("inserted", t.ansi2, "+") };
+    const pieceOf = { before: drawn(sides.before.doc.colors, t), after: drawn(sides.after.doc.colors, t) };
+    const half = (name, r) => {
+      const el = div().flex().flex_basis(0).flex_grow(1).min_w(0).h_full().overflow_hidden();
+      if (!r) return el; // the other side's row faces nothing here
+      const side = sides[name], tint = tints[name], line = side.lines[r.line], found = marks[name][r.line];
+      let text = div().flex().flex_1().min_w(0).h_full().relative().when(Boolean(found), (el) => el.bg(tint.line));
+      for (const [from, to] of found ?? []) {
+        const a = Math.max(r.start, colOf(line, from)), z = Math.min(r.end, colOf(line, to));
+        if (z > a) text = text.child(div().absolute().top(0).bottom(0).left((a - r.start + r.pad) * cell).w((z - a) * cell).bg(tint.text).when(Boolean(tint.edge), (el) => el.border_1().border_color(tint.edge)));
+      }
+      if (r.pad > 0) text = text.child(div().w(r.pad * cell).flex_none());
+      text = text.children(pieces(line, r).map(pieceOf[name]));
+      // A wrapped row keeps the guides its indentation reaches.
+      const bars = r.start ? Math.min(side.guides[r.line], Math.ceil(r.pad / side.tabSize)) : side.guides[r.line];
+      for (let level = 0; level < bars; level++) text = text.child(div().absolute().top(0).bottom(0).left(level * side.tabSize * cell).w(1).bg(ui.guide ?? t.border));
+      return el
+        .child(div().w(gutter).flex_none().h_full().flex().items_center().justify_end().pr(cell).text_color(ui.lineNumber ?? t.dim)
+          .when(Boolean(found), (el) => el.bg(tint.gutter))
+          .child(r.start ? "" : String(r.line + 1))
+          .child(div().w(cell).flex_none().child(found && !r.start ? tint.sign : "")))
+        .child(text);
+    };
+    const row = (r) => div().flex().w_full().h(height).flex_none().child(half("before", r.before)).child(half("after", r.after));
     const list = `ide-diff-${gid}-${tab.id}`;
-    return div().flex_1().min_h(0).relative().font_family(family).text_size(size)
-      .child(div().id(`${list}-x`).size_full().overflow_x_scrollbar()
-        .child(div().w_full().min_w(Math.max(300, view.longest * cell + gutter + 20)).h_full()
-          .child(v_virtual_list(list, view.rows.length, height, (i) => String(i), (range) => view.rows.slice(range.start, range.end).map(row)).size_full())))
-      .child(Scrollbar.vertical(list).viewport_from_layout().absolute().inset_0());
+    return div().id(`${list}-area`).flex_1().min_h(0).relative().font_family(family).text_size(size)
+      .on_size_change(this.sized(gid, zoom))
+      .child(v_virtual_list(list, rows.length, height, (i) => String(i), (range) => rows.slice(range.start, range.end).map(row)).track_scroll(view.scroll).size_full())
+      .child(div().absolute().top(0).bottom(0).left("50%").w(1).bg(t.border))
+      .child(Scrollbar.vertical(list).viewport_from_layout().absolute().inset_0())
+      .child(this.ruler(gid, zoom));
+  }
+
+  // Keeps a group's width, which its rows are cut to fit, as its file or diff is resized.
+  sized(gid, zoom) {
+    return (box, cx) => { if (Math.abs(box.width / zoom - (this.wide.get(gid) ?? 0)) >= 1) { this.wide.set(gid, box.width / zoom); cx.notify(); } };
+  }
+
+  // Measures the width of one character of the font it is drawn in, unseen.
+  ruler(gid, zoom) {
+    return div().id(`ide-code-ruler-${gid}`).absolute().top(0).left(0).invisible().whitespace_nowrap().child("0".repeat(RULER))
+      .on_size_change((box, cx) => { const wide = box.width / zoom / RULER; if (wide > 0 && Math.abs(wide - (this.cell ?? 0)) > 0.01) { this.cell = wide; cx.notify(); } });
   }
 
   // A file's editor: rows of colored text, one element per run of one color, with line
@@ -989,14 +1118,7 @@ export default class IdeEditor extends View {
     const cursor = rowOf(view.laid, lines, view.head), caret = colOf(lines[view.head.line], view.head.col);
     const fromCol = colOf(lines[from.line], from.col), toCol = colOf(lines[to.line], to.col);
     const left = (r, col) => gutter + (col - r.start + r.pad) * cell;
-    const piece = ({ text, color, style }) => {
-      let el = div().flex_none().h_full().flex().items_center().whitespace_nowrap().text_color(colors[color] ?? t.foreground).child(text);
-      if (style & 1) el = el.italic();
-      if (style & 2) el = el.font_bold();
-      if (style & 4) el = el.underline();
-      if (style & 8) el = el.line_through();
-      return el;
-    };
+    const piece = drawn(colors, t);
     const row = (r, at) => {
       const line = lines[r.line], current = r.line === headLine;
       let el = h_flex().w_full().h(height).flex_none().relative();
@@ -1018,14 +1140,13 @@ export default class IdeEditor extends View {
     };
     const list = `ide-code-${gid}-${tab.id}`;
     return div().id(`${list}-area`).flex_1().min_h(0).relative().cursor_text().font_family(family).text_size(size)
-      .on_size_change((box, cx) => { if (Math.abs(box.width / zoom - (this.wide.get(gid) ?? 0)) >= 1) { this.wide.set(gid, box.width / zoom); cx.notify(); } })
+      .on_size_change(this.sized(gid, zoom))
       .on_mouse_down("left", (e, cx) => this.press(gid, view, e, cx))
       .on_window_mouse_move((e, cx) => this.pull(gid, view, e, cx))
       .on_mouse_up("left", () => { this.drag = null; })
       .child(v_virtual_list(list, rows.length, height, (i) => String(i), (range) => rows.slice(range.start, range.end).map((r, n) => row(r, range.start + n))).track_scroll(view.scroll).size_full())
       .child(Scrollbar.vertical(list).viewport_from_layout().absolute().inset_0())
-      .child(div().id(`ide-code-ruler-${gid}`).absolute().top(0).left(0).invisible().whitespace_nowrap().child("0".repeat(RULER))
-        .on_size_change((box, cx) => { const wide = box.width / zoom / RULER; if (wide > 0 && Math.abs(wide - (this.cell ?? 0)) > 0.01) { this.cell = wide; cx.notify(); } }));
+      .child(this.ruler(gid, zoom));
   }
 
   welcome(t, ws) {
@@ -1053,7 +1174,7 @@ export default class IdeEditor extends View {
     for (const [k, view] of this.views) {
       const where = view.key === key ? holding(view.tab.id) : [];
       if (!where.length && !view.dirty && !view.saving) this.drop(k);
-      else if (view.kind === "code" && view.key === key) this.prune(view, where);
+      else if (view.key === key) this.prune(view, where);
     }
     for (const k of this.problems.keys()) if (!groups.some(([, group]) => group.tabs.some((tab) => viewKey(key, tab.id) === k))) this.problems.delete(k);
 
@@ -1134,7 +1255,7 @@ export default class IdeEditor extends View {
       .child(this.crumbs(tab, t))
       .when(Boolean(notice), (el) => el.child(notice))
       .child(view?.kind === "code" ? (view.held ? div().flex_1().min_h(0) : this.code(gid, tab, view, here, t, cx))
-        : view?.kind === "diff" ? this.diff(gid, tab, view, t)
+        : view?.kind === "diff" ? (HALVES.some((half) => view.sides[half].held) ? div().flex_1().min_h(0) : this.diff(gid, tab, view, t, cx))
         : div().flex_1().min_h(0).p(12).text_color(problem ? t.ansi1 : t.dim).child(problem ?? (ws.on ? "Loading…" : "")))
       .when(Boolean(where), (el) => el.child(mark()));
   }

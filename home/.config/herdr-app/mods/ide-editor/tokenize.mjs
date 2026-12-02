@@ -50,7 +50,9 @@ const TYPES = { other: 0, comment: 1, string: 2, regex: 3 };
 const BRACKETS = ["#FFD700", "#DA70D6", "#179FFF"], UNEXPECTED = "#FF1212CC";
 const BLANK = /^\s+$/;
 const UI = [["background", "editor.background"], ["foreground", "editor.foreground"], ["lineNumber", "editorLineNumber.foreground"], ["lineNumberActive", "editorLineNumber.activeForeground"],
-  ["selection", "editor.selectionBackground"], ["lineHighlight", "editor.lineHighlightBackground"], ["guide", "editorIndentGuide.background1"], ["guide", "editorIndentGuide.background"], ["cursor", "editorCursor.foreground"]];
+  ["selection", "editor.selectionBackground"], ["lineHighlight", "editor.lineHighlightBackground"], ["guide", "editorIndentGuide.background1"], ["guide", "editorIndentGuide.background"], ["cursor", "editorCursor.foreground"],
+  ["insertedLine", "diffEditor.insertedLineBackground"], ["insertedText", "diffEditor.insertedTextBackground"], ["insertedBorder", "diffEditor.insertedTextBorder"], ["insertedGutter", "diffEditorGutter.insertedLineBackground"],
+  ["removedLine", "diffEditor.removedLineBackground"], ["removedText", "diffEditor.removedTextBackground"], ["removedBorder", "diffEditor.removedTextBorder"], ["removedGutter", "diffEditorGutter.removedLineBackground"]];
 
 // JSON with comments and trailing commas, as VS Code writes its own files.
 function jsonc(text) {

@@ -1,10 +1,11 @@
 // The IDE side panel's source control: every git repo at or under the folder in shared
 // "ide.workspace", each with its branch and uncommitted files. A folder that is not a repo
 // itself but holds several (a meta workspace's working copy) lists them all; a folder with
-// none inside falls back to the repo it sits in. Opening a file shows its diff in ide-editor.
-// Mouse: click previews a diff, double-click opens it in a tab that stays.
+// none inside falls back to the repo it sits in. Opening a file shows its diff in ide-editor;
+// a new file has none, and opens as the file it is.
+// Mouse: click previews it, double-click opens it in a tab that stays.
 // Keyboard, once focused: up/down or k/j move, left/right or h/l fold and unfold a repo,
-// space previews a diff and stays, enter opens it and moves to the editor, escape goes back
+// space previews a file and stays, enter opens it and moves to the editor, escape goes back
 // to the terminal.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
@@ -25,7 +26,7 @@ const FIND = 'find "$1" -maxdepth 3 \\( -name node_modules -o -name .venv -o -na
 // ide-changes and ide-editor:
 //   "ide.open": { [workspaceKey]: { tabs: [Tab], active: Tab id or null } }
 //   Tab: { id, kind: "file", path }             path from the workspace root; id is the path
-//        { id, kind: "diff", repo, path, fresh } repo: its absolute folder; fresh: untracked
+//        { id, kind: "diff", repo, path }        repo: its absolute folder; path: from there
 //        either with preview: true while it is the one tab the next preview replaces
 const workspaceKey = (ws) => JSON.stringify([ws.on ?? null, ws.root]);
 
@@ -50,7 +51,21 @@ function openTab(key, tab, keep) {
   setShared("ide.open", all);
 }
 
-const diffTab = (repo, file) => ({ id: `diff:${repo.dir}:${file.path}`, kind: "diff", repo: repo.dir, path: file.path, fresh: file.fresh });
+// A path from the workspace root, the way a file tab names it: with ".." for each folder to
+// leave, when the repo is the one around the workspace.
+function fromRoot(root, path) {
+  const here = root.split("/"), there = path.split("/");
+  let shared = 0;
+  while (shared < here.length && shared < there.length && here[shared] === there[shared]) shared++;
+  return [...here.slice(shared).map(() => ".."), ...there.slice(shared)].join("/");
+}
+
+// The tab a changed file opens in: its diff, or the file itself when it is new.
+function tabOf(ws, repo, file) {
+  if (file.status !== "A") return { id: `diff:${repo.dir}:${file.path}`, kind: "diff", repo: repo.dir, path: file.path };
+  const path = fromRoot(ws.root, `${repo.dir}/${file.path}`);
+  return { id: path, kind: "file", path };
+}
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -86,9 +101,10 @@ async function repoStatus(dir, ws) {
   // "## main...origin/main [ahead 1]", "## No commits yet on main", "## HEAD (no branch)"
   const head = entries[0]?.startsWith("## ") ? entries.shift().slice(3) : "";
   const files = entries.slice(0, PER_REPO).map((entry) => {
-    const xy = entry.slice(0, 2), fresh = xy === "??";
+    const xy = entry.slice(0, 2);
     const conflict = xy.includes("U") || xy === "AA" || xy === "DD";
-    return { path: entry.slice(3), fresh, status: conflict ? "U" : xy.includes("D") ? "D" : fresh || xy.includes("A") ? "A" : "M" };
+    // "A": new, whether untracked ("??") or added to the index.
+    return { path: entry.slice(3), status: conflict ? "U" : xy.includes("D") ? "D" : xy === "??" || xy.includes("A") ? "A" : "M" };
   });
   return { dir, name, branch: head.replace(/^No commits yet on /, "").split("...")[0], files, more: Math.max(0, entries.length - PER_REPO), problem: null };
 }
@@ -172,7 +188,7 @@ export default class IdeChanges extends View {
     for (const repo of this.repos ?? []) {
       const open = !this.folded.has(repo.dir);
       rows.push({ id: `repo:${repo.dir}`, repo, open });
-      if (open) for (const file of repo.files) rows.push({ id: diffTab(repo, file).id, repo, file });
+      if (open) for (const file of repo.files) rows.push({ id: tabOf(this.ws, repo, file).id, repo, file });
     }
     return rows;
   }
@@ -208,7 +224,7 @@ export default class IdeChanges extends View {
     } else if ((name === "open" || name === "edit") && row) {
       if (!row.file) this.fold(row.repo, row.open);
       else {
-        openTab(ws.key, diffTab(row.repo, row.file), name === "edit");
+        openTab(ws.key, tabOf(ws, row.repo, row.file), name === "edit");
         if (name === "edit") run("ide-editor.focus");
       }
     }
@@ -246,7 +262,7 @@ export default class IdeChanges extends View {
     const parts = file.path.split("/"), name = parts.pop();
     return base.h(22).pl(26).drag_paths([`${repo.dir}/${file.path}`], { on: ws.on })
       // A double-click arrives as two clicks: the first previews, the second keeps.
-      .on_click(pick((e) => openTab(ws.key, diffTab(repo, file), e.click_count > 1)))
+      .on_click(pick((e) => openTab(ws.key, tabOf(ws, repo, file), e.click_count > 1)))
       .child(FileIcon(file.path))
       .child(div().flex_none().max_w(180).truncate().text_color(colors[file.status]).child(name))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(parts.join("/")))

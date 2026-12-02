@@ -41,7 +41,7 @@ const CREATE = 'if [ -e "$2" ] || [ -L "$2" ]; then echo "It already exists." >&
 // ide-changes and ide-editor:
 //   "ide.open": { [workspaceKey]: { tabs: [Tab], active: Tab id or null } }
 //   Tab: { id, kind: "file", path }             path from the workspace root; id is the path
-//        { id, kind: "diff", repo, path, fresh } repo: its absolute folder; fresh: untracked
+//        { id, kind: "diff", repo, path }        repo: its absolute folder; path: from there
 //        either with preview: true while it is the one tab the next preview replaces
 // A file for ide-editor to show (here: to the side of the group with the keyboard):
 //   "ide.reveal": { key: workspaceKey, path, at: when it was asked (ms), side: true }
