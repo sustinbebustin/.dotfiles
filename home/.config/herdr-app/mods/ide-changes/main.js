@@ -81,7 +81,8 @@ async function repoStatus(dir, ws) {
   const name = dir === ws.root || !dir.startsWith(`${ws.root}/`) ? dir.split("/").pop() : dir.slice(ws.root.length + 1);
   const r = await exec("git", [...READ, "status", "--porcelain=v1", "-b", "-z", "--no-renames", "--untracked-files=all"], { cwd: dir, on: ws.on });
   if (r.code !== 0) return { dir, name, branch: null, files: [], more: 0, problem: r.stderr.trim() || "git status failed" };
-  const entries = r.stdout.split("\0").filter(Boolean);
+  // An untracked folder is a repo of its own, which git does not look into: it has its own list.
+  const entries = r.stdout.split("\0").filter((entry) => entry && !entry.endsWith("/"));
   // "## main...origin/main [ahead 1]", "## No commits yet on main", "## HEAD (no branch)"
   const head = entries[0]?.startsWith("## ") ? entries.shift().slice(3) : "";
   const files = entries.slice(0, PER_REPO).map((entry) => {
