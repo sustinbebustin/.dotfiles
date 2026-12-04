@@ -1,0 +1,2 @@
+# Skip distributions uploaded in the last 3 days (supply-chain cooldown; matches pnpm minimumReleaseAge).
+exclude-newer = "3 days"

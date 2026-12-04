@@ -1,0 +1,3 @@
+[install]
+# Skip versions published in the last 3 days (supply-chain cooldown; matches pnpm minimumReleaseAge).
+minimumReleaseAge = 259200
