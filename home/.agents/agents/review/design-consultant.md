@@ -2,7 +2,7 @@
 name: design-consultant
 description: Design and UX consultant for interface *design decisions* -- ones being made, under discussion, or already made. Invoke for a new surface or flow with no existing pattern to follow, a new component, a redesign or re-architecture of existing UI, a change to an established layout / hierarchy / interaction / state model, or a deliberate design pass (responsive adaptation, accessibility remediation, UI performance, motion, theming and tokens, UX-copy overhaul). Also invoke when choosing between UI/UX approaches, or when asked to critique or audit a surface. DO NOT invoke to extend an existing pattern with another instance of itself -- a new partner tile, table row, column, form field, select option, or route that clones a working sibling -- nor for wiring, plumbing, config, or React/Next/Go implementation correctness. Touching a `.tsx` file is not the trigger; making a design decision is.
 model: opus
-effort: medium
+effort: high
 skills: impeccable
 tools: Read, Glob, Grep, Bash, WebFetch
 color: pink

@@ -3,7 +3,7 @@ name: vet-verifier
 description: Adversarial verifier for /vet findings. Tries to refute each finding it is handed -- reads the code, audits reachability from real entry points, runs the overlay's data probes -- and sweeps the codebase for variants of every confirmed defect. Dispatched by /vet's workflow; never edits code.
 disallowedTools: Edit, Write, NotebookEdit, Agent
 model: opus
-effort: medium
+effort: high
 ---
 
 # Vet Verifier

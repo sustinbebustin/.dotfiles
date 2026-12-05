@@ -4,7 +4,7 @@ description: Single entry point for codebase exploration. Hand it one exploratio
 tools: Agent, Read, Bash, Grep, Glob
 disallowedTools: Edit, Write, NotebookEdit
 model: opus
-effort: medium
+effort: high
 color: green
 ---
 

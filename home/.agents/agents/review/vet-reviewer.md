@@ -3,7 +3,7 @@ name: vet-reviewer
 description: Read-only code reviewer for a diff, commit, or PR. Applies the lens files its prompt names (default lens core -- bugs, breakage, security, contract skew) and reports each finding with a concrete failure scenario. Dispatched by /vet; also usable directly for any language-agnostic review.
 tools: Bash, Read, Glob, Grep, Skill, WebFetch, mcp__context7__query-docs, mcp__context7__resolve-library-id
 model: opus
-effort: medium
+effort: high
 ---
 
 # Vet Reviewer
