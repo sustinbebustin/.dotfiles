@@ -59,7 +59,7 @@ func literalLoopOf(x *syntax.ForClause, it *syntax.WordIter) *LiteralLoop {
 	}
 	values := make([]string, 0, len(it.Items))
 	for _, w := range it.Items {
-		if !IsLiteral(w) {
+		if !IsLiteral(w) || HoldsNUL(w) {
 			return nil
 		}
 		values = append(values, WordLit(w))
@@ -75,8 +75,9 @@ func literalLoopOf(x *syntax.ForClause, it *syntax.WordIter) *LiteralLoop {
 // unconditional ones.
 type Census struct {
 	Sites map[string][]Site
-	// Opaque is set by eval, source and `.`: they can bind anything, so no
-	// variable's value is known.
+	// Opaque is set by eval, source and `.`, and by code stored to run later
+	// (see StoresCode): they can bind anything, so no variable's value is
+	// known.
 	Opaque bool
 }
 
@@ -100,8 +101,13 @@ var opaqueCommands = map[string]bool{
 
 // shellSpecials are variables the shell itself rewrites as commands run --
 // `$_` after every command, REPLY after a bare read, OPTARG after getopts -- so
-// a binding the census saw says nothing about their value later.
+// a binding the census saw says nothing about their value later. The same goes
+// for zsh's tied pairs: assigning the array `cdpath` rewrites CDPATH.
 var shellSpecials = map[string]bool{
+	"PATH": true, "path": true, "CDPATH": true, "cdpath": true, "FPATH": true, "fpath": true,
+	"MANPATH": true, "manpath": true, "MAILPATH": true, "mailpath": true,
+	"MODULE_PATH": true, "module_path": true, "FIGNORE": true, "fignore": true,
+	"PSVAR": true, "psvar": true, "WATCH": true, "watch": true,
 	"_": true, "REPLY": true, "reply": true, "OPTARG": true, "OPTIND": true, "MAPFILE": true,
 	"COPROC": true, "PWD": true, "OLDPWD": true, "RANDOM": true, "SRANDOM": true, "SECONDS": true,
 	"LINENO": true, "BASH_REMATCH": true, "PIPESTATUS": true, "pipestatus": true, "status": true,
@@ -151,7 +157,8 @@ func TopLevel(stmts []*syntax.Stmt) []*syntax.Stmt {
 
 // TakeCensus records the bindings of every variable in file.
 func TakeCensus(file *syntax.File) Census {
-	c := Census{Sites: map[string][]Site{}}
+	// Code stored to run later (see StoresCode) can bind anything, like eval.
+	c := Census{Sites: map[string][]Site{}, Opaque: StoresCode(file)}
 	counted := map[*syntax.Assign]bool{}
 
 	for _, st := range TopLevel(file.Stmts) {
@@ -263,9 +270,10 @@ func (c *Census) addAssign(a *syntax.Assign, kind BindKind, end syntax.Pos, call
 		return
 	}
 	c.add(a.Name.Value, Site{
-		Kind:    kind,
-		Value:   WordLit(a.Value),
-		Literal: IsLiteral(a.Value),
+		Kind:  kind,
+		Value: WordLit(a.Value),
+		// A value with a NUL in it is more than the text WordLit renders.
+		Literal: IsLiteral(a.Value) && !HoldsNUL(a.Value),
 		End:     end,
 		Call:    call,
 		Single:  isArithmetic(a.Value),
@@ -419,41 +427,39 @@ func (c Census) LiteralValue(name string, pos syntax.Pos) (string, bool) {
 // value the census pins it to where w stands (see LiteralValue). ok is false
 // for any other expansion, and for a value that could split, glob or expand
 // further: IFS is rebound, or the value holds whitespace, a glob or brace
-// character, or a leading tilde.
+// character, or a leading tilde. It is false too for a variable zsh reads a
+// subscript or modifier after (see zshSuffix), and for a word that comes to
+// nothing with no quotes around it, which the shell drops.
 func (c Census) WordText(w *syntax.Word) (string, bool) {
 	if w == nil {
 		return "", false
 	}
 	var sb strings.Builder
-	param := func(pe *syntax.ParamExp) bool {
-		name, plain := PlainParamName(pe)
-		if !plain || c.Bound("IFS") {
-			return false
-		}
-		value, known := c.LiteralValue(name, w.Pos())
-		if !known || strings.HasPrefix(value, "~") || strings.ContainsAny(value, " \t\n*?[{") {
-			return false
-		}
+	quoted := false
+	param := func(pe *syntax.ParamExp, next syntax.WordPart) bool {
+		value, known := c.pinned(pe, next, w.Pos())
 		sb.WriteString(value)
-		return true
+		return known
 	}
-	for _, p := range w.Parts {
+	for i, p := range w.Parts {
 		switch x := p.(type) {
 		case *syntax.Lit:
 			sb.WriteString(LitText(x))
 		case *syntax.SglQuoted:
+			quoted = true
 			sb.WriteString(SglText(x))
 		case *syntax.ParamExp:
-			if !param(x) {
+			if !param(x, partAfter(w.Parts, i)) {
 				return "", false
 			}
 		case *syntax.DblQuoted:
-			for _, dp := range x.Parts {
+			quoted = true
+			for j, dp := range x.Parts {
 				switch y := dp.(type) {
 				case *syntax.Lit:
 					sb.WriteString(y.Value)
 				case *syntax.ParamExp:
-					if !param(y) {
+					if !param(y, partAfter(x.Parts, j)) {
 						return "", false
 					}
 				default:
@@ -464,7 +470,236 @@ func (c Census) WordText(w *syntax.Word) (string, bool) {
 			return "", false
 		}
 	}
+	if sb.Len() == 0 && !quoted {
+		return "", false
+	}
 	return sb.String(), true
+}
+
+// pinned returns the one literal value pe expands to where the word at pos
+// stands, when it is a plain $NAME or ${NAME} the census pins (see
+// LiteralValue) to text the shell passes on unchanged; next is the part that
+// follows pe in its word. See WordText for what rules a value out.
+func (c Census) pinned(pe *syntax.ParamExp, next syntax.WordPart, pos syntax.Pos) (string, bool) {
+	name, plain := PlainParamName(pe)
+	if !plain || c.Bound("IFS") {
+		return "", false
+	}
+	if subscript, modifier := zshSuffix(pe, next); subscript || modifier {
+		return "", false
+	}
+	value, known := c.LiteralValue(name, pos)
+	if !known || strings.HasPrefix(value, "~") || strings.ContainsAny(value, " \t\n*?[{") {
+		return "", false
+	}
+	return value, true
+}
+
+// loopItem reports a plain $NAME or ${NAME} that is one word even unquoted,
+// though which word is not known: pos stands in the body of the for loop that
+// is NAME's only binding, and every item of that loop is plain text the shell
+// neither splits nor globs. next is the part that follows pe in its word.
+func (c Census) loopItem(pe *syntax.ParamExp, next syntax.WordPart, pos syntax.Pos) bool {
+	name, plain := PlainParamName(pe)
+	if !plain || !c.Tracked(name) || c.Bound("IFS") {
+		return false
+	}
+	// A modifier can put whitespace into the value (`$v:s/a/b c/`), which
+	// then splits.
+	if subscript, modifier := zshSuffix(pe, next); subscript || modifier {
+		return false
+	}
+	ss := c.Sites[name]
+	if len(ss) != 1 || ss[0].Loop == nil {
+		return false
+	}
+	loop := ss[0].Loop
+	if !pos.After(loop.Do) || !loop.Done.After(pos) {
+		return false
+	}
+	for _, item := range loop.Values {
+		if item == "" || strings.HasPrefix(item, "=") || strings.ContainsAny(item, " \t\n$`\\"+globChars) {
+			return false
+		}
+	}
+	return true
+}
+
+// ArgKind says how much of a command word the guard can still read once the
+// shell has expanded it. The kinds are ordered: each promises everything the
+// ones before it do.
+type ArgKind int
+
+const (
+	// ArgUnknown is a word that may become any number of arguments holding
+	// anything: an unquoted expansion, an array, "$@".
+	ArgUnknown ArgKind = iota
+	// ArgGlobbed is text that brace or glob expansion may make several
+	// arguments of, or none, each beginning with Arg.Lead.
+	ArgGlobbed
+	// ArgOne is exactly one argument, beginning with Arg.Lead.
+	ArgOne
+	// ArgFixed is exactly one argument, Arg.Text.
+	ArgFixed
+)
+
+// Arg is what one word of a command becomes (see Census.Arg).
+type Arg struct {
+	Kind ArgKind
+	// Text is the argument when Kind is ArgFixed. Otherwise it is only what
+	// could be read of the word: its literal text.
+	Text string
+	// Lead is text every argument the word yields begins with. It is empty
+	// for ArgUnknown.
+	Lead string
+}
+
+// Arg reads w as the arguments its command receives. Only literal text is
+// read. An expansion inside double quotes stays in its word, so the text
+// written before it is still how the argument begins; the same holds for a
+// for-loop variable over plain items (see loopItem) and for every argument a
+// glob or brace list makes. Anything that can split -- any other unquoted
+// expansion, an array, zsh's `"$x[@]"` and `"$=x"` -- leaves the word unknown.
+//
+// A variable's value is never read here, even one WordText pins: what a word
+// can be has to hold against a value that is not the one assigned.
+func (c Census) Arg(w *syntax.Word) Arg {
+	return c.arg(w, false)
+}
+
+// ArgIfQuoted reads w as Arg would if w were written inside double quotes:
+// its unquoted expansions stay in the word, and its glob and brace characters
+// are text. It answers whether quoting is all a word needs to be readable,
+// which is a rewrite the agent can make itself.
+func (c Census) ArgIfQuoted(w *syntax.Word) Arg {
+	return c.arg(w, true)
+}
+
+func (c Census) arg(w *syntax.Word, asQuoted bool) Arg {
+	if w == nil {
+		return Arg{}
+	}
+	b := argReader{kind: ArgFixed, leading: true, asQuoted: asQuoted}
+	// inQuotes reads an expansion that stands, or is taken to stand, inside
+	// double quotes.
+	inQuotes := func(parts []syntax.WordPart, i int) {
+		switch y := parts[i].(type) {
+		case *syntax.ParamExp:
+			if subscript, _ := zshSuffix(y, partAfter(parts, i)); subscript || !oneWordParam(y) {
+				b.cut(ArgUnknown)
+			} else {
+				b.cut(ArgOne)
+			}
+		case *syntax.CmdSubst, *syntax.ArithmExp:
+			b.cut(ArgOne)
+		default:
+			b.cut(ArgUnknown)
+		}
+	}
+	for i, p := range w.Parts {
+		switch x := p.(type) {
+		case *syntax.Lit:
+			b.unquoted(x, i == 0)
+		case *syntax.SglQuoted:
+			if x.Dollar {
+				// $'...' is decoded by the shell, and zsh and bash decode it
+				// differently.
+				b.cut(ArgOne)
+			}
+			b.add(SglText(x))
+		case *syntax.ParamExp:
+			switch {
+			case c.loopItem(x, partAfter(w.Parts, i), w.Pos()):
+				b.cut(ArgOne)
+			case asQuoted:
+				inQuotes(w.Parts, i)
+			default:
+				b.cut(ArgUnknown)
+			}
+		case *syntax.CmdSubst, *syntax.ArithmExp:
+			if asQuoted {
+				inQuotes(w.Parts, i)
+			} else {
+				b.cut(ArgUnknown)
+			}
+		case *syntax.DblQuoted:
+			for j, dp := range x.Parts {
+				if lit, ok := dp.(*syntax.Lit); ok {
+					if !quotedTextStays(lit.Value) {
+						b.cut(ArgUnknown)
+					}
+					b.add(lit.Value)
+					continue
+				}
+				inQuotes(x.Parts, j)
+			}
+		default:
+			b.cut(ArgUnknown)
+		}
+	}
+	if b.kind == ArgUnknown {
+		return Arg{Text: b.text.String()}
+	}
+	return Arg{Kind: b.kind, Text: b.text.String(), Lead: b.lead.String()}
+}
+
+// argReader accumulates one word for Census.Arg.
+type argReader struct {
+	kind       ArgKind
+	text, lead strings.Builder
+	// leading is true until the first thing the guard cannot read.
+	leading bool
+	// asQuoted reads the word as if it stood in double quotes (see
+	// Census.ArgIfQuoted).
+	asQuoted bool
+}
+
+// add appends text the guard can read.
+func (b *argReader) add(s string) {
+	b.text.WriteString(s)
+	if b.leading {
+		b.lead.WriteString(s)
+	}
+}
+
+// cut marks a point the guard cannot read past, which makes the word no more
+// than kind.
+func (b *argReader) cut(kind ArgKind) {
+	b.leading = false
+	b.kind = min(b.kind, kind)
+}
+
+// unquoted reads a literal outside quotes, where the shell still expands
+// braces and globs. first reports that the literal starts its word, where an
+// `=` is zsh's command-path expansion.
+func (b *argReader) unquoted(x *syntax.Lit, first bool) {
+	raw := x.Value
+	at := strings.IndexAny(raw, globChars)
+	if first && strings.HasPrefix(raw, "=") {
+		at = 0
+	}
+	switch {
+	case strings.ContainsAny(raw, "$`"):
+		// A `$` the parser left as text is zsh's `$=name` or `$~name`, which
+		// expand inside double quotes too.
+		b.cut(ArgUnknown)
+		b.add(LitText(x))
+	case at < 0 || b.asQuoted:
+		b.add(LitText(x))
+	case strings.Contains(raw, "#"):
+		// A glob's `x#` matches no x at all, so not even the text before it
+		// is certain.
+		b.cut(ArgUnknown)
+		b.add(LitText(x))
+	case strings.Contains(raw, `\`):
+		// Escapes and glob characters together are not worth reading apart.
+		b.cut(ArgUnknown)
+		b.add(LitText(x))
+	default:
+		b.add(raw[:at])
+		b.cut(ArgGlobbed)
+		b.add(raw[at:])
+	}
 }
 
 // LeadingLiteral returns the literal text w starts with, up to its first

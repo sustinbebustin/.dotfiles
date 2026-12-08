@@ -21,18 +21,28 @@ var gitValueFlags = map[string]bool{
 // GitSubcommand returns the subcommand in args, the words after `git`, plus
 // the words that follow it. name is empty when there is none.
 func GitSubcommand(args []string) (name string, rest []string) {
+	if i := GitSubcommandIndex(args); i >= 0 {
+		return args[i], args[i+1:]
+	}
+	return "", nil
+}
+
+// GitSubcommandIndex returns where in args, the words after `git`, the
+// subcommand stands: the first word that is neither a top-level flag nor a
+// flag's value. It is -1 when there is none.
+func GitSubcommandIndex(args []string) int {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
 		case !strings.HasPrefix(a, "-"):
-			return a, args[i+1:]
+			return i
 		case strings.Contains(a, "="):
 			// A flag with its value attached (--git-dir=x).
 		case gitValueFlags[a]:
 			i++
 		}
 	}
-	return "", nil
+	return -1
 }
 
 // Rebase is what a `git rebase` invocation asks for, as far as the guards

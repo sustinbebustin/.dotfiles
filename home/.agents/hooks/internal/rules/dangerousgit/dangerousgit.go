@@ -31,9 +31,14 @@
 // that writes - by an explicit POST, PUT or PATCH, or by the payload flags that
 // make gh choose POST on its own. See checkGhAPI.
 //
-// A gh call whose command the guard cannot read asks too: one with an
-// expansion in the two words that name the command (`gh repo "$verb"`), and any
-// gh call in a nested script that lost its expansions. See checkCall.
+// A gh call the guard cannot read asks too: one with an expansion in the two
+// words that name the command (`gh repo "$verb"`), and any gh call in a nested
+// script that lost its expansions. See checkCall. `gh api` is named by its
+// first word alone, so an expansion may stand inside its endpoint (`gh api
+// "repos/$r/tags"`) or a flag's value; one that could itself be a flag, or
+// that is the method, asks. See ghAPIArgs. One that only lacks its quotes is
+// denied with that rewrite, which the agent makes without a human (see
+// checkGhAPI).
 //
 // The exception is a session that holds a grant (see package grant): the user
 // approved a skill up front, so the steps that skill ends on run unprompted.
@@ -95,9 +100,10 @@ func Check(req *hook.Request) hook.Verdict {
 		return hook.Allowed()
 	}
 	lossy := req.Origin == hook.NestedLossy
+	vars := shellast.TakeCensus(file)
 	first := hook.Allowed()
 	if denied, hit := shellast.FirstCall(file, func(c *syntax.CallExpr) (hook.Verdict, bool) {
-		v, guarded := checkCall(c, lossy, req.Granted)
+		v, guarded := checkCall(c, vars, lossy, req.Granted)
 		if guarded && first.Decision == hook.Allow {
 			first = v
 		}
@@ -120,13 +126,14 @@ var ghText = regexp.MustCompile(`\bgh\b`)
 // guardedCommandText matches a word that names git or gh.
 var guardedCommandText = regexp.MustCompile(`\b(git|gh)\b`)
 
-// checkCall judges one call. lossy marks a nested script whose text had the
-// outer shell's expansions dropped from it (see checkPush). granted are the
-// prompts the session's grant waives (see checkGh and checkRefspec).
+// checkCall judges one call. vars are the whole command's variable bindings
+// (see ghAPIArgs). lossy marks a nested script whose text had the outer
+// shell's expansions dropped from it (see checkPush). granted are the prompts
+// the session's grant waives (see checkGh and checkRefspec).
 //
 // Brace lists are written out first, since the checks read arguments by
 // position and `gh {pr,close} 3` runs `gh pr close 3`.
-func checkCall(c *syntax.CallExpr, lossy bool, granted grant.Ops) (hook.Verdict, bool) {
+func checkCall(c *syntax.CallExpr, vars shellast.Census, lossy bool, granted grant.Ops) (hook.Verdict, bool) {
 	words, ok := shellast.ExpandBraces(c.Args)
 	if !ok {
 		if slices.ContainsFunc(words, func(w *syntax.Word) bool {
@@ -153,21 +160,41 @@ func checkCall(c *syntax.CallExpr, lossy bool, granted grant.Ops) (hook.Verdict,
 
 	switch shellast.CommandName(name) {
 	case "git":
+		// The word where the subcommand goes decides how every word after it
+		// is read. One that is not plain text renders as less than it is --
+		// `git "$sub" origin main` reads as `git "" origin main` -- and could
+		// be any subcommand; so could a glob.
+		at := shellast.GitSubcommandIndex(args)
+		if at >= 0 && (!literals[at] || !shellast.IsOneArgument(operands[at])) {
+			return hook.Asked("git with a shell expansion where its subcommand goes - allow?"), true
+		}
 		wrappers := words[:max(len(words)-len(operands)-1, 0)]
 		return checkGit(args, literals, params, noopSequenceEditor(c.Assigns, wrappers), lossy,
 			granted.Has(grant.PushMain))
 	case "gh":
-		// The first two words name the gh command (`repo delete`). One that
-		// is not plain text renders as less than it is -- `gh repo "$verb"`
-		// reads as `gh repo` -- and could be any command, a denied one
-		// included.
-		if slices.Contains(literals[:min(len(literals), 2)], false) {
-			return hook.Asked("gh with a shell expansion in the words that name its command - allow?"), true
+		var v hook.Verdict
+		var guarded bool
+		if len(args) > 0 && literals[0] && args[0] == "api" {
+			// `api` is a command name on its own: the words after it are its
+			// arguments, and checkGhAPI reads each for what it can be.
+			v, guarded = checkGhAPI(operands[1:], vars, exact)
+		} else {
+			// The first two words name any other gh command (`repo delete`).
+			// One that is not plain text renders as less than it is -- `gh
+			// repo "$verb"` reads as `gh repo` -- and could be any command, a
+			// denied one included. So could a glob: `gh a*` is `gh api` beside
+			// a file of that name.
+			if slices.ContainsFunc(operands[:min(len(operands), 2)], func(w *syntax.Word) bool {
+				return !shellast.IsLiteral(w) || !shellast.IsOneArgument(w)
+			}) {
+				return hook.Asked("gh with a shell expansion in the words that name its command - allow?"), true
+			}
+			// named reports that those words are the text gh receives, which
+			// is all a grant needs to know (see checkGh).
+			named := !lossy && len(literals) > 1
+			v, guarded = checkGh(args, named, granted)
 		}
-		// named reports that those words are the text gh receives, which is
-		// all a grant needs to know (see checkGh).
-		named := !lossy && len(literals) > 1
-		if v, guarded := checkGh(args, exact, named, granted); guarded {
+		if guarded {
 			return v, true
 		}
 		// A lossy script hides the same thing differently: the expansion is
@@ -365,9 +392,8 @@ func checkRebase(rest []string, literal, noopEditor bool) (hook.Verdict, bool) {
 	return hook.Verdict{}, false
 }
 
-// checkGh judges one gh call. args are the tokens following `gh`, and exact
-// whether they are the text gh will receive: every one a literal, in a script
-// that lost none of its expansions.
+// checkGh judges one gh call other than `gh api` (see checkGhAPI). args are
+// the tokens following `gh`.
 //
 // granted lets `gh pr merge`, `gh release create` and `gh workflow run` run
 // unprompted where the session's grant names them: the user approved the
@@ -377,7 +403,7 @@ func checkRebase(rest []string, literal, noopEditor bool) (hook.Verdict, bool) {
 // rest may hold expansions -- a PR number in a variable, `--target "$(git
 // rev-parse HEAD)"` -- because a grant waives the operation whatever it is
 // pointed at, and a command an expansion runs is judged as its own call.
-func checkGh(args []string, exact, named bool, granted grant.Ops) (hook.Verdict, bool) {
+func checkGh(args []string, named bool, granted grant.Ops) (hook.Verdict, bool) {
 	if len(args) == 0 {
 		return hook.Verdict{}, false
 	}
@@ -452,10 +478,47 @@ func checkGh(args []string, exact, named bool, granted grant.Ops) (hook.Verdict,
 				return hook.Asked(fmt.Sprintf("gh run %s mutates a workflow run - allow?", args[1])), true
 			}
 		}
-	case "api":
-		return checkGhAPI(args[1:], exact)
 	}
 	return hook.Verdict{}, false
+}
+
+// ghAPIArg is one word after `gh api`, as the flag scan reads it.
+type ghAPIArg struct {
+	// text is the word as gh receives it when fixed is set, and only what
+	// the guard could read of it otherwise.
+	text string
+	// fixed reports a word the guard can read: plain text the shell passes
+	// on as one argument.
+	fixed bool
+	// whole reports an unread word that still reaches gh as exactly one
+	// argument, which is all a flag's value has to be.
+	whole bool
+	// operand reports an unread word that can only be operands whatever it
+	// expands to: each argument it yields starts with literal text other than
+	// a dash, and gh takes a flag only from a leading dash.
+	operand bool
+}
+
+// ghAPIArgs reads the words after `gh api` with read, which is
+// shellast.Census.Arg or its ArgIfQuoted. An expansion does not make the call
+// unreadable by itself: quoted, it stays inside its word, so `gh api
+// "repos/$r/tags"` passes one endpoint and `--jq ".[] | select(.n == \"$n\")"`
+// one filter, whatever the variables hold. What the guard has to know is the
+// method and whether a payload is sent, and those sit in words it can still
+// read. Unquoted, a variable's value may split into several words, any of
+// them a flag, and a glob may match a file named like one.
+func ghAPIArgs(words []*syntax.Word, read func(*syntax.Word) shellast.Arg) []ghAPIArg {
+	args := make([]ghAPIArg, len(words))
+	for i, w := range words {
+		a := read(w)
+		args[i] = ghAPIArg{
+			text:    a.Text,
+			fixed:   a.Kind == shellast.ArgFixed,
+			whole:   a.Kind >= shellast.ArgOne,
+			operand: a.Kind >= shellast.ArgGlobbed && a.Lead != "" && !strings.HasPrefix(a.Lead, "-"),
+		}
+	}
+	return args
 }
 
 // checkGhAPI stops `gh api` calls that write: a DELETE is denied, any other
@@ -471,29 +534,75 @@ func checkGh(args []string, exact, named bool, granted grant.Ops) (hook.Verdict,
 // The one POST that runs unprompted is a GraphQL read (see readsGraphQL), which
 // has no other way to travel.
 //
-// args are the tokens following `api`, and exact whether they are the text gh
+// A call with an expansion that hides the method, or that could be any flag,
+// asks (see ghAPICall.unread) -- unless quoting is all it lacks. Where the
+// same words in double quotes would run unprompted, the call is denied with
+// that rewrite as the reason: the agent can make it without a human, and the
+// call it sends next is judged afresh.
+//
+// words are the words following `api`, and exact whether they are the text gh
 // will receive.
-func checkGhAPI(args []string, exact bool) (hook.Verdict, bool) {
+func checkGhAPI(words []*syntax.Word, vars shellast.Census, exact bool) (hook.Verdict, bool) {
+	asWritten := ghAPIArgs(words, vars.Arg)
+	v, guarded, unread := judgeGhAPI(asWritten, exact)
+	if !unread {
+		return v, guarded
+	}
+	quoted := ghAPIArgs(words, vars.ArgIfQuoted)
+	if _, stops, _ := judgeGhAPI(quoted, exact); stops {
+		return v, true
+	}
+	var loose []string
+	for i, w := range words {
+		if asWritten[i] != quoted[i] {
+			loose = append(loose, wordSource(w))
+		}
+	}
+	return hook.Denied(fmt.Sprintf(reasonQuoteGhAPI, strings.Join(loose, "  "))), true
+}
+
+// reasonQuoteGhAPI takes the unquoted words, as written.
+const reasonQuoteGhAPI = "Blocked: this gh api call has an unquoted shell expansion or glob character: %s. " +
+	"The shell may turn such a word into several, and any of them could be a flag such as -X DELETE, " +
+	"so the guard cannot tell what the call does. Nothing else about it needs approval. Put each of " +
+	"those words in double quotes, as in `gh api \"repos/o/r/commits/$SHA\"`, and this gh api call " +
+	"needs no approval."
+
+// wordSource returns w as it is written in the command.
+func wordSource(w *syntax.Word) string {
+	var sb strings.Builder
+	if err := syntax.NewPrinter().Print(&sb, w); err != nil {
+		return shellast.WordLit(w)
+	}
+	return sb.String()
+}
+
+// judgeGhAPI is checkGhAPI for one reading of the words. unread reports that
+// the verdict is the ask for an expansion the scan could not place.
+func judgeGhAPI(args []ghAPIArg, exact bool) (v hook.Verdict, guarded, unread bool) {
 	var call ghAPICall
 	call.scan(args)
 
 	posts := call.method == methodPost || (call.method == "" && call.payload != "")
 	switch {
 	case call.method == methodDelete:
-		return hook.Denied("[BLOCKED] gh api DELETE not allowed"), true
+		return hook.Denied("[BLOCKED] gh api DELETE not allowed"), true, false
+	case call.unread:
+		return hook.Asked("gh api with a shell expansion that could be a flag, or that is its method - allow? " +
+			"(An expansion inside a quoted endpoint or flag value runs unprompted.)"), true, true
 	case posts && exact && call.readsGraphQL():
 	case posts && call.endpoint == graphQLEndpoint:
 		return hook.Asked("gh api graphql may run a mutation: only a query written out in a literal " +
-			"`-f query=...` runs unprompted - allow?"), true
+			"`-f query=...` runs unprompted - allow?"), true, false
 	case isWritingMethod(call.method):
-		return hook.Asked(fmt.Sprintf("gh api %s writes to GitHub - allow?", call.method)), true
+		return hook.Asked(fmt.Sprintf("gh api %s writes to GitHub - allow?", call.method)), true, false
 	case posts:
 		return hook.Asked(fmt.Sprintf(
 			"gh api sends POST when %s is supplied, which writes to GitHub - allow? "+
 				"(A read needs `--method GET`.)", call.payload,
-		)), true
+		)), true, false
 	}
-	return hook.Verdict{}, false
+	return hook.Verdict{}, false, false
 }
 
 // ghAPICall is what the flag scan needs to remember about one `gh api` call:
@@ -513,6 +622,10 @@ type ghAPICall struct {
 	opaqueQuery bool
 	// body marks a request body, which replaces the fields.
 	body bool
+	// unread marks an expansion the scan cannot place: a word that may be a
+	// flag or several words, or the value of the method flag. The method and
+	// payload read from the other words then say nothing certain.
+	unread bool
 }
 
 const (
@@ -587,22 +700,38 @@ const ghAPIValueShorthands = "XFfHqtp"
 // token or the next one, an `=` directly after a shorthand is dropped
 // (`-X=POST` is `-X POST`), and `--` ends the flags. Operands after `--` are
 // counted but not read, so the endpoint of such a call stays unknown.
-func (g *ghAPICall) scan(args []string) {
+//
+// A word the guard cannot read (see ghAPIArg) is taken only where what it
+// holds cannot matter: as an operand, or as the value of a flag other than the
+// method. Anywhere else it marks the call unread, and the scan goes on, so a
+// DELETE spelled out beside it is still found.
+func (g *ghAPICall) scan(args []ghAPIArg) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
-		case a == "--":
+		case !a.fixed && !a.operand:
+			g.unread = true
+			// What can be read of it may still spell DELETE: `-XDELETE"$e"`.
+			var spelled ghAPICall
+			spelled.scan([]ghAPIArg{{text: a.text, fixed: true}})
+			if spelled.method == methodDelete {
+				g.method = methodDelete
+			}
+		case !a.fixed:
+			g.operand(a.text)
+		case a.text == "--":
 			g.operands += len(args) - i - 1
 			return
-		case strings.HasPrefix(a, "--"):
-			name, val, attached := strings.Cut(a[2:], "=")
+		case strings.HasPrefix(a.text, "--"):
+			name, val, attached := strings.Cut(a.text[2:], "=")
+			read := true
 			if !attached && ghAPIValueLongFlags[name] && i+1 < len(args) {
 				i++
-				val = args[i]
+				val, read = g.value(args[i])
 			}
 			switch name {
 			case "method":
-				g.setMethod(val)
+				g.setMethod(val, read)
 			case "field":
 				g.field(val, false)
 			case "raw-field":
@@ -610,20 +739,35 @@ func (g *ghAPICall) scan(args []string) {
 			case "input":
 				g.payload, g.body = payloadBody, true
 			}
-		case len(a) > 1 && strings.HasPrefix(a, "-"):
-			i += g.scanShorthands(a[1:], args[i+1:])
+		case len(a.text) > 1 && strings.HasPrefix(a.text, "-"):
+			i += g.scanShorthands(a.text[1:], args[i+1:])
 		default:
-			if g.operands == 0 {
-				g.endpoint = a
-			}
-			g.operands++
+			g.operand(a.text)
 		}
 	}
 }
 
+// operand counts one operand; the first is the endpoint.
+func (g *ghAPICall) operand(text string) {
+	if g.operands == 0 {
+		g.endpoint = text
+	}
+	g.operands++
+}
+
+// value takes a as the value of the flag before it. read is false when the
+// guard cannot read it. A value that may not stay one argument could spill
+// into flags of its own, so it marks the call unread.
+func (g *ghAPICall) value(a ghAPIArg) (text string, read bool) {
+	if !a.fixed && !a.whole {
+		g.unread = true
+	}
+	return a.text, a.fixed
+}
+
 // scanShorthands reads one bundle of shorthand flags, returning how many of the
-// following tokens it consumed as a flag value.
-func (g *ghAPICall) scanShorthands(bundle string, next []string) (consumed int) {
+// following words it consumed as a flag value.
+func (g *ghAPICall) scanShorthands(bundle string, next []ghAPIArg) (consumed int) {
 	for bundle != "" {
 		flag := bundle[0]
 		bundle = bundle[1:]
@@ -632,15 +776,16 @@ func (g *ghAPICall) scanShorthands(bundle string, next []string) (consumed int) 
 			continue
 		}
 
-		val := strings.TrimPrefix(bundle, "=")
+		val, read := strings.TrimPrefix(bundle, "="), true
 		bundle = ""
 		if val == "" && len(next) > 0 {
-			val, consumed = next[0], 1
+			val, read = g.value(next[0])
+			consumed = 1
 		}
 
 		switch flag {
 		case 'X':
-			g.setMethod(val)
+			g.setMethod(val, read)
 		case 'f':
 			g.field(val, true)
 		case 'F':
@@ -655,8 +800,16 @@ func (g *ghAPICall) scanShorthands(bundle string, next []string) (consumed int) 
 
 // setMethod records an explicit method. An empty value is a method flag gh
 // rejects outright, and must not erase a method given earlier in the command.
-func (g *ghAPICall) setMethod(val string) {
-	if val != "" {
+// One the guard cannot read may be any method, DELETE included, and is DELETE
+// where that is what its readable text spells (`-X DELETE"$e"`).
+func (g *ghAPICall) setMethod(val string, read bool) {
+	switch {
+	case !read:
+		g.unread = true
+		if strings.EqualFold(val, methodDelete) {
+			g.method = methodDelete
+		}
+	case val != "":
 		g.method = strings.ToUpper(val)
 	}
 }

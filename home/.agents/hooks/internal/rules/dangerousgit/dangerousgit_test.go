@@ -1,6 +1,7 @@
 package dangerousgit
 
 import (
+	"strings"
 	"testing"
 
 	"agent-hooks/internal/grant"
@@ -175,6 +176,106 @@ func TestDecide(t *testing.T) {
 
 		// The real call the gh-fix-ci skill makes.
 		{"skill job-log fetch stays allowed", `gh api "/repos/o/r/actions/jobs/123/logs"`, "allow"},
+
+		// gh api: an expansion inside a quoted endpoint is still that one
+		// operand, so the call reads whatever the expansion holds.
+		{"api endpoint with a quoted variable", `gh api "repos/o/r/contents/$f?ref=abc" --jq .content`, "allow"},
+		{"api endpoint with a loop variable", `for f in a.rs b.rs; do gh api "repos/o/r/contents/src/$f?ref=abc" --jq .content | base64 -d; done`, "allow"},
+		{"api endpoint with a positional parameter", `g(){ gh api "repos/o/r/contents/$1?ref=$B" --jq .content | base64 -d; }; g src/x.ts`, "allow"},
+		{"api endpoint with a substitution", `gh api "repos/o/r/commits/$(git rev-parse HEAD)" --jq .sha`, "allow"},
+		{"api endpoint after a header", `gh api -H 'Accept: application/vnd.github.raw' "repos/$r/contents/package.json?ref=$T"`, "allow"},
+		{"api endpoint with a quoted variable and a default", `gh api "repos/o/r/commits/${S:-main}"`, "allow"},
+		// What a variable was assigned earlier is not trusted: a trap, a
+		// stored function or a NUL in the value can make it something else.
+		// Where quoting the word is all the call lacks, the stop is a deny
+		// that says so (see TestGhAPIQuoteHint).
+		{"api endpoint with an assigned unquoted variable", `S=9b4fccf; gh api repos/o/r/git/trees/$S?recursive=1 --jq '.tree[].path'`, "deny"},
+		{"api endpoint that is an assigned variable", `V=repos/x; gh api $V`, "ask"},
+		{"api variable rewritten by a trap", `trap 'V=-XDELETE' DEBUG; V=repos/x; gh api $V`, "ask"},
+		{"api variable holding a NUL", `V=$'repos/x\0-fq=1'; gh api $V`, "ask"},
+		// A default or alternative that is "$@" or an array is several words
+		// even inside double quotes.
+		{"api endpoint defaulting to the arguments", `set -- a -XPOST; gh api "repos/${u:-$@}"`, "ask"},
+		{"api endpoint defaulting to an array", `a=(b -XPOST); gh api "repos/${u:-${a[@]}}"`, "ask"},
+		{"api header defaulting to the arguments", `set -- a -XPOST; gh api repos/x -H "${u:-$@}"`, "ask"},
+		{"api jq filter with a quoted variable", `gh api "repos/o/r/tags" --jq ".[] | select(.name == \"$n\")"`, "allow"},
+		{"api GET field with a quoted variable", `gh api /search/issues --method GET -f q="repo:$r"`, "allow"},
+		// A for-loop variable is one of the loop's items; written out plainly,
+		// each is one word, so the endpoint still starts as it is written.
+		{"api endpoint with an unquoted loop variable", `for r in actions/checkout oven-sh/setup-bun; do gh api repos/$r/releases/latest --jq .tag_name; done`, "allow"},
+		{"api loop item that splits", `for r in "o/r -XDELETE"; do gh api repos/$r; done`, "deny"},
+		{"api loop item that globs", `for r in *; do gh api repos/$r; done`, "deny"},
+		{"api loop variable as the whole word", `for r in -XDELETE; do gh api /x $r; done`, "ask"},
+		{"api loop variable after its loop", `for r in a b; do :; done; gh api repos/$r`, "deny"},
+		{"api loop variable reassigned in the body", `for r in a b; do r="x -XDELETE"; gh api repos/$r; done`, "deny"},
+		{"api loop variable with a zsh subscript", `for r in a b; do gh api repos/$r[1]; done`, "ask"},
+		{"api loop variable with a zsh substitution", `for v in a; do gh api repos/x$v:s/a/b\ -XPOST/; done`, "deny"},
+		{"api loop item holding a NUL", `for v in $'a\0-XDELETE'; do gh api repos/a$v; done`, "deny"},
+		{"api loop variable rewritten by a trap", `trap 'r="x -XDELETE"' DEBUG; for r in a b; do gh api repos/$r; done`, "deny"},
+		{"api loop variable as a header value", `for v in a:b c:d; do gh api repos/x -H $v; done`, "allow"},
+		{"api loop variable with IFS rebound", `IFS=/; for r in a/-XDELETE; do gh api repos/$r; done`, "deny"},
+		// Unquoted, an unknown value splits into words, and any of them can be a flag.
+		{"api endpoint with an unquoted variable", `gh api repos/$r/releases/latest --jq .tag_name`, "deny"},
+		{"api endpoint with an unquoted substitution", `gh api repos/o/r/commits/$(git rev-parse HEAD)`, "deny"},
+		// With nothing literal in front, the expansion can itself be a flag.
+		{"api endpoint that is all variable", `gh api "$E"`, "ask"},
+		{"api endpoint starting with a variable", `gh api "$x/repos/o/r"`, "ask"},
+		{"api word that is a dash and a variable", `gh api /x "-$x"`, "ask"},
+		{"api word that is two dashes and a variable", `gh api /x "--$x" -X DELETE`, "deny"},
+		{"api extra arguments in a variable", `gh api /x $FLAGS`, "ask"},
+		{"api extra arguments from the caller", `a(){ gh api /x "$@"; }; a -X DELETE`, "ask"},
+		{"api extra arguments in an array", `gh api /x "${A[@]}"`, "ask"},
+		// A method the guard cannot read may be DELETE.
+		{"api method in a variable", `gh api /x -X "$M"`, "ask"},
+		{"api method in a variable, attached", `gh api /x -X"$M"`, "ask"},
+		{"api --method in a variable", `gh api /x --method "$M"`, "ask"},
+		{"api --method= in a variable", `gh api /x --method="$M"`, "ask"},
+		{"api method assigned DELETE", `M=DELETE; gh api /x -X $M`, "ask"},
+		{"api header in an unquoted variable", `gh api /x -H $h`, "deny"},
+		// What the call does is judged as before.
+		{"api expanded endpoint with a field", `gh api "repos/$r/issues" -f title=bug`, "ask"},
+		{"api expanded endpoint with DELETE", `gh api "repos/$r" -X DELETE`, "deny"},
+		{"api expanded endpoint with an expanded method", `gh api "repos/$r" -X "$M"`, "ask"},
+		{"api expanded endpoint running a denied call", `gh api "repos/$(gh repo delete o/r)/x"`, "deny"},
+		{"api spelled with a variable", `gh ap"$i" /x`, "ask"},
+		{"api in a variable", `gh "$a" "repos/$r"`, "ask"},
+		{"api spelled with a glob", `gh a* /x -X DELETE`, "ask"},
+		// The same for git: the word where the subcommand goes decides
+		// everything read after it.
+		{"git subcommand in a variable", `X="push --force origin main"; git $X`, "ask"},
+		{"git subcommand in a quoted variable", `git "$sub" origin main`, "ask"},
+		{"git subcommand from the caller", `g(){ git -C /x "$@"; }; g reset --hard`, "ask"},
+		{"git subcommand spelled with a glob", `git pus* --force origin main`, "ask"},
+		{"git subcommand written out after -C", `git -C /srv/x status --short`, "allow"},
+		// zsh reads a subscript or modifier written after an unbraced $NAME
+		// as part of the expansion, and `[@]` is several words even in quotes.
+		{"api endpoint with a zsh array subscript", `x=(o/r -XDELETE); gh api "repos/$x[@]"`, "ask"},
+		{"api endpoint with zsh's argv array", `f(){ gh api "/repos/$argv[@]"; }; f o/r -XDELETE`, "ask"},
+		{"api header value with a zsh array subscript", `x=(a:b -XDELETE); gh api /repos/o/r -H "$x[@]"`, "ask"},
+		{"api pinned variable with a zsh subscript", `V=a-XDELETE; gh api "$V[2,-1]" /repos/o/r`, "ask"},
+		{"api pinned variable with a zsh subscript, later word", `V=a-XDELETE; gh api /repos/o/r "$V[2,-1]"`, "ask"},
+		{"api pinned variable with a zsh tail modifier", `V=x/-XDELETE; gh api "$V:t" /repos/o/r`, "ask"},
+		{"api pinned variable with a zsh case modifier", `V=-xdelete; gh api "$V:u" /repos/o/r`, "ask"},
+		{"api pinned variable with a zsh substitution", `V=aDELETE; gh api "$V:s/a/-X/" /repos/o/r`, "ask"},
+		{"api variable rewritten through its tied array", `CDPATH=/a; cdpath=(-XDELETE); gh api "$CDPATH" /repos/o/r`, "ask"},
+		{"api zsh splitting flag in quotes", `gh api "repos/$=x"`, "ask"},
+		// An unquoted variable pinned to nothing is no argument at all, so the
+		// word after it takes its place.
+		{"api method value that vanishes", `E=''; gh api /x -X $E DELETE`, "ask"},
+		// A glob can match a file named like a flag.
+		{"api glob that can be a flag", `gh api /repos/o/r -X*`, "deny"},
+		{"api bare glob", `gh api /repos/o/r *`, "deny"},
+		{"api glob with a wildcard first", `gh api /repos/o/r ?XDELETE`, "deny"},
+		{"api glob as a flag value", `gh api /repos/o/r --jq .[0] -q -XDELETE`, "deny"},
+		{"api endpoint with a query string unquoted", `gh api repos/o/r/pulls?state=open --jq '.[].number'`, "allow"},
+		{"api endpoint with gh placeholders unquoted", `gh api repos/{owner}/{repo}/pulls`, "allow"},
+		// DELETE spelled out beside an expansion is still DELETE when the
+		// expansion is empty.
+		{"api DELETE with a trailing variable", `gh api /x -X DELETE"$e"`, "deny"},
+		{"api DELETE attached, with a trailing variable", `gh api /x -XDELETE"$e"`, "deny"},
+		{"api --method=DELETE with a trailing variable", `gh api /x --method=DELETE"$e"`, "deny"},
+		{"api DELETE with a leading variable", `gh api /x -X "$e"DELETE`, "deny"},
+		{"api --method DELETE with a variable inside", `gh api /x --method "DELETE$e"`, "deny"},
 
 		// gh subcommands a human decides case by case.
 		{"gh pr close", `gh pr close 12`, "ask"},
@@ -395,6 +496,10 @@ func TestDecide(t *testing.T) {
 		{"behind env", `env GIT_DIR=.git git push`, "ask"},
 		{"backslash quoted", `\git push`, "ask"},
 		{"gh behind sudo", `sudo gh repo delete o/r`, "deny"},
+		{"gh behind timeout", `timeout 20 gh repo delete o/r`, "deny"},
+		{"force push behind timeout", `timeout 30 git push --force origin main`, "ask"},
+		{"reset behind gtimeout with flags", `gtimeout -k 5 30 git reset --hard`, "ask"},
+		{"feature push behind timeout", `timeout 30 git push -u origin feat/x`, "allow"},
 		{"sudo of something else", `sudo ls -la`, "allow"},
 
 		// Nesting still walked.
@@ -473,6 +578,52 @@ func TestDecide(t *testing.T) {
 // TestLossyNestedGit pins that a nested script which lost the outer shell's
 // expansions gets no benefit of the doubt: `bash -c "git -C $R push ..."`
 // arrives as `git -C push ...`, where push reads as -C's value.
+// TestGhAPIQuoteHint covers the `gh api` calls that stop only because a word
+// is unquoted: they are denied with the rewrite, since quoting is something
+// the agent can do without a human. A call that would still stop once quoted
+// keeps asking.
+func TestGhAPIQuoteHint(t *testing.T) {
+	cases := []struct {
+		name     string
+		cmd      string
+		decision string
+		// names are the words the reason has to point at.
+		names []string
+	}{
+		{"unquoted variable in the endpoint", `gh api repos/$r/releases/latest --jq .tag_name`, "deny", []string{"repos/$r/releases/latest"}},
+		{"assigned variable and a glob character", `S=9b4fccf; gh api repos/o/r/git/trees/$S?recursive=1 --jq '.tree[].path'`, "deny", []string{"repos/o/r/git/trees/$S?recursive=1"}},
+		{"unquoted substitution in the endpoint", `gh api repos/o/r/commits/$(git rev-parse HEAD)`, "deny", []string{"repos/o/r/commits/$(git rev-parse HEAD)"}},
+		{"unquoted flag value", `gh api /x -H $h`, "deny", []string{"$h"}},
+		{"glob in a flag value", `gh api /repos/o/r --jq .data[]`, "deny", []string{".data[]"}},
+		{"two unquoted words", `gh api repos/$r/tags --jq .[0].name`, "deny", []string{"repos/$r/tags", ".[0].name"}},
+
+		{"a word that could be a flag even quoted", `gh api /x $FLAGS`, "ask", nil},
+		{"an endpoint that is all variable", `gh api $V`, "ask", nil},
+		{"a method in a variable", `gh api /x -X $M`, "ask", nil},
+		{"a zsh subscript, which splits in quotes too", `gh api repos/$r[1]`, "ask", nil},
+		{"a write beside the unquoted word", `gh api repos/$r/issues -f title=bug`, "ask", nil},
+		{"a DELETE beside the unquoted word", `gh api repos/$r -X DELETE`, "deny", nil},
+		{"already quoted", `gh api "repos/$r/releases/latest" --jq .tag_name`, "allow", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := decide(tc.cmd)
+			if got.Decision.String() != tc.decision {
+				t.Fatalf("decision = %q, want %q (reason: %s)", got.Decision, tc.decision, got.Reason)
+			}
+			hinted := strings.Contains(got.Reason, "double quotes")
+			if want := len(tc.names) > 0; hinted != want {
+				t.Errorf("reason mentions double quotes = %v, want %v (reason: %s)", hinted, want, got.Reason)
+			}
+			for _, name := range tc.names {
+				if !strings.Contains(got.Reason, name) {
+					t.Errorf("reason = %q, want it to name %q", got.Reason, name)
+				}
+			}
+		})
+	}
+}
+
 func TestLossyNestedGit(t *testing.T) {
 	cases := []struct {
 		cmd      string

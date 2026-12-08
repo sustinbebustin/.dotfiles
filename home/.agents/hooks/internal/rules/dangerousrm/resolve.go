@@ -3,6 +3,7 @@ package dangerousrm
 import (
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -394,6 +395,47 @@ func callRebinds(c *syntax.CallExpr) rebinds {
 	return r
 }
 
+// unreadCommand stands in for a command word with an expansion in it.
+const unreadCommand = "\x00unread"
+
+// mayRunBuiltin reports a call whose command word holds an expansion and
+// could name a builtin: `X=cd; $X /elsewhere`, or eval, or export. Such a
+// call can rebind anything and change directory. A word that comes to a path
+// cannot: the shell runs `$BIN/tool`, or `$b` with b=.build/tool, as a
+// program, which leaves the shell's own state alone.
+func (s *scope) mayRunBuiltin(c *syntax.CallExpr) bool {
+	var unread *syntax.Word
+	name, _ := shellast.Invocation(c.Args, func(w *syntax.Word) string {
+		if shellast.IsLiteral(w) {
+			return shellast.WordLit(w)
+		}
+		unread = w
+		return unreadCommand
+	})
+	if name != unreadCommand {
+		return false
+	}
+	// A slash written in the word is in it whatever the expansions hold.
+	if strings.Contains(shellast.WordLit(unread), "/") {
+		return false
+	}
+	vals, ok := s.resolveWord(unread, off(c.Pos()), true)
+	return !ok || slices.ContainsFunc(vals, func(v string) bool { return !strings.Contains(v, "/") })
+}
+
+// unreadCommands returns a lasting poison for every call in file that may run
+// a builtin the resolver cannot name (see mayRunBuiltin).
+func (s *scope) unreadCommands(file *syntax.File) []lastingPoison {
+	var out []lastingPoison
+	syntax.Walk(file, func(n syntax.Node) bool {
+		if c, ok := n.(*syntax.CallExpr); ok && s.mayRunBuiltin(c) {
+			out = append(out, lastingPoison{rebinds{all: true}, off(c.Pos())})
+		}
+		return true
+	})
+	return out
+}
+
 // assigningExpansions returns a lasting poison for every `${NAME=v}` and
 // `${NAME:=v}` in file, which bind NAME as a side effect of expanding.
 func assigningExpansions(file *syntax.File) []lastingPoison {
@@ -552,12 +594,21 @@ func (s *scope) homeAt(at uint) (string, bool) {
 
 func (s *scope) resolveParts(parts []syntax.WordPart, at uint, split bool) ([]string, bool) {
 	out := []string{""}
-	for _, p := range parts {
+	for i, p := range parts {
+		// zsh reads `$R[1,4]` and `$R:h` as a slice and the parent of R's
+		// value, where this parser sees the value followed by text.
+		if shellast.ZshSuffix(parts, i) {
+			return nil, false
+		}
 		var vals []string
 		switch x := p.(type) {
 		case *syntax.Lit:
 			vals = []string{shellast.LitText(x)}
 		case *syntax.SglQuoted:
+			if x.Dollar {
+				// $'...' is decoded by the shell: `$'\x2e\x2e'` is `..`.
+				return nil, false
+			}
 			vals = []string{x.Value}
 		case *syntax.DblQuoted:
 			v, ok := s.resolveParts(x.Parts, at, false)
@@ -643,11 +694,19 @@ func (s *scope) resolveOne(w *syntax.Word, at uint) string {
 // in force at at. Any modifier (default, length, slice, replacement, index)
 // makes the expansion non-trivial and is refused, as is every lookup made
 // inside a function body.
+//
+// The one modifier read through is error-if-unset, `${NAME:?}` and `${NAME?}`
+// with or without a message: it expands to NAME's value or stops the command
+// before the rm runs, so wherever the rm runs the binding's value is what it
+// got.
 func (s *scope) lookupParam(pe *syntax.ParamExp, at uint) ([]string, bool) {
 	if pe.Excl || pe.Length || pe.Width {
 		return nil, false
 	}
-	if pe.Index != nil || pe.Slice != nil || pe.Repl != nil || pe.Exp != nil || pe.Names != 0 {
+	if pe.Index != nil || pe.Slice != nil || pe.Repl != nil || pe.Names != 0 {
+		return nil, false
+	}
+	if pe.Exp != nil && pe.Exp.Op != syntax.ErrorUnset && pe.Exp.Op != syntax.ErrorUnsetOrNull {
 		return nil, false
 	}
 	if pe.Param == nil {

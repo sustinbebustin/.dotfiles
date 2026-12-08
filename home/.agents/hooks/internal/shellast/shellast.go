@@ -130,15 +130,91 @@ func WordLit(w *syntax.Word) string {
 // is taken as written; ANSI-C $'...' has its backslash escapes decoded, as
 // zsh does, so `$'\x2eenv'` is `.env`. The text ends at a decoded NUL.
 func SglText(x *syntax.SglQuoted) string {
+	s, _ := sglDecode(x)
+	return s
+}
+
+// sglDecode is SglText, with cut reporting a decoded NUL that ended the text.
+func sglDecode(x *syntax.SglQuoted) (text string, cut bool) {
 	if !x.Dollar {
-		return x.Value
+		return x.Value, false
 	}
 	s, _, err := expand.Format(nil, zshEscapes(x.Value), nil)
 	if err != nil {
-		return x.Value
+		return x.Value, false
 	}
-	s, _, _ = strings.Cut(s, "\x00")
-	return s
+	s, _, cut = strings.Cut(s, "\x00")
+	return s, cut
+}
+
+// HoldsNUL reports a word with a `$'...'` part that decodes to a NUL. A
+// command receives the text up to it, which is what WordLit renders; a zsh
+// variable keeps the whole value, and an unquoted expansion of it splits at
+// the NUL, so the text after it comes back as words of its own.
+func HoldsNUL(w *syntax.Word) bool {
+	found := false
+	syntax.Walk(w, func(n syntax.Node) bool {
+		if x, ok := n.(*syntax.SglQuoted); ok {
+			_, cut := sglDecode(x)
+			found = found || cut
+		}
+		return !found
+	})
+	return found
+}
+
+// exitSignals are the trap conditions that fire only as the shell ends.
+var exitSignals = map[string]bool{"EXIT": true, "0": true}
+
+// StoresCode reports whether file stores code to run at a point the guards
+// cannot place: a trap on anything but the shell's exit (DEBUG runs before
+// every command), or an assignment into zsh's function and alias tables
+// (`functions[f]='...'`). Such code can rebind any variable and change
+// directory between two commands that look adjacent.
+func StoresCode(file *syntax.File) bool {
+	found := false
+	syntax.Walk(file, func(n syntax.Node) bool {
+		switch x := n.(type) {
+		case *syntax.CallExpr:
+			name, rest := Invocation(x.Args, WordLit)
+			found = found || (CommandName(name) == "trap" && trapFires(rest))
+		case *syntax.Assign:
+			found = found || (x.Name != nil && codeTables[x.Name.Value])
+		}
+		return !found
+	})
+	return found
+}
+
+// codeTables are zsh's special associative arrays whose values are code.
+var codeTables = map[string]bool{
+	"functions": true, "dis_functions": true, "aliases": true, "dis_aliases": true,
+	"galiases": true, "dis_galiases": true, "saliases": true, "dis_saliases": true,
+}
+
+// trapFires reports whether args, the words after `trap`, set an action that
+// can run before the shell exits. Listing traps and resetting or ignoring a
+// signal do not.
+func trapFires(args []*syntax.Word) bool {
+	if len(args) > 0 && WordLit(args[0]) == "--" && IsLiteral(args[0]) {
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		return false
+	}
+	if !IsLiteral(args[0]) {
+		return true
+	}
+	switch WordLit(args[0]) {
+	case "", "-", "-l", "-p":
+		return false
+	}
+	for _, sig := range args[1:] {
+		if !IsLiteral(sig) || !exitSignals[strings.ToUpper(WordLit(sig))] {
+			return true
+		}
+	}
+	return len(args) == 1
 }
 
 // sharedEscapes are the characters that, after a backslash in $'...', mean the
@@ -288,7 +364,7 @@ func IsOneArgument(w *syntax.Word) bool {
 	for i, p := range w.Parts {
 		switch x := p.(type) {
 		case *syntax.Lit:
-			if strings.ContainsAny(x.Value, "{}*?[]~^#$`") || (i == 0 && strings.HasPrefix(x.Value, "=")) {
+			if strings.ContainsAny(x.Value, globChars+"$`") || (i == 0 && strings.HasPrefix(x.Value, "=")) {
 				return false
 			}
 		case *syntax.SglQuoted:
@@ -298,15 +374,14 @@ func IsOneArgument(w *syntax.Word) bool {
 				return false
 			}
 		case *syntax.DblQuoted:
-			for _, dp := range x.Parts {
+			for j, dp := range x.Parts {
 				switch y := dp.(type) {
 				case *syntax.Lit:
-					if strings.ContainsAny(strings.ReplaceAll(strings.ReplaceAll(y.Value, `\\`, ""), `\$`, ""), "$`") {
+					if !quotedTextStays(y.Value) {
 						return false
 					}
 				case *syntax.ParamExp:
-					if y.Index != nil || y.Names != 0 || y.Flags != nil || y.NestedParam != nil ||
-						y.Param == nil || y.Param.Value == "@" || y.Param.Value == "*" {
+					if subscript, _ := zshSuffix(y, partAfter(x.Parts, j)); subscript || !oneWordParam(y) {
 						return false
 					}
 				case *syntax.CmdSubst, *syntax.ArithmExp:
@@ -319,6 +394,75 @@ func IsOneArgument(w *syntax.Word) bool {
 		}
 	}
 	return true
+}
+
+// globChars are the characters that, unquoted, let the shell make several
+// arguments of a word or rewrite it: brace and glob expansion, a tilde, and
+// zsh's extendedglob `^` and `#`.
+const globChars = "{}*?[]~^#"
+
+// quotedTextStays reports whether literal text inside double quotes is passed
+// on as it is. A `$` the bash-mode parser left as text is one zsh still
+// expands (`$=name`, `$~name`), and so is a backquote.
+func quotedTextStays(text string) bool {
+	return !strings.ContainsAny(strings.ReplaceAll(strings.ReplaceAll(text, `\\`, ""), `\$`, ""), "$`")
+}
+
+// oneWordParam reports a parameter expansion that is one word inside double
+// quotes: no array subscript, no "$@" or "$*", none of zsh's flags or nesting,
+// and no default or replacement that expands anything itself, since
+// `"${u:-$@}"` is as many words as "$@".
+func oneWordParam(pe *syntax.ParamExp) bool {
+	if pe.Index != nil || pe.Names != 0 || pe.Flags != nil || pe.NestedParam != nil ||
+		pe.Param == nil || pe.Param.Value == "@" || pe.Param.Value == "*" {
+		return false
+	}
+	plain := func(w *syntax.Word) bool { return w == nil || IsLiteral(w) }
+	if pe.Exp != nil && !plain(pe.Exp.Word) {
+		return false
+	}
+	return pe.Repl == nil || (plain(pe.Repl.Orig) && plain(pe.Repl.With))
+}
+
+// partAfter returns the part following parts[i], or nil at the end.
+func partAfter(parts []syntax.WordPart, i int) syntax.WordPart {
+	if i+1 < len(parts) {
+		return parts[i+1]
+	}
+	return nil
+}
+
+// zshSuffix reports text that zsh reads as part of the expansion before it,
+// where the bash-mode parser sees an expansion followed by plain text. After a
+// `$NAME` written without braces, `[...]` is a subscript -- `$x[2,-1]`, and
+// `$x[@]`, which is several words even inside double quotes -- and `:` with a
+// letter is a modifier that rewrites the value (`$x:t`, `$x:u`, `$x:s/a/b/`).
+func zshSuffix(pe *syntax.ParamExp, next syntax.WordPart) (subscript, modifier bool) {
+	lit, ok := next.(*syntax.Lit)
+	if !ok || !pe.Short {
+		return false, false
+	}
+	v := lit.Value
+	if strings.HasPrefix(v, "[") {
+		return true, false
+	}
+	if len(v) > 1 && v[0] == ':' {
+		c := v[1]
+		return false, c == '&' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+	}
+	return false, false
+}
+
+// ZshSuffix reports whether zsh reads the text after parts[i], an expansion,
+// as a subscript or modifier of it (see zshSuffix), so that the expansion's
+// value is not what the word holds there.
+func ZshSuffix(parts []syntax.WordPart, i int) bool {
+	pe, ok := parts[i].(*syntax.ParamExp)
+	if !ok {
+		return false
+	}
+	subscript, modifier := zshSuffix(pe, partAfter(parts, i))
+	return subscript || modifier
 }
 
 // IsParamWord reports whether w is nothing but one plain parameter expansion,
@@ -374,10 +518,29 @@ func CommandName(tok string) string {
 // behind one of these -- `sudo git push` still pushes -- so a rule matching
 // only the first word would miss it.
 //
-// Kept to wrappers whose argument list is plainly `[flags] command args...`.
-// `timeout 5 git push` and `xargs` are absent: their operands are not flags, so
-// skipping to the command word would take guessing.
+// Kept to wrappers whose argument list is plainly `[flags] command args...`,
+// plus timeout, whose one operand before the command word is counted in
+// wrapperOperands. `xargs` is absent: its command's arguments come from stdin,
+// so the words here do not say what runs.
+//
+// A long flag may be cut short (`timeout --sig KILL 5 cmd`): these programs
+// read their options with getopt_long, which takes any unambiguous prefix. See
+// longOption.
 var wrapperFlags = map[string]map[string]bool{
+	// gtimeout is the name Homebrew's coreutils installs timeout under.
+	"timeout":  {"-k": true, "--kill-after": true, "-s": true, "--signal": true},
+	"gtimeout": {"-k": true, "--kill-after": true, "-s": true, "--signal": true},
+	"nice":     {"-n": true, "--adjustment": true},
+	"stdbuf": {
+		"-i": true, "-o": true, "-e": true,
+		"--input": true, "--output": true, "--error": true,
+	},
+	"caffeinate": {"-t": true, "-w": true},
+	// zsh's precommand modifiers, `-` among them, and its `repeat N command`.
+	"noglob":    {},
+	"nocorrect": {},
+	"-":         {},
+	"repeat":    {},
 	"sudo": {
 		"-u": true, "-g": true, "-p": true, "-C": true,
 		"-D": true, "-h": true, "-R": true, "-T": true, "-U": true,
@@ -395,6 +558,26 @@ var wrapperFlags = map[string]map[string]bool{
 	"builtin": {},
 	"exec":    {"-a": true},
 	"nohup":   {},
+}
+
+// wrapperOperands is how many operands a wrapper takes between its flags and
+// the command word: timeout's duration, repeat's count.
+var wrapperOperands = map[string]int{"timeout": 1, "gtimeout": 1, "repeat": 1}
+
+// shellWrappers are the wrappers the shell runs itself, so the command behind
+// one is still a builtin where it names one. Every other wrapper is a program
+// that runs the command as a child process: `env cd /x` runs /usr/bin/cd and
+// leaves the shell where it was.
+var shellWrappers = map[string]bool{
+	"command": true, "builtin": true, "noglob": true, "nocorrect": true, "-": true, "repeat": true,
+}
+
+// elsewhereFlags are the wrapper flags that may run the command in a directory
+// no word names: env's -S splits a string into more options, `-C dir` among
+// them, and sudo's -i starts a login shell in the target user's home.
+var elsewhereFlags = map[string]map[string]bool{
+	"env":  {"-S": true, "--split-string": true},
+	"sudo": {"-i": true, "--login": true},
 }
 
 // lookupFlags are the short flags, by wrapper, that turn the wrapper into a
@@ -434,6 +617,9 @@ type wrapperScan struct {
 	dirs []string
 	// unknownDir means a chdir flag's target was not a literal.
 	unknownDir bool
+	// child means a wrapper runs the command as a child process (see
+	// shellWrappers), where it cannot change the shell's own state.
+	child bool
 }
 
 func invoke(args []*syntax.Word, render func(*syntax.Word) string) wrapperScan {
@@ -449,11 +635,13 @@ func invoke(args []*syntax.Word, render func(*syntax.Word) string) wrapperScan {
 			inv.name, inv.rest = tok, args[i+1:]
 			return inv
 		}
+		inv.child = inv.child || !shellWrappers[wrapper]
 		var lookup bool
 		i, lookup = inv.skipWrapperArgs(args, i+1, wrapper, flags, render)
 		if lookup {
 			return inv
 		}
+		i += wrapperOperands[wrapper]
 	}
 	return inv
 }
@@ -482,9 +670,18 @@ func (inv *wrapperScan) skipWrapperArgs(args []*syntax.Word, i int, wrapper stri
 				return i, true
 			}
 			flag, value, attached := SplitOption(a, flags)
+			flag, ambiguous := longOption(flag, flags)
+			loginCluster := wrapper == "sudo" && !strings.HasPrefix(a, "--") && strings.Contains(a, "i")
+			if ambiguous || elsewhereFlags[wrapper][flag] || loginCluster {
+				inv.unknownDir = true
+			}
 			chdir := chdirFlags[wrapper][flag]
 			switch {
 			case !flags[flag]:
+				i++
+			case !IsLiteral(args[i]):
+				// The value may be attached where the guard cannot read it
+				// (`env "-C$X" git push`), so the next word is not taken for it.
 				i++
 			case attached:
 				if chdir {
@@ -509,6 +706,29 @@ func (inv *wrapperScan) skipWrapperArgs(args []*syntax.Word, i int, wrapper stri
 		}
 	}
 	return i, false
+}
+
+// longOption returns the value-taking long flag that flag abbreviates, as
+// getopt_long resolves it: `--sig` is timeout's `--signal`. A flag that is
+// spelled in full, is not a long flag, or abbreviates none is returned as it
+// is. ambiguous reports a prefix of several value flags; the program rejects
+// that, and the first in name order stands in so the word after it is still
+// taken as a value and never as the command.
+func longOption(flag string, valueFlags map[string]bool) (full string, ambiguous bool) {
+	if valueFlags[flag] || len(flag) < len("--x") || !strings.HasPrefix(flag, "--") {
+		return flag, false
+	}
+	var matches []string
+	for name := range valueFlags {
+		if strings.HasPrefix(name, flag) {
+			matches = append(matches, name)
+		}
+	}
+	if len(matches) == 0 {
+		return flag, false
+	}
+	slices.Sort(matches)
+	return matches[0], len(matches) > 1
 }
 
 // SplitOption reads one option word a against valueFlags, the options that take
@@ -668,16 +888,25 @@ const (
 	MovesUnknown
 )
 
-// DirChange reports how c changes the working directory, and for MovesTo the
-// word naming the target. Wrappers are looked through, so `builtin cd /x`
-// counts; `env -C` moves only the command it wraps and is WrapperDir's.
+// DirChange reports how c changes the shell's working directory, and for
+// MovesTo the word naming the target. The shell's own wrappers are looked
+// through, so `builtin cd /x` counts. A cd behind any other wrapper (`env cd
+// /x`, `timeout 5 cd /x`) runs in a child process and moves nothing -- unless
+// the command defined a function under the wrapper's name (`env() { "$@"; }`),
+// which runs the cd in this shell. Nothing real is written that way, so the
+// two are not told apart: the call counts as a move to somewhere unknown.
+// `env -C` moves only the command it wraps and is WrapperDir's.
 func DirChange(c *syntax.CallExpr) (DirMove, *syntax.Word) {
-	name, rest := Invocation(c.Args, WordLit)
-	switch name = CommandName(name); name {
-	case "cd", "chdir", "pushd":
-		return cdTarget(name, rest)
-	case "popd":
-		return Revisits, nil
+	inv := invoke(c.Args, WordLit)
+	switch name := CommandName(inv.name); name {
+	case "cd", "chdir", "pushd", "popd":
+		switch {
+		case inv.child:
+			return MovesUnknown, nil
+		case name == "popd":
+			return Revisits, nil
+		}
+		return cdTarget(name, inv.rest)
 	}
 	return Stays, nil
 }

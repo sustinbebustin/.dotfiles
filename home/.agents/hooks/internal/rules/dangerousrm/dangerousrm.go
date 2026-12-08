@@ -2,7 +2,8 @@
 // dangerousgit: instead of a hard `deny`, it returns `ask` so the user can
 // approve destructive removals case by case. Four kinds of target are exempt
 // so routine cleanup stays friction-free: paths under /tmp (the scratchpad
-// area), the directory a bare `$(mktemp -d)` in the same command made (see
+// area) or below macOS's per-user temporary directory (see underDarwinTemp),
+// the directory a bare `$(mktemp -d)` in the same command made (see
 // freshTempDir), relative paths inside a toolchain artifact directory such as
 // var/cache or node_modules (see artifactDirs), and paths below a root the
 // machine-local config names (see underAllowedRoot).
@@ -13,7 +14,8 @@
 // and `for d in a b; do rm -rf "$d"; done` shapes are recognised as scratch
 // rather than prompting. A binding only counts where the shell is known to
 // hold it, and one that may or may not have been replaced is unknown; see
-// resolve.go. HOME, and with it a leading ~, is the hook's own home directory
+// resolve.go. `${R:?}` reads as `$R`, since it stops the command where R is
+// unset. HOME, and with it a leading ~, is the hook's own home directory
 // until the command binds it. Anything the resolver cannot pin down to literals fails closed
 // and reads as a non-scratch path.
 //
@@ -184,10 +186,16 @@ func scan(req *hook.Request, file *syntax.File, assume assumption) *scope {
 		s.shadows.all = true
 	}
 	s.lasting = append(assigningExpansions(file), arithmeticAssignments(file)...)
-	if declaresNameref(file) {
+	// A nameref lets any assignment bind any variable, and stored code (a
+	// DEBUG trap, `functions[f]=...`) runs between commands, where it can bind
+	// anything and change directory.
+	if declaresNameref(file) || shellast.StoresCode(file) {
 		s.lasting = append(s.lasting, lastingPoison{rebinds{all: true}, 0})
 	}
 	s.collect(file.Stmts, unbounded)
+	// Read after the bindings are in, since the command word is resolved
+	// against them.
+	s.lasting = append(s.lasting, s.unreadCommands(file)...)
 
 	syntax.Walk(file, func(n syntax.Node) bool {
 		switch x := n.(type) {
@@ -585,14 +593,41 @@ func pathSegments(p string) []string {
 }
 
 // underTmp reports whether p is an absolute path inside the /tmp scratchpad.
-// macOS resolves /tmp to /private/tmp, so both prefixes are treated as scratch.
-// A `..` component disqualifies the path, since it can escape the scratch root.
+// macOS resolves /tmp to /private/tmp, so both prefixes are treated as scratch,
+// and so is what lies below its per-user temporary directory (see
+// underDarwinTemp). A `..` component disqualifies the path, since it can escape
+// the scratch root.
 func underTmp(p string) bool {
 	if hasDotDot(p) {
 		return false
 	}
 	return p == "/tmp" || strings.HasPrefix(p, "/tmp/") ||
-		p == "/private/tmp" || strings.HasPrefix(p, "/private/tmp/")
+		p == "/private/tmp" || strings.HasPrefix(p, "/private/tmp/") ||
+		underDarwinTemp(p)
+}
+
+// darwinTempDepth is the number of segments in /var/folders/<xx>/<id>/T.
+const darwinTempDepth = 5
+
+// underDarwinTemp reports whether p lies strictly below a macOS per-user
+// temporary directory, /var/folders/<xx>/<id>/T, where $TMPDIR points and
+// mktemp and os.tmpdir() put their files. The directory itself is not exempt,
+// nor are its siblings: C is the user's cache and 0 holds app state. /var is a
+// symlink to /private/var, so both spellings count.
+func underDarwinTemp(p string) bool {
+	if !filepath.IsAbs(p) {
+		return false
+	}
+	segs := pathSegments(p)
+	if len(segs) > 0 && segs[0] == "private" {
+		segs = segs[1:]
+	}
+	if len(segs) <= darwinTempDepth || segs[0] != "var" || segs[1] != "folders" || segs[4] != "T" {
+		return false
+	}
+	// The two directories above T must be named outright: a `**` there spans
+	// any depth, so the T it reaches need not be the temporary directory.
+	return !strings.ContainsAny(segs[2]+segs[3], "*?[]{}~^#")
 }
 
 // underTmpFrom reports whether p is inside the /tmp scratchpad: an absolute p

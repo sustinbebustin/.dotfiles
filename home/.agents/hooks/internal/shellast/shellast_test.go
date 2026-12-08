@@ -242,6 +242,165 @@ func invocation(t *testing.T, cmd string) (name string, rest []string) {
 	return name, rest
 }
 
+// TestArg reads the word after `x` in each command. What it guards is the
+// direction of every doubt: a word is never called more certain than the
+// shell (zsh as much as bash) leaves it.
+func TestArg(t *testing.T) {
+	cases := []struct {
+		cmd  string
+		kind ArgKind
+		text string
+		lead string
+	}{
+		{`x repos/o/r`, ArgFixed, "repos/o/r", "repos/o/r"},
+		{`x 'a b'"c d"`, ArgFixed, "a bc d", "a bc d"},
+		{`x ""`, ArgFixed, "", ""},
+		// A variable's value is never read, however plainly it was assigned.
+		{`V=abc; x $V/y`, ArgUnknown, "/y", ""},
+		{`V=abc; x "p/$V"`, ArgOne, "p/", "p/"},
+		// An expansion in double quotes stays in its word.
+		{`x "repos/${S:-main}"`, ArgOne, "repos/", "repos/"},
+		{`x "repos/${u:-$@}"`, ArgUnknown, "repos/", ""},
+		{`x "repos/${u:+${a[@]}}"`, ArgUnknown, "repos/", ""},
+		{`x "repos/${u/a/$@}"`, ArgUnknown, "repos/", ""},
+		{`x "repos/$r/tags"`, ArgOne, "repos//tags", "repos/"},
+		{`x "repos/$(git branch)"`, ArgOne, "repos/", "repos/"},
+		{`x "$r/tags"`, ArgOne, "/tags", ""},
+		{`x "-$r"`, ArgOne, "-", "-"},
+		{`x $'a\x2db'`, ArgOne, "a-b", ""},
+		{`V=x/y; x "repos/$V:t"`, ArgOne, "repos/:t", "repos/"},
+		// A glob or brace list keeps what is written before it.
+		{`x repos/o/r/pulls?state=open`, ArgGlobbed, "repos/o/r/pulls?state=open", "repos/o/r/pulls"},
+		{`x repos/{owner}/{repo}`, ArgGlobbed, "repos/{owner}/{repo}", "repos/"},
+		{`x -X*`, ArgGlobbed, "-X*", "-X"},
+		{`x *`, ArgGlobbed, "*", ""},
+		{`x ~/x`, ArgGlobbed, "~/x", ""},
+		{`x =ls`, ArgGlobbed, "=ls", ""},
+		{`x "a$r"*`, ArgGlobbed, "a*", "a"},
+		// Anything that can split is unknown.
+		{`x repos/$r`, ArgUnknown, "repos/", ""},
+		{`x "$@"`, ArgUnknown, "", ""},
+		{`x "a${A[@]}"`, ArgUnknown, "a", ""},
+		{`x "repos/$x[@]"`, ArgUnknown, "repos/[@]", ""},
+		{`V=a-b; x "$V[2,-1]"`, ArgUnknown, "[2,-1]", ""},
+		{`V=a-b; x $V:u`, ArgUnknown, ":u", ""},
+		{`x "repos/$=x"`, ArgUnknown, "repos/$=x", ""},
+		{`x a#-b`, ArgUnknown, "a#-b", ""},
+		{`x a\*b?`, ArgUnknown, "a*b?", ""},
+		{`x $(ls)`, ArgUnknown, "", ""},
+		{`E=''; x $E`, ArgUnknown, "", ""},
+		{`E=''; x "$E"`, ArgOne, "", ""},
+		// A for-loop variable over plain items is one of them: one word.
+		{`for v in a/b c; do x repos/$v/tags; done`, ArgOne, "repos//tags", "repos/"},
+		{`for v in a/b c; do x $v; done`, ArgOne, "", ""},
+		{`for v in 'a b'; do x repos/$v; done`, ArgUnknown, "repos/", ""},
+		{`for v in a; do x repos/$v:s/a/b\ c/; done`, ArgUnknown, "repos/:s/a/b c/", ""},
+		{`for v in $'a\0-b'; do x repos/$v; done`, ArgUnknown, "repos/", ""},
+		{`trap 'v="a b"' DEBUG; for v in a; do x repos/$v; done`, ArgUnknown, "repos/", ""},
+		{`functions[f]='v="a b"'; for v in a; do x repos/$v; done`, ArgUnknown, "repos/", ""},
+		{`trap 'echo bye' EXIT; for v in a; do x repos/$v; done`, ArgOne, "repos/", "repos/"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.cmd, func(t *testing.T) {
+			file, word := wordAfterX(t, tc.cmd)
+			got := TakeCensus(file).Arg(word)
+			if want := (Arg{Kind: tc.kind, Text: tc.text, Lead: tc.lead}); got != want {
+				t.Errorf("Arg = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+// TestArgIfQuoted reads each word as if it stood in double quotes: what
+// splits only for want of quotes becomes one word, and what splits inside
+// quotes too stays unknown.
+func TestArgIfQuoted(t *testing.T) {
+	cases := []struct {
+		cmd  string
+		kind ArgKind
+		text string
+		lead string
+	}{
+		{`x repos/o/r`, ArgFixed, "repos/o/r", "repos/o/r"},
+		{`x repos/$r/tags`, ArgOne, "repos//tags", "repos/"},
+		{`x repos/o/r/commits/$(git rev-parse HEAD)`, ArgOne, "repos/o/r/commits/", "repos/o/r/commits/"},
+		{`x repos/o/r/git/trees/$S?recursive=1`, ArgOne, "repos/o/r/git/trees/?recursive=1", "repos/o/r/git/trees/"},
+		{`x .data[]`, ArgFixed, ".data[]", ".data[]"},
+		{`x a#b`, ArgFixed, "a#b", "a#b"},
+		{`x $FLAGS`, ArgOne, "", ""},
+		// These are several words in quotes as well.
+		{`x repos/$r[1]`, ArgUnknown, "repos/[1]", ""},
+		{`x repos/${a[@]}`, ArgUnknown, "repos/", ""},
+		{`x repos/$@`, ArgUnknown, "repos/", ""},
+		{`x repos/$=r`, ArgUnknown, "repos/$=r", ""},
+		{`x "repos/$r[@]"`, ArgUnknown, "repos/[@]", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.cmd, func(t *testing.T) {
+			file, word := wordAfterX(t, tc.cmd)
+			got := TakeCensus(file).ArgIfQuoted(word)
+			if want := (Arg{Kind: tc.kind, Text: tc.text, Lead: tc.lead}); got != want {
+				t.Errorf("ArgIfQuoted = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+// TestWordText pins what makes a pinned variable's value untrustworthy.
+func TestWordText(t *testing.T) {
+	cases := []struct {
+		cmd  string
+		text string
+		ok   bool
+	}{
+		{`V=abc; x $V/y`, "abc/y", true},
+		{`V=abc; x "p/$V"`, "p/abc", true},
+		{`trap 'echo bye' EXIT; V=abc; x $V`, "abc", true},
+		// zsh reads a subscript or modifier after an unbraced name.
+		{`V=abc; x $V[2,3]`, "", false},
+		{`V=a/b; x "$V:t"`, "", false},
+		{`V=abc; x "${V}:t"`, "abc:t", true},
+		// Unquoted and empty, the word is no argument at all.
+		{`E=''; x $E`, "", false},
+		{`E=''; x "$E"`, "", true},
+		// zsh splits an unquoted value at a NUL, which the decoded text ends at.
+		{`M=$'GET\0-XDELETE'; x $M`, "", false},
+		{`M=$'GET\x00-XDELETE'; x "$M"`, "", false},
+		// Code stored to run later can rebind anything.
+		{`trap 'V=x' DEBUG; V=abc; x $V`, "", false},
+		{`functions[f]='V=x'; V=abc; f; x $V`, "", false},
+		// zsh rewrites a tied scalar when its array is assigned.
+		{`CDPATH=/a; cdpath=(/b); x "$CDPATH"`, "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.cmd, func(t *testing.T) {
+			file, word := wordAfterX(t, tc.cmd)
+			if text, ok := TakeCensus(file).WordText(word); text != tc.text || ok != tc.ok {
+				t.Errorf("WordText = %q, %v; want %q, %v", text, ok, tc.text, tc.ok)
+			}
+		})
+	}
+}
+
+// wordAfterX parses cmd and returns the word following its `x` command.
+func wordAfterX(t *testing.T, cmd string) (*syntax.File, *syntax.Word) {
+	t.Helper()
+	file, ok := Parse(cmd).File()
+	if !ok {
+		t.Fatalf("Parse(%q) did not produce an AST", cmd)
+	}
+	word, hit := FirstCall(file, func(c *syntax.CallExpr) (*syntax.Word, bool) {
+		if len(c.Args) != 2 || WordLit(c.Args[0]) != "x" {
+			return nil, false
+		}
+		return c.Args[1], true
+	})
+	if !hit {
+		t.Fatalf("no `x word` call in %q", cmd)
+	}
+	return file, word
+}
+
 func TestInvocation(t *testing.T) {
 	cases := []struct {
 		cmd  string
@@ -259,6 +418,35 @@ func TestInvocation(t *testing.T) {
 		{`env -u FOO git push`, "git", []string{"push"}},
 		{`sudo env FOO=1 command git push`, "git", []string{"push"}},
 		{`nohup git push`, "git", []string{"push"}},
+		// timeout takes its duration before the command word.
+		{`timeout 30 git push`, "git", []string{"push"}},
+		{`timeout -k 5 30 git push`, "git", []string{"push"}},
+		{`timeout --kill-after=5 -s KILL 30s git push`, "git", []string{"push"}},
+		{`timeout --foreground 30 git push`, "git", []string{"push"}},
+		{`gtimeout 30 git push`, "git", []string{"push"}},
+		{`sudo timeout 30 env FOO=1 git push`, "git", []string{"push"}},
+		{`timeout 30`, "", nil},
+		{`timeout`, "", nil},
+		// getopt_long takes a long flag cut short, value and all.
+		{`timeout --sig KILL 5 git push`, "git", []string{"push"}},
+		{`timeout --s KILL 5 git push`, "git", []string{"push"}},
+		{`timeout --kill 5 30 git push`, "git", []string{"push"}},
+		{`timeout --sig=KILL 5 git push`, "git", []string{"push"}},
+		{`env --unset FOO git push`, "git", []string{"push"}},
+		{`env --un FOO git push`, "git", []string{"push"}},
+		{`sudo --us root git push`, "git", []string{"push"}},
+		// zsh's precommand modifiers, and programs that only adjust how the
+		// command runs.
+		{`repeat 3 git push`, "git", []string{"push"}},
+		// A flag the guard cannot read is not given the next word as a value.
+		{`env "-C$X" git push`, "git", []string{"push"}},
+		{`noglob git push`, "git", []string{"push"}},
+		{`nocorrect noglob git push`, "git", []string{"push"}},
+		{`- git push`, "git", []string{"push"}},
+		{`nice -n 10 git push`, "git", []string{"push"}},
+		{`nice -10 git push`, "git", []string{"push"}},
+		{`stdbuf -oL -e 0 git push`, "git", []string{"push"}},
+		{`caffeinate -i -t 60 git push`, "git", []string{"push"}},
 		// A value flag ending a short cluster takes the next word.
 		{`env -iu FOO git push`, "git", []string{"push"}},
 		{`sudo -Eu root git push`, "git", []string{"push"}},
@@ -279,8 +467,8 @@ func TestInvocation(t *testing.T) {
 		// A lookup runs nothing.
 		{`command -v aws`, "", nil},
 		{`command -pV aws`, "", nil},
-		// Not a wrapper: the operand is a duration, not a command.
-		{`timeout 5 git push`, "timeout", []string{"5", "git", "push"}},
+		// Not a wrapper: the command's arguments come from stdin.
+		{`xargs git push`, "xargs", []string{"git", "push"}},
 	}
 
 	for _, tc := range cases {
@@ -328,6 +516,16 @@ func TestWorkDirs(t *testing.T) {
 		{`(cd /srv/x/ && ls); cd -P /srv/y`, cwd, []string{cwd, "/srv/x", "/srv/y"}, true},
 		{`cd /home/me/app && ls`, cwd, []string{cwd}, true},
 		{`builtin cd /srv/x`, cwd, []string{cwd, "/srv/x"}, true},
+		{`command cd /srv/x`, cwd, []string{cwd, "/srv/x"}, true},
+		{`noglob cd /srv/x`, cwd, []string{cwd, "/srv/x"}, true},
+		// Behind a wrapper that runs a program, cd is /usr/bin/cd in a child
+		// process and the shell stays where it is -- unless a function took
+		// the wrapper's name, so where the shell ends up is not known.
+		{`env cd /srv/x`, cwd, nil, false},
+		{`nohup cd /srv/x`, cwd, nil, false},
+		{`timeout 5 cd /srv/x`, cwd, nil, false},
+		{`sudo pushd /srv/x`, cwd, nil, false},
+		{`env() { "$@"; }; env cd /srv/x; bash -c 'rm -rf Documents'`, cwd, nil, false},
 		{`pushd /srv/x && popd`, cwd, []string{cwd, "/srv/x"}, true},
 		{`pushd +1`, cwd, []string{cwd}, true},
 		{`pushd`, cwd, []string{cwd}, true},
