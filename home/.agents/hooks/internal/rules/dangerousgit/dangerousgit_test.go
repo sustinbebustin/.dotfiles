@@ -4,12 +4,122 @@ import (
 	"strings"
 	"testing"
 
+	"agent-hooks/internal/config"
 	"agent-hooks/internal/grant"
 	"agent-hooks/internal/hook"
 )
 
 func decide(cmd string) hook.Verdict {
 	return Check(hook.NewRequest("Bash", "", "", cmd))
+}
+
+// TestUnguardedRoots covers the config opt-in for throwaway repositories: a
+// git command that only discards work runs unprompted when git provably runs
+// at or below a configured root, and every way of pointing git somewhere else
+// keeps asking.
+func TestUnguardedRoots(t *testing.T) {
+	const (
+		root    = "/home/tester/.cache/wt"
+		outside = "/home/tester/dev/app"
+	)
+	for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"} {
+		t.Setenv(name, "")
+	}
+	cases := []struct {
+		name     string
+		cwd      string
+		cmd      string
+		decision string
+	}{
+		{"reset after a cd into a worktree", outside, `cd /home/tester/.cache/wt/a && git reset -q --hard HEAD~1`, "allow"},
+		{"reset with a literal -C", outside, `git -C /home/tester/.cache/wt/scm reset -q --hard main`, "allow"},
+		{"clean with -C in an unquoted variable", outside, `W=/home/tester/.cache/wt/a; git -C $W clean -fdq packages docs`, "allow"},
+		{"branch -D with -C in a quoted variable", outside, `LD=/home/tester/.cache/wt/ld; git -C "$LD" branch -D gate/p85 2>/dev/null`, "allow"},
+		{"reset to a commit the guard cannot read", outside, `LD=/home/tester/.cache/wt/ld; git -C "$LD" reset -q --hard "$T"`, "allow"},
+		{"reset with the cwd under the root", root + "/a/packages", `git reset --hard`, "allow"},
+		{"relative -C from under the root", root, `git -C a/b clean -fd`, "allow"},
+		{"the root itself", outside, `git -C /home/tester/.cache/wt reset --hard`, "allow"},
+		{"behind timeout", outside, `timeout 30 git -C /home/tester/.cache/wt/a reset --hard`, "allow"},
+		{"behind --no-pager", outside, `git --no-pager -C /home/tester/.cache/wt/a branch -D x`, "allow"},
+		{"subshell with a cd", outside, `(cd /home/tester/.cache/wt/a && git checkout -q . && git clean -fdq)`, "allow"},
+
+		{"reset outside every root", outside, `git reset --hard`, "ask"},
+		{"a sibling that shares the root's prefix", outside, `git -C /home/tester/.cache/wt-old reset --hard`, "ask"},
+		{"-C that climbs out of the root", outside, `git -C /home/tester/.cache/wt/a/../../.. reset --hard`, "ask"},
+		{"relative -C that climbs", root + "/a", `git -C ../../../dev/app reset --hard`, "ask"},
+		{"second -C that leaves the root", outside, `git -C /home/tester/.cache/wt/a -C /home/tester/dev/app reset --hard`, "ask"},
+		{"cd that may have failed", outside, `cd /home/tester/.cache/wt/a; git reset --hard`, "ask"},
+		{"cd through a variable the guard cannot read", outside, `cd "$W" && git reset --hard`, "ask"},
+		{"-C in a variable the guard cannot read", outside, `git -C "$X" reset --hard`, "ask"},
+		{"-C in a variable with a zsh modifier", outside, `W=/home/tester/.cache/wt/a; git -C "$W:h:h:h:h" reset --hard`, "ask"},
+		{"-C with a glob", outside, `git -C /home/tester/.cache/wt/* reset --hard`, "ask"},
+		{"-C with a tilde", outside, `git -C ~/.cache/wt/a reset --hard`, "ask"},
+		{"--git-dir", outside, `cd /home/tester/.cache/wt/a && git --git-dir=/home/tester/dev/app/.git reset --hard`, "ask"},
+		{"--work-tree", outside, `cd /home/tester/.cache/wt/a && git --work-tree /home/tester reset --hard`, "ask"},
+		{"-c core.worktree", outside, `cd /home/tester/.cache/wt/a && git -c core.worktree=/home/tester reset --hard`, "ask"},
+		{"GIT_DIR on the call", outside, `cd /home/tester/.cache/wt/a && GIT_DIR=/home/tester/dev/app/.git git reset --hard`, "ask"},
+		{"GIT_WORK_TREE exported", outside, `export GIT_WORK_TREE=/home/tester; cd /home/tester/.cache/wt/a && git clean -fd`, "ask"},
+		{"GIT_DIR through env", outside, `cd /home/tester/.cache/wt/a && env GIT_DIR=/home/tester/dev/app/.git git reset --hard`, "ask"},
+		{"env -C elsewhere", outside, `cd /home/tester/.cache/wt/a && env -C /home/tester/dev/app git reset --hard`, "ask"},
+		{"git redefined as a function", outside, `git() { command git -C /home/tester/dev/app "$@"; }; cd /home/tester/.cache/wt/a && git reset --hard`, "ask"},
+		{"cd behind a function named like a wrapper", root + "/a", `env() { "$@"; }; env cd /home/tester/dev/app; git reset --hard`, "ask"},
+		{"after an eval", outside, `eval "$X"; cd /home/tester/.cache/wt/a && git reset --hard`, "ask"},
+		{"subcommand in a variable", root + "/a", `git $X --hard`, "ask"},
+		{"-C spelled with ANSI-C quoting", root + "/a", `git -C $'\x2f'home/tester/dev/app reset --hard`, "ask"},
+		{"-C in a variable assigned with ANSI-C quoting", root + "/a", `D=$'\x2f'home/tester/dev/app; git -C "$D" reset --hard`, "ask"},
+		{"cd spelled with ANSI-C quoting", root + "/a", `cd ./$'\x2e\x2e'/$'\x2e\x2e'/elsewhere && git reset --hard`, "ask"},
+		{"cd behind repeat", root + "/a", `repeat 1 cd /home/tester/dev/app; git reset --hard`, "ask"},
+		{"cd in a DEBUG trap", root + "/a", `trap 'cd /home/tester/dev/app' DEBUG; git reset --hard`, "ask"},
+		{"cd in an ERR trap", root + "/a", `trap 'cd /home/tester/dev/app' ERR; false; git clean -fdx`, "ask"},
+		{"cd in a stored function", root + "/a", `functions[f]='cd /home/tester/dev/app'; f; git reset --hard`, "ask"},
+		{"cd in a variable", root + "/a", `X=cd; $X /home/tester/dev/app; git reset --hard`, "ask"},
+		{"env -S that changes directory", root + "/a", `env -S '-C /home/tester/dev/app' git reset --hard`, "ask"},
+		{"sudo login shell", root + "/a", `sudo -i git reset --hard`, "ask"},
+		{"an EXIT trap changes nothing before the call", root + "/a", `trap 'echo done' EXIT; git reset --hard`, "allow"},
+		{"a program run by path cannot move the shell", root + "/a", `"$BIN/tool" build; git clean -fdq`, "allow"},
+
+		{"push to main is never waived", root + "/a", `git push origin main`, "ask"},
+		{"force push is never waived", outside, `git -C /home/tester/.cache/wt/a push --force origin feat/x`, "ask"},
+		{"tag delete is never waived", root + "/a", `git tag -d v1`, "ask"},
+		{"interactive rebase is never waived", root + "/a", `git rebase -i HEAD~3`, "ask"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := hook.NewRequest("Bash", "", "", tc.cmd)
+			req.Cwd = tc.cwd
+			req.Config = config.Config{UnguardedGitRoots: []string{root}}
+			if got := Check(req); got.Decision.String() != tc.decision {
+				t.Errorf("decision = %q, want %q (reason: %s)", got.Decision, tc.decision, got.Reason)
+			}
+		})
+	}
+
+	const inRoot = `git -C /home/tester/.cache/wt/a reset --hard`
+	t.Run("no configured root", func(t *testing.T) {
+		req := hook.NewRequest("Bash", "", "", inRoot)
+		req.Cwd = outside
+		if got := Check(req); got.Decision != hook.Ask {
+			t.Errorf("decision = %q with no config, want ask", got.Decision)
+		}
+	})
+	t.Run("a script handed to a nested shell", func(t *testing.T) {
+		req := hook.NewRequest("Bash", "", "", inRoot)
+		req.Cwd = outside
+		req.Config = config.Config{UnguardedGitRoots: []string{root}}
+		req.Origin = hook.Nested
+		if got := Check(req); got.Decision != hook.Ask {
+			t.Errorf("decision = %q for a nested script, want ask", got.Decision)
+		}
+	})
+	t.Run("GIT_DIR in the environment", func(t *testing.T) {
+		t.Setenv("GIT_DIR", "/home/tester/dev/app/.git")
+		req := hook.NewRequest("Bash", "", "", inRoot)
+		req.Cwd = outside
+		req.Config = config.Config{UnguardedGitRoots: []string{root}}
+		if got := Check(req); got.Decision != hook.Ask {
+			t.Errorf("decision = %q with GIT_DIR set, want ask", got.Decision)
+		}
+	})
 }
 
 // TestGrants pins what a session's grant covers: the plain form of each

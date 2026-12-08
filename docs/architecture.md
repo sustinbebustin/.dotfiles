@@ -170,6 +170,13 @@ since the binary reads it from `~/.agents/hooks/`. Today it holds
 a recursive `rm` runs without prompting -- strictly under, so the root itself
 still asks. Roots must be at least two directories deep, and one bad entry
 rejects the whole file: a half-applied allowlist would be worse than none.
+`dangerousGit.unguardedRoots` names directories of throwaway repositories and
+worktrees: there `git reset --hard`, `git clean` and `git branch -D` run
+unprompted when git provably runs at or below a root (nothing that publishes is
+waived). A root inside another repository is ignored with a note on stderr,
+since git would climb to that one from a plain directory below the root; a
+linked worktree under a root still shares its branches with its main
+repository, so `branch -D` there reaches it.
 `awsCli.profiles` maps an AWS CLI profile to `allow`, `readOnly`, `ask` or
 `deny`; a profile it does not name, or one `block-aws-cli` cannot determine,
 asks. A broken file is reported on stderr and the guards run with no exemptions
@@ -232,7 +239,7 @@ the `gofumpt`/`gci` formatters `make fmt` applies.
 | `block-credential-files` | Read, Edit, Write, Bash, Grep | Deny access to credential files |
 | `block-aws-cli` | Bash | Ask before an `aws` call that could reach real AWS, unless the config's per-profile policy allows it (all calls, or reads only) or denies it |
 | `block-supabase-remote` | Bash | Deny Supabase CLI commands that wipe a remote database or delete a project; ask before other remote writes |
-| `block-dangerous-git` | Bash | Ask before history- or worktree-destroying git commands and outward-facing gh operations (`pr merge`, `pr close`, writing `gh api`); deny `gh repo delete` and `gh api` DELETE. A session grant waives `pr merge`, `workflow run`, `release create` or a push naming main |
+| `block-dangerous-git` | Bash | Ask before history- or worktree-destroying git commands and outward-facing gh operations (`pr merge`, `pr close`, writing `gh api`); deny `gh repo delete` and `gh api` DELETE. A session grant waives `pr merge`, `workflow run`, `release create` or a push naming main; `dangerousGit.unguardedRoots` waives `reset --hard`, `clean` and `branch -D` inside the listed directories |
 | `protect-grants` | Edit, Write, Bash | Ask before a call that names the session grant store or runs `agent-guard-bin grant` |
 | `block-dangerous-rm` | Bash | Ask before a recursive `rm` |
 | `enforce-root` | Bash | Deny a top-level `cd`, which silently desyncs later commands |

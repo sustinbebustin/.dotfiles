@@ -34,7 +34,9 @@
 //
 // The resolver is deliberately local to this package rather than shared with
 // the other shell rules: it is more capable than shellast.WordLit, and lending
-// it out would widen what those rules catch.
+// it out would widen what those rules catch. The one loan is Locator, which
+// answers for dangerousgit the question it answers here: is this call inside
+// a configured root.
 //
 // When a removal is not scratch but the same command also created paths beneath
 // the targets, the prompt carries a scratchpad hint. That stays a hint and not

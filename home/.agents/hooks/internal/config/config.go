@@ -59,6 +59,12 @@ type Config struct {
 	// Manager service. Credential material proper stays denied there too; see
 	// credfiles.classify for the split.
 	RelaxedCredRoots []string
+	// UnguardedGitRoots are absolute, cleaned directories holding throwaway
+	// repositories and worktrees. A git command that only discards work --
+	// reset --hard, clean, branch -D -- runs unprompted when git provably runs
+	// at or below one; see dangerousgit for the proof. None lies inside
+	// another repository (see enclosingRepo).
+	UnguardedGitRoots []string
 	// AWSProfiles maps an AWS CLI profile name to what block-aws-cli does with a
 	// call made under it. A profile missing from the map gets AWSAsk.
 	AWSProfiles map[string]AWSPolicy
@@ -112,6 +118,9 @@ type file struct {
 	DangerousRm struct {
 		AllowedRoots []string `json:"allowedRoots"`
 	} `json:"dangerousRm"`
+	DangerousGit struct {
+		UnguardedRoots []string `json:"unguardedRoots"`
+	} `json:"dangerousGit"`
 	CredentialFiles struct {
 		RelaxedRoots []string `json:"relaxedRoots"`
 	} `json:"credentialFiles"`
@@ -135,6 +144,8 @@ type grantSkill struct {
 // A missing file yields the zero Config and no error. Every other failure --
 // unreadable file, malformed JSON, an unusable root -- is returned, and the
 // caller runs with the zero Config, which costs extra prompts and never fewer.
+// The one exception is an ErrPartial, which comes with a Config holding all
+// but the settings the error names.
 func Load() (Config, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -158,7 +169,80 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("in the hook config at %s: %w", path, err)
 	}
-	return cfg, nil
+	cfg.UnguardedGitRoots, err = dropEnclosedGitRoots(cfg.UnguardedGitRoots, path)
+	return cfg, err
+}
+
+// ErrPartial marks a Load error that cost only part of the configuration: the
+// Config returned with it is valid and holds everything else.
+var ErrPartial = errors.New("part of the hook config was not applied")
+
+// dropEnclosedGitRoots returns roots, the unguarded git roots of the config at
+// path, without those that lie inside another repository (see enclosingRepo),
+// which it reports in an ErrPartial.
+//
+// Unlike the checks in parse, this one reads the filesystem as it is now, so a
+// file that was right when written can fail it later (a `git init` in a parent
+// directory). That is why it costs the one root and not the whole file.
+func dropEnclosedGitRoots(roots []string, path string) (kept []string, err error) {
+	var problems []error
+	for i, root := range roots {
+		repo := enclosingRepo(root, isRepo)
+		if resolved, linkErr := filepath.EvalSymlinks(root); repo == "" && linkErr == nil && resolved != root {
+			// The root is, or is reached through, a symlink: git runs where
+			// it leads.
+			repo = enclosingRepo(resolved, isRepo)
+		}
+		if repo == "" {
+			kept = append(kept, root)
+			continue
+		}
+		problems = append(problems, fmt.Errorf("dangerousGit.unguardedRoots[%d]: %q lies inside the git "+
+			"repository at %s, so git run from a plain directory below the root would reset or clean "+
+			"that repository. The root is ignored and git commands under it keep asking; the rest of "+
+			"the config applies. Use a directory outside every repository", i, root, repo))
+	}
+	if len(problems) == 0 {
+		return kept, nil
+	}
+	return kept, fmt.Errorf("%w: in the hook config at %s: %w", ErrPartial, path, errors.Join(problems...))
+}
+
+// isRepo reports whether git, climbing from below, would stop at dir: it holds
+// a `.git` file (a worktree or submodule) or a `.git` directory with a HEAD in
+// it, or is itself a bare repository, whose HEAD sits in dir. git passes over
+// any other `.git` and keeps climbing.
+func isRepo(dir string) bool {
+	if pathExists(filepath.Join(dir, "HEAD")) && pathExists(filepath.Join(dir, "refs")) {
+		return true
+	}
+	dotGit := filepath.Join(dir, ".git")
+	info, err := os.Stat(dotGit)
+	if err != nil {
+		return false
+	}
+	return !info.IsDir() || pathExists(filepath.Join(dotGit, "HEAD"))
+}
+
+func pathExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// enclosingRepo returns the nearest directory above root that is a
+// repository, or "" when there is none. git looks for its repository in the
+// directory it runs in and then in each one above, so a root inside a
+// repository would hand that repository over along with the ones below the
+// root. isRepo is a parameter so the walk is testable without a filesystem.
+func enclosingRepo(root string, isRepo func(dir string) bool) string {
+	for dir := filepath.Dir(root); ; dir = filepath.Dir(dir) {
+		if isRepo(dir) {
+			return dir
+		}
+		if dir == filepath.Dir(dir) {
+			return ""
+		}
+	}
 }
 
 // parse decodes and validates raw. home resolves a leading "~" and is passed in
@@ -183,6 +267,10 @@ func parse(raw []byte, home string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	gitRoots, err := normalizeRoots(f.DangerousGit.UnguardedRoots, "dangerousGit.unguardedRoots", home)
+	if err != nil {
+		return Config{}, err
+	}
 	awsProfiles, err := parseAWSProfiles(f.AWSCli.Profiles)
 	if err != nil {
 		return Config{}, err
@@ -192,10 +280,11 @@ func parse(raw []byte, home string) (Config, error) {
 		return Config{}, err
 	}
 	return Config{
-		AllowedRmRoots:   rmRoots,
-		RelaxedCredRoots: credRoots,
-		AWSProfiles:      awsProfiles,
-		GrantPolicies:    grantPolicies,
+		AllowedRmRoots:    rmRoots,
+		RelaxedCredRoots:  credRoots,
+		UnguardedGitRoots: gitRoots,
+		AWSProfiles:       awsProfiles,
+		GrantPolicies:     grantPolicies,
 	}, nil
 }
 

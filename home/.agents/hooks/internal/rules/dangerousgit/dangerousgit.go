@@ -46,6 +46,11 @@
 // the machine-local config can also waive gh workflow run, gh release create
 // and a plain push that names main. See checkGh and checkRefspec.
 //
+// The other exception is a directory the machine-local config hands over
+// (dangerousGit.unguardedRoots): a place for throwaway repositories and
+// worktrees, where reset --hard, clean and a forced branch delete run
+// unprompted. Nothing that publishes is waived there. See unguarded.
+//
 // Two operations that destroy what cannot be restored return a hard `deny`: gh
 // repo delete and `gh api` with the DELETE method.
 //
@@ -61,6 +66,8 @@ package dangerousgit
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -70,6 +77,7 @@ import (
 
 	"agent-hooks/internal/grant"
 	"agent-hooks/internal/hook"
+	"agent-hooks/internal/rules/dangerousrm"
 	"agent-hooks/internal/shellast"
 )
 
@@ -101,9 +109,10 @@ func Check(req *hook.Request) hook.Verdict {
 	}
 	lossy := req.Origin == hook.NestedLossy
 	vars := shellast.TakeCensus(file)
+	scratch := newUnguarded(req, file, vars)
 	first := hook.Allowed()
 	if denied, hit := shellast.FirstCall(file, func(c *syntax.CallExpr) (hook.Verdict, bool) {
-		v, guarded := checkCall(c, vars, lossy, req.Granted)
+		v, guarded := checkCall(c, vars, scratch, lossy, req.Granted)
 		if guarded && first.Decision == hook.Allow {
 			first = v
 		}
@@ -112,6 +121,132 @@ func Check(req *hook.Request) hook.Verdict {
 		return denied
 	}
 	return first
+}
+
+// discardsOnly are the subcommands whose every prompt is about work thrown
+// away in the repository git runs in: reset --hard, clean, and branch -D.
+// None of them publishes anything.
+var discardsOnly = map[string]bool{"reset": true, "clean": true, "branch": true}
+
+// gitQuietFlags are the top-level git flags that leave the repository git runs
+// in alone.
+var gitQuietFlags = map[string]bool{"--no-pager": true, "-P": true}
+
+// gitPlaceEnv are the environment variables that point git at a repository or
+// work tree other than the one it finds from its directory.
+var gitPlaceEnv = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"}
+
+// unguarded decides whether a git call runs inside a directory the
+// machine-local config hands over (config.UnguardedGitRoots): throwaway
+// repositories and worktrees, where discarding work needs no approval.
+//
+// The proof is that git itself runs at or below a root. It finds its
+// repository from the directory it runs in, so everything else that could
+// point it elsewhere has to be ruled out: the call's top-level words are only
+// `-C dir` and gitQuietFlags, no GIT_* variable is bound anywhere in the
+// command or set to a repository in the environment, the command defines no
+// git of its own, and it is the tool call itself and not a script handed to
+// another shell. Where the shell is, and what a variable in `-C "$W"` holds,
+// are read by dangerousrm's resolver, which fails closed on a cd that may not
+// have run and on anything it cannot pin to literals.
+//
+// What is left is what no command text shows, and listing a root means
+// accepting it: the repository's own configuration (a core.worktree that
+// points elsewhere); a symlink below the root, which is followed as the text
+// reads; and a linked worktree's branches, which live in its main repository
+// wherever that is, so `branch -D` in a worktree under the root deletes a
+// branch of a repository that may not be.
+//
+// A nil *unguarded covers nothing.
+type unguarded struct {
+	roots []string
+	where dangerousrm.Locator
+}
+
+// newUnguarded returns nil when no call in the command can be waived.
+func newUnguarded(req *hook.Request, file *syntax.File, vars shellast.Census) *unguarded {
+	roots := req.Config.UnguardedGitRoots
+	if len(roots) == 0 || req.Origin != hook.Direct || vars.Opaque {
+		return nil
+	}
+	for name := range vars.Sites {
+		if strings.HasPrefix(name, "GIT_") {
+			return nil
+		}
+	}
+	for _, name := range gitPlaceEnv {
+		// Claude Code runs the command with the environment the hook inherits.
+		if os.Getenv(name) != "" {
+			return nil
+		}
+	}
+	where := dangerousrm.Locate(req, file)
+	if where.Redefines("git") {
+		return nil
+	}
+	return &unguarded{roots: roots, where: where}
+}
+
+// covers reports whether the git call c runs at or below a root. prefix are
+// its words between `git` and the subcommand.
+func (u *unguarded) covers(c *syntax.CallExpr, prefix []*syntax.Word) bool {
+	if u == nil {
+		return false
+	}
+	dirs, known := u.where.Dirs(c)
+	for i := 0; i < len(prefix); i++ {
+		w := prefix[i]
+		if !shellast.IsLiteral(w) || !shellast.IsOneArgument(w) {
+			return false
+		}
+		switch flag := shellast.WordLit(w); {
+		case flag == "-C" && i+1 < len(prefix):
+			i++
+			targets, ok := u.where.Values(prefix[i], c)
+			if !ok {
+				return false
+			}
+			if dirs, known = gitChdir(dirs, known, targets); !known {
+				return false
+			}
+		case gitQuietFlags[flag]:
+		default:
+			return false
+		}
+	}
+	return known && !slices.ContainsFunc(dirs, func(d string) bool { return !u.holds(d) })
+}
+
+// holds reports whether dir, absolute and cleaned, is a root or below one.
+// Matching is by path segment, so /srv/wt does not also cover /srv/wt-old.
+func (u *unguarded) holds(dir string) bool {
+	return slices.ContainsFunc(u.roots, func(root string) bool {
+		return dir == root || strings.HasPrefix(dir, root+"/")
+	})
+}
+
+// gitChdir applies one `-C` to the directories git may be in: each target
+// replaces them when absolute and is joined onto them otherwise. known is
+// false for a target the shell may rewrite (a glob, a tilde, an expansion the
+// resolver passed through as text), for one with a `..`, which a symlink can
+// send anywhere, and for a relative one from an unknown directory.
+func gitChdir(from []string, fromKnown bool, targets []string) (dirs []string, known bool) {
+	for _, t := range targets {
+		if t == "" || strings.ContainsAny(t, "{}*?[]~^#$`\x00") || slices.Contains(strings.Split(t, "/"), "..") {
+			return nil, false
+		}
+		switch {
+		case filepath.IsAbs(t):
+			dirs = append(dirs, filepath.Clean(t))
+		case !fromKnown:
+			return nil, false
+		default:
+			for _, d := range from {
+				dirs = append(dirs, filepath.Join(d, t))
+			}
+		}
+	}
+	return dirs, len(dirs) > 0
 }
 
 // gitGuardedText matches text that names git and then, as a whole word, a
@@ -127,13 +262,16 @@ var ghText = regexp.MustCompile(`\bgh\b`)
 var guardedCommandText = regexp.MustCompile(`\b(git|gh)\b`)
 
 // checkCall judges one call. vars are the whole command's variable bindings
-// (see ghAPIArgs). lossy marks a nested script whose text had the outer
-// shell's expansions dropped from it (see checkPush). granted are the prompts
-// the session's grant waives (see checkGh and checkRefspec).
+// (see ghAPIArgs), and scratch the directories where discarding work needs no
+// approval (see unguarded). lossy marks a nested script whose text had the
+// outer shell's expansions dropped from it (see checkPush). granted are the
+// prompts the session's grant waives (see checkGh and checkRefspec).
 //
 // Brace lists are written out first, since the checks read arguments by
 // position and `gh {pr,close} 3` runs `gh pr close 3`.
-func checkCall(c *syntax.CallExpr, vars shellast.Census, lossy bool, granted grant.Ops) (hook.Verdict, bool) {
+func checkCall(
+	c *syntax.CallExpr, vars shellast.Census, scratch *unguarded, lossy bool, granted grant.Ops,
+) (hook.Verdict, bool) {
 	words, ok := shellast.ExpandBraces(c.Args)
 	if !ok {
 		if slices.ContainsFunc(words, func(w *syntax.Word) bool {
@@ -167,6 +305,9 @@ func checkCall(c *syntax.CallExpr, vars shellast.Census, lossy bool, granted gra
 		at := shellast.GitSubcommandIndex(args)
 		if at >= 0 && (!literals[at] || !shellast.IsOneArgument(operands[at])) {
 			return hook.Asked("git with a shell expansion where its subcommand goes - allow?"), true
+		}
+		if at >= 0 && discardsOnly[args[at]] && scratch.covers(c, operands[:at]) {
+			return hook.Verdict{}, false
 		}
 		wrappers := words[:max(len(words)-len(operands)-1, 0)]
 		return checkGit(args, literals, params, noopSequenceEditor(c.Assigns, wrappers), lossy,

@@ -4,6 +4,11 @@
       "~/dev/example-project"
     ]
   },
+  "dangerousGit": {
+    "unguardedRoots": [
+      "~/.cache/example-worktrees"
+    ]
+  },
   "credentialFiles": {
     "relaxedRoots": [
       "~/dev/example-project"
