@@ -1,6 +1,7 @@
 package credfiles
 
 import (
+	"strings"
 	"testing"
 
 	"agent-hooks/internal/config"
@@ -182,6 +183,9 @@ func TestCheckBash(t *testing.T) {
 		decision string
 	}{
 		{name: "plain command is allowed", cmd: `ls -la`, decision: "allow"},
+		{name: "commit message behind timeout is text", cmd: `timeout 30 git commit -q -m "feat: log each run's command line (credentials in URLs replaced)"`, decision: "allow"},
+		{name: "commit message file behind timeout is read", cmd: `timeout 30 git commit -q -F credentials`, decision: "deny"},
+		{name: "reading env behind timeout is denied", cmd: `timeout 5 cat .env`, decision: "deny"},
 		{name: "reading env is denied", cmd: `cat .env`, decision: "deny"},
 		{name: "reading aws credentials is denied", cmd: `cat ~/.aws/credentials`, decision: "deny"},
 		{name: "copying a private key is denied", cmd: `cp ~/.ssh/id_ed25519 /tmp/k`, decision: "deny"},
@@ -459,6 +463,35 @@ func TestCheckBash(t *testing.T) {
 		got := Check(hook.NewRequest("Bash", "", "", tc.cmd)).Decision.String()
 		if got != tc.decision {
 			t.Errorf("%s: Check(%q) = %s, want %s", tc.name, tc.cmd, got, tc.decision)
+		}
+	}
+}
+
+// TestTextHint pins the recovery step a denial carries when the name it hit
+// sits inside a script or sentence, where it may be code (`doc.key`,
+// `process.env.HOME`) and not a file: the guard still denies, and says what to
+// do instead. A word that is only the name gets no such hint.
+func TestTextHint(t *testing.T) {
+	cases := []struct {
+		cmd  string
+		hint bool
+	}{
+		{`perl -0pi -e 's/a === b/a === doc.key/' src/x.ts`, true},
+		{`node -e 'console.log(readFileSync(process.env.HOME+"/x.json","utf8"))'`, true},
+		{`node -e 'const o = { ...env, A: 1 }'`, true},
+		{`sed -n '/process.env.X/p' src/x.ts`, true},
+		{`cat doc.key`, false},
+		{`cat .env`, false},
+		{`tr a b < server.pem`, false},
+	}
+	for _, tc := range cases {
+		got := Check(hook.NewRequest("Bash", "", "", tc.cmd))
+		if got.Decision != hook.Deny {
+			t.Errorf("Check(%q) = %s, want deny", tc.cmd, got.Decision)
+			continue
+		}
+		if hinted := strings.Contains(got.Reason, "Edit tool"); hinted != tc.hint {
+			t.Errorf("Check(%q) hint = %v, want %v (reason: %s)", tc.cmd, hinted, tc.hint, got.Reason)
 		}
 	}
 }

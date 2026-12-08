@@ -630,9 +630,12 @@ func checkBash(req *hook.Request, relaxed func(string) bool) hook.Verdict {
 	facts := gatherFacts(file, req.Command)
 	found := tierNone
 	var foundPath string
-	consider := func(lit string, relaxed func(string) bool) {
-		if t, name := wordTier(lit, relaxed); t > found {
-			found, foundPath = t, name
+	// foundInText reports that foundPath was read out of a longer text: a
+	// script or sentence in one word, or a sed program.
+	foundInText := false
+	consider := func(lit string, relaxed func(string) bool, program bool) {
+		if t, name, inText := wordTier(lit, relaxed); t > found {
+			found, foundPath, foundInText = t, name, inText || program
 		}
 	}
 	// WordLit drops a word's expansions, so `fixtures/$X/secrets.json` would
@@ -642,11 +645,11 @@ func checkBash(req *hook.Request, relaxed func(string) bool) hook.Verdict {
 	considerWord := func(w *syntax.Word) {
 		lit := shellast.WordLit(w)
 		if shellast.IsLiteral(w) {
-			consider(lit, relaxed)
+			consider(lit, relaxed, false)
 			return
 		}
 		full, known := facts.vars.WordText(w)
-		consider(lit, func(string) bool { return known && relaxed(full) })
+		consider(lit, func(string) bool { return known && relaxed(full) }, false)
 	}
 	syntax.Walk(file, func(n syntax.Node) bool {
 		if found == tierSecret {
@@ -662,7 +665,7 @@ func checkBash(req *hook.Request, relaxed func(string) bool) hook.Verdict {
 			}
 			for _, p := range programs {
 				for _, piece := range programPieces(p) {
-					consider(piece, relaxed)
+					consider(piece, relaxed, true)
 				}
 			}
 		case *syntax.Redirect:
@@ -670,12 +673,14 @@ func checkBash(req *hook.Request, relaxed func(string) bool) hook.Verdict {
 		}
 		return true
 	})
-	return bashVerdict(found, foundPath)
+	return bashVerdict(found, foundPath, foundInText)
 }
 
 // wordTier classifies one command word and returns the worst tier found with
 // the text that reached it. A trailing `:` or `,` is prose punctuation and is
-// dropped; no credential file is named with one.
+// dropped; no credential file is named with one. inText reports that the word
+// is more than a name -- it holds whitespace or code -- so what was found is
+// one piece of it.
 //
 // A word holding whitespace -- a sentence for echo, a script for an
 // interpreter -- is classified field by field, so an example marker at its end
@@ -686,7 +691,7 @@ func checkBash(req *hook.Request, relaxed func(string) bool) hook.Verdict {
 // extension or name -- sits inside one field, so the fields see it. The one
 // that can span fields, a secret word in a name with a data extension
 // (`"my secret notes.txt"`), is also checked on the whole word.
-func wordTier(lit string, relaxed func(string) bool) (worst tier, name string) {
+func wordTier(lit string, relaxed func(string) bool) (worst tier, name string, inText bool) {
 	trim := func(s string) string { return strings.TrimRight(s, ":,") }
 	note := func(t tier, s string) {
 		if t > worst {
@@ -704,12 +709,12 @@ func wordTier(lit string, relaxed func(string) bool) (worst tier, name string) {
 					note(classify(alt), alt)
 				}
 			}
-			return worst, name
+			return worst, name, false
 		}
 		for _, piece := range programPieces(whole) {
 			note(classify(piece), piece)
 		}
-		return worst, name
+		return worst, name, true
 	}
 	if isSecretName(whole) {
 		note(tierSecret, whole)
@@ -724,7 +729,7 @@ func wordTier(lit string, relaxed func(string) bool) (worst tier, name string) {
 			note(classify(piece), piece)
 		}
 	}
-	return worst, name
+	return worst, name, true
 }
 
 // isCodeField reports a word, or a field of a spaced word, that is code rather
@@ -1067,10 +1072,26 @@ func findExclusions(args []*syntax.Word, skip map[*syntax.Word]bool) {
 	}
 }
 
-func bashVerdict(t tier, p string) hook.Verdict {
+// textHint is added to a denial whose name was read out of a script or
+// sentence. There the name may be code and no file at all (`doc.key`,
+// `process.env.HOME`), which the guard cannot tell from the command text, so
+// the denial stands and says how to do the same work where it is not judged
+// as a shell word.
+const textHint = " If %q is code or prose inside that script or message and not a file, nothing is wrong with it, " +
+	"but the guard cannot tell from here: make a file edit with the Edit tool, or Write the script to a file " +
+	"and run the file."
+
+// bashVerdict turns the worst tier found in a command, and the name p that
+// reached it, into the verdict. inText reports that p was one piece of a
+// longer word (see textHint).
+func bashVerdict(t tier, p string, inText bool) hook.Verdict {
 	switch t {
 	case tierSecret:
-		return hook.Denied(fmt.Sprintf("Blocked: command references the credential file %q. Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager.", p))
+		reason := fmt.Sprintf("Blocked: command references the credential file %q. Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager.", p)
+		if inText {
+			reason += fmt.Sprintf(textHint, p)
+		}
+		return hook.Denied(reason)
 	case tierSensitive:
 		return hook.Asked(fmt.Sprintf("This command references %q, which commonly holds an auth token. Approve only if you know this copy carries no secret.", p))
 	}
