@@ -15,6 +15,11 @@ func TestCheck(t *testing.T) {
 	}{
 		// db reset: local by default, a hard deny against any remote target.
 		{"reset defaults to local", `supabase db reset`, "allow"},
+		// zsh runs syntax the parser rejects, so a command that does not
+		// parse is judged on its text.
+		{"reset in a command that does not parse", `supabase db reset --linked; : =(true)`, "ask"},
+		{"no supabase in a command that does not parse", `ls supabase/migrations; : =(true)`, "ask"},
+		{"nothing named in a command that does not parse", `ls; : =(true)`, "allow"},
 		{"reset --no-seed is local", `supabase db reset --no-seed`, "allow"},
 		{"reset --local", `supabase db reset --local`, "allow"},
 		{"reset --linked", `supabase db reset --linked`, "deny"},
@@ -79,7 +84,8 @@ func TestCheck(t *testing.T) {
 
 		{"supabase as an argument", `echo supabase db reset --linked`, "allow"},
 		{"unrelated command", `ls -la`, "allow"},
-		{"unparseable command", `supabase db reset "unterminated`, "allow"},
+		{"unparseable command naming supabase", `supabase db reset "unterminated`, "ask"},
+		{"unparseable command naming nothing", `echo "unterminated`, "allow"},
 	}
 
 	for _, tc := range cases {

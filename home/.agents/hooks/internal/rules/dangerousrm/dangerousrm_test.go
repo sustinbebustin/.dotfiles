@@ -25,6 +25,33 @@ func TestEvaluate(t *testing.T) {
 			cmd:      `rm /etc/hosts`,
 			decision: "allow",
 		},
+		// zsh runs syntax the parser rejects, so a command that does not
+		// parse is judged on its text.
+		{
+			name:     "rm in a command that does not parse asks",
+			cmd:      `rm -rf /Users/me/project; : =(true)`,
+			decision: "ask",
+		},
+		{
+			name:     "rm with its flags out of sight in a command that does not parse asks",
+			cmd:      `F=-rf; rm $F /Users/me/project; : ${(P)x}`,
+			decision: "ask",
+		},
+		{
+			name:     "rm by path in a command that does not parse asks",
+			cmd:      `/bin/rm -rf /Users/me/project; : =(true)`,
+			decision: "ask",
+		},
+		{
+			name:     "find -delete in a command that does not parse asks",
+			cmd:      `v=HOME; find ${(P)v}/Documents -delete`,
+			decision: "ask",
+		},
+		{
+			name:     "a command that does not parse and names no rm is allowed",
+			cmd:      `ls /Users/me/project/form; : =(true)`,
+			decision: "allow",
+		},
 		{
 			name:     "recursive rm outside tmp asks",
 			cmd:      `rm -rf /Users/me/project/src`,
@@ -953,6 +980,27 @@ func TestDoublingVariablesStayCheap(t *testing.T) {
 	}
 }
 
+// TestDoublingValuesStayCheap is the same for the values themselves: each
+// twice as long as the last, the fortieth would be a terabyte. A value longer
+// than any path is not worked out, and the rm it reaches is not placed.
+func TestDoublingValuesStayCheap(t *testing.T) {
+	cmd := "V0=a"
+	for i := 1; i <= 40; i++ {
+		cmd += fmt.Sprintf("; V%d=$V%d$V%d", i, i-1, i-1)
+	}
+	cmd += `; rm -rf "/tmp/x$V40"`
+	done := make(chan hook.Verdict, 1)
+	go func() { done <- evaluate(cmd) }()
+	select {
+	case got := <-done:
+		if got.Decision != hook.Ask {
+			t.Fatalf("decision = %q, want ask", got.Decision)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("resolving 40 doubling values took over 5s")
+	}
+}
+
 // TestNonBashIsIgnored pins that a payload from another tool is not a shell
 // command, even when it has a command field.
 func TestNonBashIsIgnored(t *testing.T) {
@@ -1133,6 +1181,166 @@ func TestAllowedRoots(t *testing.T) {
 			name:     "a program run by path cannot move the shell",
 			cwd:      "/home/tester/dev/app",
 			cmd:      `"$BIN/tool" build; rm -rf build/out`,
+			decision: "allow",
+		},
+		// A find that removes everything it comes across is a recursive rm
+		// of the places it searches (see shellast.FindRemoves).
+		{
+			name:     "find removing what it finds outside the root",
+			cwd:      "/home/tester/dev/app",
+			cmd:      `find /home/tester/Documents -name '*.orig' -exec rm -rf {} +`,
+			decision: "ask",
+		},
+		{
+			name:     "find removing what it finds below the root",
+			cwd:      "/elsewhere",
+			cmd:      `find /home/tester/dev/app/build -name '*.orig' -exec rm -rf {} +`,
+			decision: "allow",
+		},
+		{
+			name:     "find removing what it finds in scratch",
+			cwd:      "/elsewhere",
+			cmd:      `find /tmp/build-x -name node_modules -exec rm -rf {} +`,
+			decision: "allow",
+		},
+		{
+			name:     "find in the directory it runs in, below the root",
+			cwd:      "/home/tester/dev/app/web",
+			cmd:      `find . -name node_modules -exec rm -rf {} +`,
+			decision: "allow",
+		},
+		{
+			name:     "find in the root itself is the root's rm",
+			cwd:      "/home/tester/dev/app",
+			cmd:      `find . -name node_modules -exec rm -rf {} +`,
+			decision: "ask",
+		},
+		{
+			name:     "find with no place, outside the root",
+			cwd:      "/elsewhere",
+			cmd:      `find -name node_modules -exec rm -rf {} +`,
+			decision: "ask",
+		},
+		{
+			name:     "find after a cd that succeeded",
+			cwd:      "/elsewhere",
+			cmd:      `cd /tmp/build-x && find . -mindepth 1 ! -name keep.log -exec rm -rf {} + && ls`,
+			decision: "allow",
+		},
+		{
+			name:     "find after a cd that may have failed",
+			cwd:      "/elsewhere",
+			cmd:      `cd /tmp/build-x; find . -mindepth 1 -exec rm -rf {} +`,
+			decision: "ask",
+		},
+		{
+			name:     "find in a variable the command sets",
+			cwd:      "/elsewhere",
+			cmd:      `D=/tmp/build-x; find "$D" -name '*.tmp' -exec rm -rf {} +`,
+			decision: "allow",
+		},
+		{
+			name:     "find in a variable the command does not set",
+			cwd:      "/home/tester/dev/app",
+			cmd:      `find "$D" -name '*.tmp' -exec rm -rf {} +`,
+			decision: "ask",
+		},
+		{
+			name:     "find with one place outside the root",
+			cwd:      "/elsewhere",
+			cmd:      `find /tmp/build-x /home/tester/Documents -exec rm -rf {} +`,
+			decision: "ask",
+		},
+		{
+			name:     "find -delete of everything outside the root",
+			cwd:      "/elsewhere",
+			cmd:      `find /home/tester/Documents -delete`,
+			decision: "ask",
+		},
+		{
+			name:     "find -delete of everything in scratch",
+			cwd:      "/elsewhere",
+			cmd:      `find /tmp/build-x -mindepth 1 -delete`,
+			decision: "allow",
+		},
+		{
+			name:     "find -delete of chosen files outside the root",
+			cwd:      "/elsewhere",
+			cmd:      `find /home/tester/Documents -name '*.pyc' -delete`,
+			decision: "ask",
+		},
+		{
+			name:     "find -delete of chosen files below the root",
+			cwd:      "/home/tester/dev/app/web",
+			cmd:      `find . -name '*.pyc' -delete`,
+			decision: "allow",
+		},
+		{
+			name:     "find running a plain rm outside the root",
+			cwd:      "/elsewhere",
+			cmd:      `find /home/tester/Documents -name '*.log' -exec rm -f {} +`,
+			decision: "ask",
+		},
+		{
+			name:     "find running a plain rm in scratch",
+			cwd:      "/elsewhere",
+			cmd:      `find /tmp/build-x -name '*.log' -exec rm -f {} +`,
+			decision: "allow",
+		},
+		{
+			name:     "find with its options ended by --",
+			cwd:      "/home/tester/dev/app/web",
+			cmd:      `find -- /home/tester/Documents -exec rm -rf {} +`,
+			decision: "ask",
+		},
+		{
+			name:     "find with bundled options",
+			cwd:      "/home/tester/dev/app/web",
+			cmd:      `find -Ls /home/tester/Documents -exec rm -rf {} +`,
+			decision: "ask",
+		},
+		{
+			name:     "find with a place given by -f",
+			cwd:      "/home/tester/dev/app/web",
+			cmd:      `find -f /home/tester/Documents . -exec rm -rf {} +`,
+			decision: "ask",
+		},
+		{
+			name:     "find -delete with its options ended by --",
+			cwd:      "/elsewhere",
+			cmd:      `find -- /home/tester/Documents -delete`,
+			decision: "ask",
+		},
+		{
+			name:     "find with its places read from a file",
+			cwd:      "/home/tester/dev/app/web",
+			cmd:      `find -files0-from list -exec rm -rf {} +`,
+			decision: "ask",
+		},
+		{
+			name:     "find behind a wrapper",
+			cwd:      "/elsewhere",
+			cmd:      `sudo find /home/tester/Documents -exec rm -rf {} +`,
+			decision: "ask",
+		},
+		// zsh reads `*(...)` as a glob with qualifiers, and the e and +
+		// qualifiers run code in the shell itself.
+		{
+			name:     "a glob qualifier that runs cd moves the shell out of the root",
+			cwd:      "/home/tester/dev/app",
+			cmd:      `: *(e:'cd /home/tester':); rm -rf Documents`,
+			decision: "ask",
+		},
+		{
+			name:     "a glob qualifier that calls a function may move the shell",
+			cwd:      "/home/tester/dev/app",
+			cmd:      `ls *(+go); rm -rf Documents`,
+			decision: "ask",
+		},
+		{
+			name:     "a glob qualifier after the rm changes nothing for it",
+			cwd:      "/home/tester/dev/app",
+			cmd:      `rm -rf build/out; ls *(om[1])`,
 			decision: "allow",
 		},
 		{
@@ -1437,6 +1645,83 @@ func TestAllowedRoots(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := evaluateIn(tc.cwd, tc.cmd)
+			if name := got.Decision.String(); name != tc.decision {
+				t.Fatalf("decision = %q, want %q (reason: %s)", name, tc.decision, got.Reason)
+			}
+		})
+	}
+}
+
+// TestRelayFunctions covers a function whose "$@" runs its caller's command.
+// On its own that word could be cd or eval, and everything after it is
+// unknown. It is trusted only when the function does nothing else to its
+// arguments, every use of its name is a call the guard can see, and each call
+// hands it a program. Each case removes a relative path, which is exempt only
+// while the shell is known to be in the root.
+func TestRelayFunctions(t *testing.T) {
+	const (
+		root  = "/home/tester/dev/app"
+		retry = `try() { local n=0; until "$@"; do n=$((n+1)); [ $n -ge 5 ] && return 1; perl -e 'select(undef,undef,undef,2)'; done; }`
+		rm    = `; rm -rf build/out`
+	)
+	cases := []struct {
+		name     string
+		cmd      string
+		decision string
+	}{
+		{"a retry helper handed git", retry + `; try git fetch origin` + rm, "allow"},
+		{"handed two programs", `try() { "$@"; }; try git fetch; try pnpm install` + rm, "allow"},
+		{"handed a program by path", `try() { "$@"; }; try ./scripts/build.sh --fast` + rm, "allow"},
+		{"handed a program behind env", `try() { "$@"; }; try env CI=1 pnpm test` + rm, "allow"},
+		{"redirecting what it runs", `try() { "$@" 2>/dev/null; }; try git fetch` + rm, "allow"},
+		{"called in a pipeline and a chain", `try() { "$@"; }; try git fetch 2>&1 | tail -1 && try git status` + rm, "allow"},
+
+		{"handed cd", `try() { "$@"; }; try cd /home/tester` + rm, "ask"},
+		{"handed cd behind builtin", `try() { "$@"; }; try builtin cd /home/tester` + rm, "ask"},
+		{"handed eval", `try() { "$@"; }; try eval 'cd /home/tester'` + rm, "ask"},
+		{"handed set, which changes what it runs next", `try() { "$@"; "$@"; }; try set -- cd /home/tester` + rm, "ask"},
+		{"handed a command the guard does not know", `try() { "$@"; }; try frobnicate` + rm, "ask"},
+		{"handed a command in a variable", `try() { "$@"; }; try $X /home/tester` + rm, "ask"},
+		{"handed a quoted command name", `try() { "$@"; }; try "git" fetch` + rm, "ask"},
+		{"handed itself", `try() { "$@"; }; try try cd /home/tester` + rm, "ask"},
+		{"called behind a wrapper", `try() { "$@"; }; noglob try cd /home/tester` + rm, "ask"},
+		{"called through another relay", `try() { "$@"; }; via() { "$@"; }; via try cd /home/tester` + rm, "ask"},
+		{"called from a trap", `try() { "$@"; }; trap 'try cd /home/tester' DEBUG; try git fetch` + rm, "ask"},
+		{"named in a variable", `try() { "$@"; }; f=try; $f cd /home/tester; try git fetch` + rm, "ask"},
+		{"named in a string", `try() { "$@"; }; try git fetch; echo "will try again"` + rm, "ask"},
+		{"defined twice", `try() { "$@"; }; try() { cd /home/tester; }; try git fetch` + rm, "ask"},
+		{"defined in a branch", `if true; then try() { "$@"; }; fi; try git fetch` + rm, "ask"},
+		{"defined behind a chain", `false && try() { "$@"; }; try git fetch` + rm, "ask"},
+		{"called before it is defined", `try git fetch; try() { "$@"; }` + rm, "ask"},
+
+		{"the body shifts its arguments", `try() { shift; "$@"; }; try git cd /home/tester` + rm, "ask"},
+		{"the body sets its arguments", `try() { set -- cd /home/tester; "$@"; }; try git fetch` + rm, "ask"},
+		{"the body assigns zsh's argv", `try() { argv=(cd /home/tester); "$@"; }; try git fetch` + rm, "ask"},
+		{"the body assigns an argument by number", `try() { 1=cd; "$@"; }; try git /home/tester` + rm, "ask"},
+		{"the body defaults an argument", `try() { : "${1:=cd}"; "$@"; }; try` + rm, "ask"},
+		{"the body assigns an argument zsh's way", `try() { : "${1::=cd}"; "$@"; }; try git /home/tester` + rm, "ask"},
+		{"the body declares a nameref", `try() { local -n r=argv; r=(cd /home/tester); "$@"; }; try git fetch` + rm, "ask"},
+		{"the body declares with typeset", `try() { typeset argv; "$@"; }; try git fetch` + rm, "ask"},
+		{"the body loops over argv", `try() { for argv in cd; do :; done; "$@"; }; try git /home/tester` + rm, "ask"},
+		// zsh takes a number as a loop variable and binds that argument.
+		{"the body loops over an argument by number", `try() { for 1 in cd; do :; done; "$@"; }; try git /home/tester` + rm, "ask"},
+		{"the body selects into an argument by number", `try() { select 1 in cd; do break; done <<<1; "$@"; }; try git /home/tester` + rm, "ask"},
+		{"the body runs a function the command defines", `git() { cd /home/tester; }; try() { git x; "$@"; }; try ls` + rm, "ask"},
+		{"handed a function the command defines", `git() { cd /home/tester; }; try() { "$@"; }; try git x` + rm, "ask"},
+		{"handed a path the command defines as a function", `./x() { cd /home/tester; }; try() { "$@"; }; try ./x` + rm, "ask"},
+		{"the body reads into a variable", `try() { read argv; "$@"; }; try git fetch` + rm, "ask"},
+		{"the body runs an unknown command", `try() { frobnicate; "$@"; }; try git fetch` + rm, "ask"},
+		{"the body runs cd itself", `try() { cd /home/tester; "$@"; }; try git fetch` + rm, "ask"},
+		{"the body defines a function", `try() { f() { "$@"; }; f cd /home/tester; }; try git fetch` + rm, "ask"},
+		{"the relay has an assignment in front", `try() { IFS=/ "$@"; }; try git fetch` + rm, "ask"},
+		{"the relay is unquoted", `try() { $@; }; try git fetch` + rm, "ask"},
+		{"the relay is the first argument alone", `try() { "$1"; }; try git` + rm, "ask"},
+		{"the relay sits behind a wrapper", `try() { command "$@"; }; try git fetch` + rm, "ask"},
+		{"a function the shell calls by itself", `precmd() { "$@"; }; precmd git fetch` + rm, "ask"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := evaluateIn(root, tc.cmd)
 			if name := got.Decision.String(); name != tc.decision {
 				t.Fatalf("decision = %q, want %q (reason: %s)", name, tc.decision, got.Reason)
 			}

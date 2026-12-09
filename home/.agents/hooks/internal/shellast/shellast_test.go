@@ -3,6 +3,7 @@ package shellast
 import (
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -526,6 +527,11 @@ func TestWorkDirs(t *testing.T) {
 		{`timeout 5 cd /srv/x`, cwd, nil, false},
 		{`sudo pushd /srv/x`, cwd, nil, false},
 		{`env() { "$@"; }; env cd /srv/x; bash -c 'rm -rf Documents'`, cwd, nil, false},
+		// A command word the guard cannot read may be cd, whether it comes
+		// from a variable or from a function's arguments.
+		{`X=cd; $X /srv/x`, cwd, nil, false},
+		{`try() { "$@"; }; try cd /srv/x`, cwd, nil, false},
+		{`"$BIN/tool" build`, cwd, []string{cwd}, true},
 		{`pushd /srv/x && popd`, cwd, []string{cwd, "/srv/x"}, true},
 		{`pushd +1`, cwd, []string{cwd}, true},
 		{`pushd`, cwd, []string{cwd}, true},
@@ -665,6 +671,134 @@ func TestEmbeddedScripts(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRelayedCommands covers a function that runs its arguments as a command:
+// each call of it hands over the command those arguments spell, which is
+// otherwise one function call no guard has a rule for.
+func TestRelayedCommands(t *testing.T) {
+	cases := []struct {
+		name string
+		cmd  string
+		want []string
+	}{
+		{"all arguments", `try() { "$@"; }; try git push --force origin main`, []string{"git push --force origin main"}},
+		{
+			"in a retry loop", `try() { local n=0; until "$@"; do n=$((n+1)); [ $n -ge 5 ] && return 1; done; }; try rm -rf /srv/x`,
+			[]string{"rm -rf /srv/x"},
+		},
+		{"behind a wrapper in the body", `bg() { nohup "$@" & }; bg aws s3 rm s3://b/k`, []string{"aws s3 rm s3://b/k"}},
+		{"first argument as the command", `r() { "$1" "${@:2}"; }; r gh repo delete o/r`, []string{"gh repo delete o/r"}},
+		{
+			"command taken from an argument", `r() { local c=$1; shift; $c "$@"; }; r git push origin main`,
+			[]string{"git push origin main"},
+		},
+		{"quoting is kept", `try() { "$@"; }; try git commit -m "a; rm -rf /"`, []string{`git commit -m "a; rm -rf /"`}},
+		{"expansions are kept", `try() { "$@"; }; try git -C "$M" push origin "$B"`, []string{`git -C "$M" push origin "$B"`}},
+		{"called behind a wrapper", `try() { "$@"; }; noglob try git push origin main`, []string{"git push origin main"}},
+		{"called with a quoted name", `try() { "$@"; }; "try" git push origin main`, []string{"git push origin main"}},
+		{"a relay handed to itself", `try() { "$@"; }; try try git push origin main`, []string{"git push origin main"}},
+		{
+			"through a second function", `try() { "$@"; }; twice() { try "$@"; try "$@"; }; twice git push origin main`,
+			[]string{`"$@"`, `"$@"`, "git push origin main"},
+		},
+		{
+			"a nested shell handed over", `try() { "$@"; }; try bash -c 'git push origin main'`,
+			[]string{`bash -c 'git push origin main'`, "git push origin main"},
+		},
+		// Unquoted, the argument is split into the command and its arguments.
+		{
+			"unquoted, so one argument is a whole command", `r() { $1; }; r "git push origin main"`,
+			[]string{`"git push origin main"`, "git push origin main"},
+		},
+		{
+			"unquoted through a second function", `r() { "$@"; }; s() { r $1; }; s "git push origin main"`,
+			[]string{"$1", `"git push origin main"`, "git push origin main"},
+		},
+
+		// A function can drop arguments before it runs the rest, so the
+		// command may start at any of them.
+		{
+			"a count in front", `retry() { local n=$1; shift; until "$@"; do sleep 1; done; }; retry 3 git push --force origin main`,
+			[]string{"git push --force origin main"},
+		},
+		{"a directory in front", `in_dir() { cd "$1" && shift && "$@"; }; in_dir /srv rm -rf .`, []string{"rm -rf ."}},
+		{"a slice of the arguments", `try() { "${@:2}"; }; try x gh repo delete o/r`, []string{"gh repo delete o/r"}},
+		// A function can run its arguments as code and not as a command word.
+		{"eval of the arguments", `try() { eval "$@"; }; try git push origin main`, []string{"git push origin main"}},
+		{
+			"eval joins what was quoted", `try() { eval "$*"; }; try git commit -m "a; rm -rf /"`,
+			[]string{"git commit -m a; rm -rf /"},
+		},
+		{"a shell given an argument as its script", `try() { sh -c "$1"; }; try 'git push origin main'`, []string{"git push origin main"}},
+		{
+			"a shell in a variable given an argument as its script", `try() { "$SHELL" -c "$1"; }; try 'git push origin main'`,
+			[]string{"git push origin main"},
+		},
+		{
+			"a shell that runs its own arguments", `try() { bash -c '"$@"' _ "$@"; }; try git push origin main`,
+			[]string{"git push origin main"},
+		},
+		// The definition and the call can sit in different scripts of the
+		// one command.
+		{"called from an eval", `try() { "$@"; }; eval 'try git push origin main'`, []string{"git push origin main"}},
+		{"called from a trap", `try() { "$@"; }; trap 'try git push origin main' EXIT`, []string{"git push origin main"}},
+		{
+			"called from a child shell it was exported to", `try() { "$@"; }; export -f try; bash -c "try git push origin main"`,
+			[]string{"git push origin main"},
+		},
+		{"defined in an eval", `eval 'try() { "$@"; }'; try git push origin main`, []string{"git push origin main"}},
+		// However many times it is handed to itself: neither the nesting cap
+		// nor the cap on where a command may start is spent on its own name.
+		{
+			"a relay handed to itself many times", `try() { "$@"; }; ` + strings.Repeat("try ", 300) + `git push origin main`,
+			[]string{"git push origin main"},
+		},
+		// A shell's -c script is handed arguments too.
+		{"a -c script that runs its arguments", `bash -c '"$@"' _ git push origin main`, []string{"git push origin main"}},
+		{"a -c script that execs its arguments", `sh -c 'exec "$@"' sh gh repo delete o/r`, []string{"gh repo delete o/r"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := embedded(t, tc.cmd)
+			for _, want := range tc.want {
+				if !slices.Contains(got, want) {
+					t.Errorf("EmbeddedScripts(%q) = %q, want it to hold %q", tc.cmd, got, want)
+				}
+			}
+		})
+	}
+
+	// What a relay is not: nothing is judged for these but a -c script itself.
+	plain := []struct {
+		name string
+		cmd  string
+		want []string
+	}{
+		{"a function that only passes its arguments on", `say() { echo "$@"; }; say git push origin main`, nil},
+		{"a program named by a path", `run() { "$BIN/tool" "$@"; }; run git push origin main`, nil},
+		{"called with nothing", `try() { "$@"; }; try`, nil},
+		{"no such function", `try git push origin main`, nil},
+		{"a -c script that only prints its arguments", `bash -c 'echo "$1"' _ "git push origin main"`, []string{`echo "$1"`}},
+	}
+	for _, tc := range plain {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := embedded(t, tc.cmd); !slices.Equal(got, tc.want) {
+				t.Errorf("EmbeddedScripts(%q) = %q, want %q", tc.cmd, got, tc.want)
+			}
+		})
+	}
+
+	// A quoted argument is not split for a function that keeps it quoted, so
+	// a commit message is not read as commands.
+	t.Run("quoted arguments stay whole", func(t *testing.T) {
+		const cmd = `try() { "$@"; }; try git commit -m "a; rm -rf /"`
+		for _, s := range embedded(t, cmd) {
+			if file, ok := Parse(s).File(); !ok || len(file.Stmts) != 1 {
+				t.Errorf("EmbeddedScripts(%q) holds %q, which is more than one command", cmd, s)
+			}
+		}
+	})
 }
 
 // TestEmbeddedScriptsIgnoresNonScripts pins what must not be read as a shell

@@ -77,6 +77,23 @@ func TestUnguardedRoots(t *testing.T) {
 		{"sudo login shell", root + "/a", `sudo -i git reset --hard`, "ask"},
 		{"an EXIT trap changes nothing before the call", root + "/a", `trap 'echo done' EXIT; git reset --hard`, "allow"},
 		{"a program run by path cannot move the shell", root + "/a", `"$BIN/tool" build; git clean -fdq`, "allow"},
+		// A retry helper is trusted only while every call hands it a program
+		// (see shellast.PureRelays).
+		{
+			"after a retry helper handed git", outside,
+			`LD=/home/tester/.cache/wt/ld; M=/home/tester/dev/app` + "\n" +
+				`try() { local n=0; until "$@"; do n=$((n+1)); [ $n -ge 5 ] && return 1; perl -e 'select(undef,undef,undef,2)'; done; }` + "\n" +
+				`try git -C "$M" merge --ff-only "$H" 2>&1 | tail -1 | cut -c1-100` + "\n" +
+				`git -C "$LD" branch -D gate/p85 2>&1 | cut -c1-50`,
+			"allow",
+		},
+		// Past `--`, set binds only the positional parameters, whatever its
+		// words expand to; before it, an expansion may be an option.
+		{"beside a set of the arguments", root + "/a", `git clean -fdq; for h in "a b"; do set -- $h; echo "$1"; done`, "allow"},
+		{"beside a set that may take options", root + "/a", `git clean -fdq; for h in "a b"; do set $h; echo "$1"; done`, "ask"},
+		{"in a directory taken from the arguments", outside, `set -- $h; git -C "$1" clean -fdq`, "ask"},
+		{"after a relay handed cd", root + "/a", `try() { "$@"; }; try cd /home/tester/dev/app; git reset --hard`, "ask"},
+		{"after a relay handed a command in a variable", root + "/a", `try() { "$@"; }; try $X /home/tester/dev/app; git reset --hard`, "ask"},
 
 		{"push to main is never waived", root + "/a", `git push origin main`, "ask"},
 		{"force push is never waived", outside, `git -C /home/tester/.cache/wt/a push --force origin feat/x`, "ask"},

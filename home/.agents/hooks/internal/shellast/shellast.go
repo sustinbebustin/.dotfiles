@@ -808,6 +808,12 @@ func WorkDirs(file *syntax.File, cwd string) (dirs []string, known bool) {
 			known = false
 			return false
 		}
+		if _, unread := UnreadCommand(c); unread {
+			// It may be cd: `X=cd; $X /srv`, or the "$@" of a function that
+			// is handed `cd /srv`.
+			known = false
+			return false
+		}
 		if dir, moved := WrapperDir(c.Args); moved {
 			if dir == "" {
 				known = false
@@ -977,11 +983,32 @@ var shells = map[string]bool{
 	"bash": true, "sh": true, "zsh": true, "dash": true, "ksh": true, "ash": true,
 }
 
-// shellFlagArgs are the shell options that consume the token after them. They
-// are stepped over so the scan for -c does not stop on their operand and miss
-// the script in `bash -o pipefail -c '...'`.
-var shellFlagArgs = map[string]bool{
-	"-O": true, "+O": true, "-o": true, "+o": true,
+// shellFileFlags are the long options of a shell that take the next word.
+var shellFileFlags = map[string]bool{"--rcfile": true, "--init-file": true}
+
+// shellOperands reads the options of a shell call, given its words after the
+// name: whether a -c or a -s is among them, and the words left where they
+// end. Short options may be bundled, and each o or O among them takes the
+// next word (`-euo pipefail`), which is stepped over so that it is not taken
+// for where the options end.
+func shellOperands(rest []*syntax.Word) (script, stdin bool, operands []*syntax.Word) {
+	for i := 0; i < len(rest); i++ {
+		tok := WordLit(rest[i])
+		switch {
+		case tok == "--" || tok == "-":
+			return script, stdin, rest[i+1:]
+		case len(tok) < 2 || (tok[0] != '-' && tok[0] != '+'):
+			return script, stdin, rest[i:]
+		case shellFileFlags[tok]:
+			i++
+		case strings.HasPrefix(tok, "--"):
+		default:
+			script = script || strings.ContainsRune(tok[1:], 'c')
+			stdin = stdin || strings.ContainsRune(tok[1:], 's')
+			i += strings.Count(tok, "o") + strings.Count(tok, "O")
+		}
+	}
+	return script, stdin, nil
 }
 
 // maxEmbedDepth caps how far NestedScripts follows nested shells.
@@ -1014,16 +1041,31 @@ func EmbeddedScripts(file *syntax.File) []string {
 	return out
 }
 
-// NestedScripts returns the scripts file hands to a shell to run, in the order
-// they appear, following nesting to maxEmbedDepth: the argument of a shell's
-// -c, the --exec / -x scripts of a git rebase, and what the current shell is
-// given as code by eval or trap (see deferredScripts). Callers parse the text
-// themselves.
+// NestedScripts returns the commands file runs without writing them where
+// they run, each as a script, in the order they appear and following nesting
+// to maxEmbedDepth:
 //
-// A script is returned only when its word renders to literal text. `bash -c
-// "$CMD"` yields nothing, because there is no text to inspect -- the same
-// fail-open the rules already take on a word they cannot read. (The rebase
-// guard asks for a rebase with any expansion in its arguments.)
+//   - the argument of a shell's -c, and the --exec / -x scripts of a git
+//     rebase;
+//   - what the current shell is given as code by eval or trap (see
+//     deferredScripts);
+//   - the command a function is handed to run (see relayedScripts);
+//   - a command or script held in a variable (see heldCommands, heldScripts);
+//   - the operands of a program that runs them: xargs, find -exec, env -S
+//     (see runnerScripts);
+//   - a script fed to a shell on standard input or as a process substitution
+//     (see stdinScripts, pipedScripts, substitutedScripts);
+//   - a call written with braces in its command word, or one whose arguments
+//     are variables a rule could not fill in where it is judged (see
+//     bracedCommand, filledCalls).
+//
+// Callers parse the text themselves. Each script is returned once.
+//
+// A script is returned only when there is text to read. `bash -c "$CMD"`
+// yields nothing unless the command gives CMD a value, and neither does a
+// shell fed by a program's output -- the same fail-open the rules already
+// take on a word they cannot read. (The rebase guard asks for a rebase with
+// any expansion in its arguments.)
 //
 // A shell script that interpolates a variable (`bash -c "rm -rf $DIR"`) is
 // returned with the expansion dropped. That can only remove text, never invent
@@ -1031,40 +1073,160 @@ func EmbeddedScripts(file *syntax.File) []string {
 // target rather than nothing at all. It can change a path, though
 // (`/tmp$X/home`), so such a script is marked Lossy.
 func NestedScripts(file *syntax.File) []Nested {
-	return nestedScripts(file, maxEmbedDepth, false, false)
+	scripts, _ := ReadNested(file)
+	return scripts
 }
 
-func nestedScripts(file *syntax.File, depth int, ownDir, lossy bool) []Nested {
-	if file == nil || depth <= 0 {
-		return nil
+// MaxNestedScripts caps the scripts read out of one command. A hook that
+// runs out of time lets its command through, so there has to be a cap, and a
+// command past it has to be stopped some other way (see ReadNested).
+const MaxNestedScripts = 2000
+
+// maxNestedWalks caps the scripts that are themselves read for the scripts
+// they hold. One listed script can be read more than once: beside different
+// variables it runs different commands.
+const maxNestedWalks = 2 * MaxNestedScripts
+
+// maxNestedBytes caps the text of the scripts that are read that way. Words
+// handed to a function that runs them are read from each of the first few to
+// the end, so every level of nesting can repeat most of a long command.
+const maxNestedBytes = 4 << 20
+
+// ReadNested is NestedScripts with its limits shown: complete is false when
+// part of what the command runs went unread. There were more scripts than
+// MaxNestedScripts, they nested deeper than maxEmbedDepth, or one was built
+// in a way that is not followed (see values.cut). Such a command cannot be
+// called safe on the scripts that were read.
+func ReadNested(file *syntax.File) (scripts []Nested, complete bool) {
+	n := nesting{listed: map[Nested]bool{}}
+	n.walk(file, maxEmbedDepth, Nested{}, scope{vals: values{cut: &n.cut}})
+	return n.out, !n.cut
+}
+
+// scope is what a script inherits from the scripts around it: the functions
+// they define that run their arguments, those that run their standard input
+// (see stdinReaders), and the values they give variables. A function is as
+// callable from an eval or a trap as from the script that defines it, and
+// bash can export it to a nested shell; a variable's value is handed down the
+// same ways.
+type scope struct {
+	relays  map[string]relay
+	readers map[string]bool
+	vals    values
+}
+
+// nesting collects the scripts of one command. Each is listed once: a script
+// handed to a function that runs its arguments is read from every word it
+// could start at, and those readings repeat at every level they nest.
+type nesting struct {
+	out    []Nested
+	listed map[Nested]bool
+	// walks counts the scripts read for the scripts they hold, and bytes
+	// their text.
+	walks int
+	bytes int
+	// cut means part of what the command runs is not in out (see ReadNested).
+	// The reading goes on past one, so that out still holds what can be
+	// read: a script a rule blocks outright is worth more than the ask a cut
+	// comes to.
+	cut bool
+	// spent means a cap on the whole command was reached, which ends the
+	// reading.
+	spent bool
+}
+
+// walk adds the scripts of file, itself a script with the properties of in,
+// that sits inside the scripts outer describes. depth is how many levels of
+// scripts may still be listed; a script found with none left is a cut.
+func (n *nesting) walk(file *syntax.File, depth int, in Nested, outer scope) {
+	if file == nil || n.spent {
+		return
 	}
-	var out []Nested
-	add := func(script string, own, lossy bool) {
-		if script == "" {
+	decls := funcDecls(file, maxEmbedDepth)
+	funcs := make(map[string]bool, len(decls))
+	for _, d := range decls {
+		funcs[d.Name.Value] = true
+	}
+	relays, settled := relayFuncs(decls, outer.relays)
+	n.cut = n.cut || !settled
+	here := scope{relays: relays, readers: stdinReaders(decls, outer.readers)}
+	for name := range here.relays {
+		funcs[name] = true
+	}
+	here.vals = knownValues(file, outer.vals, funcs)
+
+	// A script is listed once for the whole command, and read once for each
+	// script it is found in: what it runs depends on the functions and values
+	// around it, and how far it is followed on the depth left.
+	readHere := map[Nested]bool{}
+	add := func(found Nested) {
+		found.OwnDir = found.OwnDir || in.OwnDir
+		found.Lossy = found.Lossy || in.Lossy
+		if strings.TrimSpace(found.Script) == "" || readHere[found] || n.spent {
 			return
 		}
-		out = append(out, Nested{Script: script, OwnDir: own, Lossy: lossy})
-		if inner, ok := Parse(script).File(); ok {
-			out = append(out, nestedScripts(inner, depth-1, own, lossy)...)
+		readHere[found] = true
+		if depth <= 0 {
+			n.cut = true
+			return
+		}
+		if n.walks >= maxNestedWalks || n.bytes+len(found.Script) > maxNestedBytes ||
+			(!n.listed[found] && len(n.out) >= MaxNestedScripts) {
+			n.cut, n.spent = true, true
+			return
+		}
+		if !n.listed[found] {
+			n.listed[found] = true
+			n.out = append(n.out, found)
+		}
+		n.bytes += len(found.Script)
+		if inner, ok := Parse(found.Script).File(); ok {
+			n.walks++
+			n.walk(inner, depth-1, Nested{OwnDir: found.OwnDir, Lossy: found.Lossy}, here)
 		}
 	}
-	syntax.Walk(file, func(n syntax.Node) bool {
-		call, ok := n.(*syntax.CallExpr)
-		if !ok {
-			return true
+	addAll := func(found []Nested) {
+		for _, f := range found {
+			add(f)
 		}
-		if word, ok := ScriptWord(call); ok {
-			add(scriptText(word), ownDir, lossy || !IsLiteral(word))
+	}
+	// The census is taken only for the few commands that need a word pinned.
+	var census *Census
+	pin := func(w *syntax.Word) (string, bool) {
+		if census == nil {
+			taken := TakeCensus(file)
+			census = &taken
 		}
-		for _, d := range deferredScripts(call) {
-			add(d.Script, ownDir, lossy || d.Lossy)
+		return census.WordText(w)
+	}
+	syntax.Walk(file, func(node syntax.Node) bool {
+		// With no depth left the scripts are only looked for, and one is
+		// enough.
+		if n.spent || (depth <= 0 && n.cut) {
+			return false
 		}
-		for _, script := range rebaseExecScripts(call) {
-			add(script, true, lossy)
+		switch x := node.(type) {
+		case *syntax.Stmt:
+			addAll(stdinScripts(x, here))
+		case *syntax.BinaryCmd:
+			addAll(pipedScripts(x, here))
+		case *syntax.CallExpr:
+			addAll(bracedCommand(x, here.vals))
+			addAll(codeScripts(x))
+			addAll(heldScripts(x, here.vals))
+			addAll(heldCommands(x, here.vals))
+			addAll(relayedScripts(x, here.relays, here.vals))
+			addAll(runnerScripts(x, pin, here.vals))
+			addAll(substitutedScripts(x, here.vals))
+			if depth < maxEmbedDepth || isFind(x) {
+				addAll(filledCalls(x, here.vals))
+			}
+			for _, script := range rebaseExecScripts(x) {
+				add(Nested{Script: script, OwnDir: true})
+			}
 		}
 		return true
 	})
-	return out
 }
 
 // signalSpec matches a trap operand that names a signal or resets one: EXIT,
@@ -1132,7 +1294,7 @@ func scriptText(w *syntax.Word) string {
 		case *syntax.Lit:
 			sb.WriteString(LitText(x))
 		case *syntax.SglQuoted:
-			sb.WriteString(x.Value)
+			sb.WriteString(SglText(x))
 		case *syntax.DblQuoted:
 			for _, dp := range x.Parts {
 				if lit, ok := dp.(*syntax.Lit); ok {
@@ -1165,13 +1327,13 @@ func writeDblQuoted(sb *strings.Builder, s string) {
 	}
 }
 
-// ScriptWord returns the word c passes to a shell as the argument of -c. Short
-// flags may be bundled, so `sh -ec 'cmd'` and `bash -lc 'cmd'` are recognised
-// as well as a bare -c.
+// ScriptWord returns the word c passes to a shell as the script of -c: the
+// first word after the options, wherever among them the -c is. Short flags
+// may be bundled, so `sh -ec 'cmd'` and `bash -euo pipefail -c 'cmd'` are
+// recognised as well as a bare -c (see shellOperands).
 //
-// A `--` before the -c ends the options, which makes the next word a script
-// *file* rather than a command; that is not something this reads, so the scan
-// stops. The same goes for the first operand of a shell invoked without -c.
+// Without a -c that word is a script *file*, which is not something this
+// reads.
 //
 // Rules that inspect every argument of a call use this to leave the script word
 // out: it is a program, not an operand, and reading it as one describes
@@ -1183,24 +1345,11 @@ func ScriptWord(c *syntax.CallExpr) (*syntax.Word, bool) {
 	if !shells[CommandName(name)] {
 		return nil, false
 	}
-	for i := 0; i < len(rest); i++ {
-		tok := WordLit(rest[i])
-		if tok == "--" || len(tok) < 2 || (tok[0] != '-' && tok[0] != '+') {
-			return nil, false
-		}
-		switch {
-		case strings.HasPrefix(tok, "--"):
-			// A long option; bash has none that take a script.
-		case strings.ContainsRune(tok[1:], 'c'):
-			if i+1 >= len(rest) {
-				return nil, false
-			}
-			return rest[i+1], true
-		case shellFlagArgs[tok]:
-			i++
-		}
+	script, _, operands := shellOperands(rest)
+	if !script || len(operands) == 0 {
+		return nil, false
 	}
-	return nil, false
+	return operands[0], true
 }
 
 // FirstCall walks the whole tree and returns the first CallExpr for which match

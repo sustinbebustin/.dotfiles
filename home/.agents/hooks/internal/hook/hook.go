@@ -253,13 +253,21 @@ func NewRequest(toolName, filePath, path, command string) *Request {
 // none, and relative paths in it go unplaced. A rebase's exec scripts never
 // keep it: git runs them at the top of the worktree.
 func (r *Request) Embedded() []*Request {
+	subs, _ := r.EmbeddedWithin()
+	return subs
+}
+
+// EmbeddedWithin is Embedded with its limit shown: complete is false when the
+// command holds more scripts than are read (shellast.MaxNestedScripts), so
+// the Requests returned are not all of them.
+func (r *Request) EmbeddedWithin() (subs []*Request, complete bool) {
 	file, ok := r.Shell.File()
 	if !ok {
-		return nil
+		return nil, true
 	}
-	scripts := shellast.NestedScripts(file)
+	scripts, complete := shellast.ReadNested(file)
 	if len(scripts) == 0 {
-		return nil
+		return nil, complete
 	}
 	cwd := r.Cwd
 	if dirs, known := shellast.WorkDirs(file, r.Cwd); !known || len(dirs) != 1 {
@@ -280,7 +288,7 @@ func (r *Request) Embedded() []*Request {
 		sub.Shell = shellast.Parse(n.Script)
 		out = append(out, &sub)
 	}
-	return out
+	return out, complete
 }
 
 // Read decodes the hook payload from stdin. A Droid tool name is translated to

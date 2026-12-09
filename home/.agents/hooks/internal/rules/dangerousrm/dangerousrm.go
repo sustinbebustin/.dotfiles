@@ -27,6 +27,17 @@
 // One the command itself defines is (see findShadows): it leaves the directory
 // unknown past a cd, and a redefined mktemp is no longer trusted.
 //
+// A command word that is an expansion (`$X /elsewhere`) may be cd or eval, so
+// nothing after it is placed. The one exception is the `"$@"` of a retry
+// helper that the command only ever hands programs (see shellast.PureRelays).
+//
+// A find that deletes (`-delete`, `-exec rm {} +`) is judged as a recursive
+// rm of the places it searches, whatever tests it applies on the way down.
+//
+// A command the parser rejects is judged on its text: zsh runs syntax the
+// bash-mode parser does not read, so one that names rm, or find's -delete,
+// asks.
+//
 // A script handed to a nested shell inherits functions, aliases and PATH from
 // its parent, so every command name in it counts as redefined. One whose text
 // had the parent's expansions dropped from it (hook.NestedLossy) gets no
@@ -48,6 +59,7 @@ package dangerousrm
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -60,8 +72,14 @@ import (
 // Name identifies this rule to the dispatcher.
 const Name = "block-dangerous-rm"
 
+// rmText matches text that names rm as a whole word, or find's -delete.
+var rmText = regexp.MustCompile(`\brm\b|-delete\b`)
+
 const (
-	reasonGeneric = "recursive rm detected - permanently deletes files/directories. Allow?"
+	reasonGeneric  = "recursive rm detected - permanently deletes files/directories. Allow?"
+	reasonFind     = "find removes what it comes across here, all the way down (-delete, or -exec rm): "
+	reasonUnparsed = "rm or find -delete in a command the guard could not parse, so what it removes cannot be checked - " +
+		"allow? (The parser reads bash; zsh-only syntax elsewhere in the command is the usual cause.)"
 
 	reasonSameCommand = "recursive rm detected, and this same command also creates paths beneath the targets. " +
 		"If the tooling being run does not require files inside the repo, put them under the session scratchpad " +
@@ -104,6 +122,13 @@ const (
 func Check(req *hook.Request) hook.Verdict {
 	file, ok := req.Shell.File()
 	if !ok {
+		// The bash-mode parser rejects zsh syntax that still runs (`=(cmd)`,
+		// `${(P)x}`). The guard cannot say what such a command removes, or
+		// whether its rm is recursive at all, so text naming rm, or the
+		// -delete of a find, asks.
+		if req.Shell.Status() == shellast.Unparseable && rmText.MatchString(req.Command) {
+			return hook.Asked(reasonUnparsed)
+		}
 		return hook.Allowed()
 	}
 	v, hit := shellast.FirstCall(file, scan(req, file, assumeNothing).checkRm)
@@ -143,6 +168,9 @@ type scope struct {
 	ifsChanged bool
 	shadows    shadows
 	memo       map[*binding]resolved
+	// relays are the `"$@"` calls that run only programs (see
+	// shellast.PureRelays), which mayRunBuiltin therefore passes over.
+	relays shellast.PureRelays
 	// lossy marks a nested script whose text had expansions dropped from it,
 	// so no target in it is exempt: `/tmp$X/home` reads as /tmp/home.
 	lossy bool
@@ -186,6 +214,8 @@ func scan(req *hook.Request, file *syntax.File, assume assumption) *scope {
 	if req.Origin != hook.Direct {
 		// The parent shell's functions, aliases and PATH are not visible here.
 		s.shadows.all = true
+	} else {
+		s.relays = shellast.FindPureRelays(file, req.Command, shellast.TakeCensus(file))
 	}
 	s.lasting = append(assigningExpansions(file), arithmeticAssignments(file)...)
 	// A nameref lets any assignment bind any variable, and stored code (a
@@ -272,7 +302,11 @@ func (s *scope) checkRm(c *syntax.CallExpr) (hook.Verdict, bool) {
 	name, operands := shellast.Invocation(c.Args, func(w *syntax.Word) string {
 		return s.resolveOne(w, off(c.Pos()))
 	})
-	if shellast.CommandName(name) != "rm" {
+	switch shellast.CommandName(name) {
+	case "rm":
+	case "find":
+		return s.checkFind(c, operands)
+	default:
 		return hook.Verdict{}, false
 	}
 
@@ -326,6 +360,34 @@ func (s *scope) checkRm(c *syntax.CallExpr) (hook.Verdict, bool) {
 		return hook.Verdict{}, false
 	}
 	return hook.Asked(s.reasonFor(paths, off(c.Pos()))), true
+}
+
+// checkFind judges a find that removes what it comes across (see
+// shellast.FindRemoves) as the recursive rm it can amount to: of the places
+// it searches, placed against the directory the find runs in.
+func (s *scope) checkFind(c *syntax.CallExpr, operands []*syntax.Word) (hook.Verdict, bool) {
+	removal, removes := shellast.FindRemoves(operands)
+	if !removes {
+		return hook.Verdict{}, false
+	}
+	var paths []string
+	for _, r := range removal.Roots {
+		vals, resolved := s.resolveWord(r, off(r.Pos()), true)
+		if !resolved {
+			vals = []string{unresolvedPath}
+		}
+		paths = append(paths, vals...)
+	}
+	switch {
+	case removal.Unlisted:
+		paths = append(paths, unresolvedPath)
+	case len(paths) == 0:
+		paths = []string{"."}
+	}
+	if s.allDisposable(paths, s.rmDirs(c)) {
+		return hook.Verdict{}, false
+	}
+	return hook.Asked(reasonFind + s.reasonFor(paths, off(c.Pos()))), true
 }
 
 // rmDirs returns the directories c may run in, with dirs nil when they are

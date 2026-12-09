@@ -117,6 +117,90 @@ func runsCodeUnseen(n syntax.Node) bool {
 	return false
 }
 
+// funcUses is how a command uses the functions it was asked about (see
+// WrapperFuncs for why each count matters).
+type funcUses struct {
+	mention map[string]*regexp.Regexp
+	// decls counts the definitions of every function in the command, asked
+	// about or not.
+	decls map[string]int
+	// calls are the calls of each function, by its name as a plain command
+	// word.
+	calls map[string][]*syntax.CallExpr
+	// inWords counts the times each name appears in any word, once quoting is
+	// resolved.
+	inWords map[string]int
+	// early marks a function called before its definition ends.
+	early map[string]bool
+	// unseen means the command could run a function with no call written
+	// out: a command word that is not plain text, or code run out of sight
+	// (see runsCodeUnseen).
+	unseen bool
+}
+
+// countFuncUses walks file for the uses of the functions named in ends, which
+// gives where each one's definition ends. exempt names the calls whose command
+// word need not be plain text; nil exempts none.
+func countFuncUses(file *syntax.File, ends map[string]syntax.Pos, exempt func(*syntax.CallExpr) bool) funcUses {
+	u := funcUses{
+		mention: map[string]*regexp.Regexp{},
+		decls:   map[string]int{},
+		calls:   map[string][]*syntax.CallExpr{},
+		inWords: map[string]int{},
+		early:   map[string]bool{},
+	}
+	for name := range ends {
+		u.mention[name] = regexp.MustCompile(`\b` + regexp.QuoteMeta(name) + `\b`)
+	}
+	syntax.Walk(file, func(n syntax.Node) bool {
+		if n != nil && runsCodeUnseen(n) {
+			u.unseen = true
+		}
+		switch x := n.(type) {
+		case *syntax.FuncDecl:
+			if x.Name != nil {
+				u.decls[x.Name.Value]++
+			}
+		case *syntax.Word:
+			text := WordLit(x)
+			for name, re := range u.mention {
+				u.inWords[name] += len(re.FindAllStringIndex(text, -1))
+			}
+		case *syntax.CallExpr:
+			if len(x.Args) == 0 || (exempt != nil && exempt(x)) {
+				return true
+			}
+			if !isPlainCommandWord(x.Args[0]) {
+				u.unseen = true
+				return true
+			}
+			name := WordLit(x.Args[0])
+			if end, ok := ends[name]; ok {
+				u.calls[name] = append(u.calls[name], x)
+				if !x.Pos().After(end) {
+					u.early[name] = true
+				}
+			}
+		}
+		return true
+	})
+	return u
+}
+
+// allSeen reports whether every place name appears in the command, whose
+// source is src, is its one definition or a call after it.
+func (u funcUses) allSeen(name, src string) bool {
+	calls := len(u.calls[name])
+	inSource := len(u.mention[name].FindAllStringIndex(src, -1))
+	return u.decls[name] == 1 && !u.early[name] && inSource == 1+calls && u.inWords[name] == calls
+}
+
+// maxFollowedFuncs caps the functions of one command that FindWrapperFuncs
+// and FindPureRelays vouch for. Each costs a scan of the whole command (see
+// allSeen), and a hook that runs out of time lets its command through. Past
+// the cap neither vouches for any.
+const maxFollowedFuncs = 64
+
 // FindWrapperFuncs returns the wrapper functions of file, whose source is src.
 func FindWrapperFuncs(file *syntax.File, src string, c Census) WrapperFuncs {
 	if c.Opaque {
@@ -133,57 +217,20 @@ func FindWrapperFuncs(file *syntax.File, src string, c Census) WrapperFuncs {
 			found[name] = w
 		}
 	}
-	if len(found) == 0 {
+	if len(found) == 0 || len(found) > maxFollowedFuncs {
 		return nil
 	}
 
-	mention := map[string]*regexp.Regexp{}
-	for name := range found {
-		mention[name] = regexp.MustCompile(`\b` + regexp.QuoteMeta(name) + `\b`)
+	ends := map[string]syntax.Pos{}
+	for name, w := range found {
+		ends[name] = w.Body.End()
 	}
-	decls := map[string]int{}
-	calls := map[string]int{}
-	inWords := map[string]int{}
-	early := map[string]bool{}
-	unseen := false
-	syntax.Walk(file, func(n syntax.Node) bool {
-		if n != nil && runsCodeUnseen(n) {
-			unseen = true
-		}
-		switch x := n.(type) {
-		case *syntax.FuncDecl:
-			if x.Name != nil {
-				decls[x.Name.Value]++
-			}
-		case *syntax.Word:
-			text := WordLit(x)
-			for name, re := range mention {
-				inWords[name] += len(re.FindAllStringIndex(text, -1))
-			}
-		case *syntax.CallExpr:
-			if len(x.Args) == 0 {
-				return true
-			}
-			if !isPlainCommandWord(x.Args[0]) {
-				unseen = true
-				return true
-			}
-			name := WordLit(x.Args[0])
-			if w, ok := found[name]; ok {
-				calls[name]++
-				if !x.Pos().After(w.Body.End()) {
-					early[name] = true
-				}
-			}
-		}
-		return true
-	})
-	if unseen {
+	uses := countFuncUses(file, ends, nil)
+	if uses.unseen {
 		return nil
 	}
-	for name, re := range mention {
-		inSource := len(re.FindAllStringIndex(src, -1))
-		if decls[name] != 1 || early[name] || calls[name] == 0 || inSource != 1+calls[name] || inWords[name] != calls[name] {
+	for name := range found {
+		if len(uses.calls[name]) == 0 || !uses.allSeen(name, src) {
 			delete(found, name)
 		}
 	}

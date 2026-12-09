@@ -18,6 +18,7 @@ package supabaseremote
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -29,10 +30,20 @@ import (
 // Name identifies this rule to the dispatcher.
 const Name = "block-supabase-remote"
 
+// supabaseText matches text that names supabase as a whole word.
+var supabaseText = regexp.MustCompile(`\bsupabase\b`)
+
 // Check returns the first guarded call's verdict.
 func Check(req *hook.Request) hook.Verdict {
 	file, ok := req.Shell.File()
 	if !ok {
+		// The bash-mode parser rejects zsh syntax that still runs. What such
+		// a command points supabase at cannot be read, so text naming it asks.
+		if req.Shell.Status() == shellast.Unparseable && supabaseText.MatchString(req.Command) {
+			return hook.Asked("supabase in a command the guard could not parse, so its target cannot be " +
+				"checked - allow? (The parser reads bash; zsh-only syntax elsewhere in the command is the " +
+				"usual cause.)")
+		}
 		return hook.Allowed()
 	}
 	if v, hit := shellast.FirstCall(file, checkCall); hit {

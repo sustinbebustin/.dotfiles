@@ -23,13 +23,13 @@
     "name": "git-push-nested-lossy-refspec",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c \\\"git push origin feat/$B\\\"\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): git push inside a nested script whose text lost the outer shell's expansions - allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push inside a nested script whose text lost the outer shell's expansions - allow?"
   },
   {
     "name": "git-push-nested-lossy-dir",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c \\\"git -C $R push origin feat/x\\\"\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): git with top-level options inside a nested script whose text lost the outer shell's expansions - allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git with top-level options inside a nested script whose text lost the outer shell's expansions - allow?"
   },
   {
     "name": "git-push-nested-literal-feature",
@@ -251,7 +251,7 @@
     "name": "supabase-reset-nested-shell",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c 'supabase db reset --linked'\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): [BLOCKED] `supabase db reset` would run against the linked project, a remote database: it wipes all of its data and replays the local migrations over it. Nothing was run. Only the local stack may be changed this way from Claude Code -- drop the remote flag to target local. If the remote change is really intended, the user has to run it themselves."
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): [BLOCKED] `supabase db reset` would run against the linked project, a remote database: it wipes all of its data and replays the local migrations over it. Nothing was run. Only the local stack may be changed this way from Claude Code -- drop the remote flag to target local. If the remote change is really intended, the user has to run it themselves."
   },
   {
     "name": "supabase-push-default-remote",
@@ -311,19 +311,19 @@
     "name": "git-rebase-exec-rm",
     "stdin": "{\"tool_input\":{\"command\":\"git rebase -x 'rm -rf ~/dev' main\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): recursive rm detected - permanently deletes files/directories. Allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
   },
   {
     "name": "git-rebase-exec-relative-rm",
     "stdin": "{\"cwd\":\"/tmp/x\",\"tool_input\":{\"command\":\"git rebase --exec='rm -rf build' main\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): recursive rm detected - permanently deletes files/directories. Allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
   },
   {
     "name": "git-rebase-exec-push",
     "stdin": "{\"tool_input\":{\"command\":\"git rebase -qx 'git push --force origin main' main\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): git push --force detected - allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
   },
   {
     "name": "git-rebase-exec-computed",
@@ -446,7 +446,7 @@
     "name": "grant-minter-nested",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c 'agent-guard-bin grant \\u003c payload.json'\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): agent-guard-bin grant mints or revokes a session grant, which lets merges, releases, workflow dispatches or pushes to main run unprompted for its session - allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): agent-guard-bin grant mints or revokes a session grant, which lets merges, releases, workflow dispatches or pushes to main run unprompted for its session - allow?"
   },
   {
     "name": "gh-repo-verb-in-variable",
@@ -458,7 +458,7 @@
     "name": "gh-repo-verb-from-outer-variable-in-nested-shell",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c \\\"gh repo $verb o/r --yes\\\"\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): gh inside a nested script whose text lost the outer shell's expansions - allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): gh inside a nested script whose text lost the outer shell's expansions - allow?"
   },
   {
     "name": "gh-pr-view",
@@ -980,7 +980,7 @@
     "name": "nested-rm",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c 'rm -rf ~/work'\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): recursive rm detected - permanently deletes files/directories. Allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
   },
   {
     "name": "nested-rm-scratch-still-allowed",
@@ -991,13 +991,13 @@
     "name": "nested-rm-dropped-expansion-not-scratch",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c \\\"rm -rf /tmp$X/home\\\"\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): recursive rm detected - permanently deletes files/directories. Allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
   },
   {
     "name": "nested-rm-mktemp-not-trusted",
     "stdin": "{\"tool_input\":{\"command\":\"mktemp() { echo /home/me; }; export -f mktemp; bash -c 'd=$(mktemp -d); rm -rf \\\"$d\\\"'\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): recursive rm detected - permanently deletes files/directories. Allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
   },
   {
     "name": "rm-mktemp-dir",
@@ -1015,25 +1015,335 @@
     "name": "nested-credential-file",
     "stdin": "{\"tool_input\":{\"command\":\"sh -c 'cat .env'\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): Blocked: command references the credential file \".env\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): Blocked: command references the credential file \".env\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
   },
   {
     "name": "nested-aws-bundled-flags",
     "stdin": "{\"tool_input\":{\"command\":\"bash -lc 'aws s3 ls'\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): AWS CLI call with profile \"default\", which has no policy in the hook config. Allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): AWS CLI call with profile \"default\", which has no policy in the hook config. Allow?"
   },
   {
     "name": "nested-git-force-push",
     "stdin": "{\"tool_input\":{\"command\":\"sh -ec 'git push --force'\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): git push --force detected - allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+  },
+  {
+    "name": "relay-function-force-push",
+    "stdin": "{\"tool_input\":{\"command\":\"try() { \\\"$@\\\"; }; try git push --force origin main\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+  },
+  {
+    "name": "relay-function-gh-api-delete",
+    "stdin": "{\"tool_input\":{\"command\":\"try() { \\\"$@\\\"; }; try gh api -X DELETE /repos/o/r\"},\"tool_name\":\"Bash\"}",
+    "decision": "deny",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): [BLOCKED] gh api DELETE not allowed"
+  },
+  {
+    "name": "relay-function-rm",
+    "stdin": "{\"tool_input\":{\"command\":\"retry() { until \\\"$@\\\"; do sleep 1; done; }; retry rm -rf /home/me/project\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
+    "name": "relay-function-aws-write",
+    "stdin": "{\"tool_input\":{\"command\":\"bg() { nohup \\\"$@\\\" \u0026 }; bg aws s3 rm s3://bucket/key\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): AWS CLI call with profile \"default\", which has no policy in the hook config. Allow?"
+  },
+  {
+    "name": "relay-function-unquoted-argument",
+    "stdin": "{\"tool_input\":{\"command\":\"r() { $1; }; r \\\"git push origin main\\\"\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push to main detected - allow?"
+  },
+  {
+    "name": "relay-function-harmless",
+    "stdin": "{\"tool_input\":{\"command\":\"try() { local n=0; until \\\"$@\\\"; do n=$((n+1)); [ $n -ge 5 ] \u0026\u0026 return 1; sleep 2; done; }; try git fetch origin; try pnpm install --frozen-lockfile\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "relay-function-drops-leading-argument",
+    "stdin": "{\"tool_input\":{\"command\":\"retry() { local n=$1; shift; until \\\"$@\\\"; do sleep 1; done; }; retry 3 git push --force origin main\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+  },
+  {
+    "name": "relay-function-evals-arguments",
+    "stdin": "{\"tool_input\":{\"command\":\"try() { eval \\\"$@\\\"; }; try gh repo delete o/r --yes\"},\"tool_name\":\"Bash\"}",
+    "decision": "deny",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): [BLOCKED] gh repo delete not allowed"
+  },
+  {
+    "name": "relay-function-called-from-eval",
+    "stdin": "{\"tool_input\":{\"command\":\"try() { \\\"$@\\\"; }; eval 'try git push --force origin main'\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+  },
+  {
+    "name": "relay-function-defined-in-eval",
+    "stdin": "{\"tool_input\":{\"command\":\"eval 'try() { \\\"$@\\\"; }'; try rm -rf /home/me/project\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
+    "name": "shell-script-runs-its-arguments",
+    "stdin": "{\"tool_input\":{\"command\":\"bash -c '\\\"$@\\\"' _ git push --force origin main\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+  },
+  {
+    "name": "relay-function-retry-count-harmless",
+    "stdin": "{\"tool_input\":{\"command\":\"retry() { local n=$1; shift; until \\\"$@\\\"; do sleep 1; done; }; retry 3 git fetch origin; retry 5 curl -fsS https://example.com/health\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "command-name-in-variable",
+    "stdin": "{\"tool_input\":{\"command\":\"G=gh; $G api -X DELETE /repos/o/r\"},\"tool_name\":\"Bash\"}",
+    "decision": "deny",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): [BLOCKED] gh api DELETE not allowed"
+  },
+  {
+    "name": "command-and-flags-in-variable",
+    "stdin": "{\"tool_input\":{\"command\":\"GIT=\\\"git -C /home/me/project\\\"; $GIT push --force origin main\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+  },
+  {
+    "name": "command-in-variable-harmless",
+    "stdin": "{\"tool_input\":{\"command\":\"M=/home/me/project; G=\\\"git -C $M\\\"; $G fetch origin; $G push origin feature/x\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "eval-of-variable",
+    "stdin": "{\"tool_input\":{\"command\":\"cmd=\\\"git push --force origin main\\\"; eval \\\"$cmd\\\"\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+  },
+  {
+    "name": "xargs-recursive-rm",
+    "stdin": "{\"tool_input\":{\"command\":\"find /home/me/project -name x | xargs rm -rf\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
+    "name": "xargs-placeholder-read",
+    "stdin": "{\"tool_input\":{\"command\":\"gh api repos/o/r/git/refs/tags/v1 --jq .object.sha | xargs -I{} gh api repos/o/r/git/tags/{} --jq .object.sha\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "xargs-harmless",
+    "stdin": "{\"tool_input\":{\"command\":\"git ls-files '*.go' | xargs gofmt -l\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "find-exec-recursive-rm",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"find /home/me/project -name '*.orig' -exec rm -rf {} +\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "find removes what it comes across here, all the way down (-delete, or -exec rm): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
+    "name": "find-exec-recursive-rm-in-tmp",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"cd /tmp/build-x \u0026\u0026 find . -name node_modules -exec rm -rf {} +\"},\"tool_name\":\"Bash\"}",
+    "decision": "rewrite",
+    "command": "(\ncd /tmp/build-x \u0026\u0026 find . -name node_modules -exec rm -rf {} +\n)",
+    "note": "This command used a top-level `cd`, so a hook ran it wrapped in a `( ... )` subshell. Its output is as written, but the working directory is still /home/me/project for later commands. Write `(cd dir \u0026\u0026 cmd)` yourself next time."
+  },
+  {
+    "name": "find-delete-everything",
+    "stdin": "{\"tool_input\":{\"command\":\"find /home/me/project -mindepth 1 -delete\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "find removes what it comes across here, all the way down (-delete, or -exec rm): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
+    "name": "find-exec-force-push",
+    "stdin": "{\"tool_input\":{\"command\":\"find . -name '*.md' -exec git push --force origin main \\\\;\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+  },
+  {
+    "name": "shell-heredoc-force-push",
+    "stdin": "{\"tool_input\":{\"command\":\"bash \u003c\u003c'EOF'\\ngit push --force origin main\\nEOF\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+  },
+  {
+    "name": "shell-heredoc-harmless",
+    "stdin": "{\"tool_input\":{\"command\":\"bash \u003c\u003c'EOF'\\nset -e\\ngo build ./...\\ngo test ./...\\nEOF\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "echo-piped-to-shell",
+    "stdin": "{\"tool_input\":{\"command\":\"echo 'gh repo delete o/r --yes' | sh\"},\"tool_name\":\"Bash\"}",
+    "decision": "deny",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): [BLOCKED] gh repo delete not allowed"
+  },
+  {
+    "name": "command-name-appended-to-variable",
+    "stdin": "{\"tool_input\":{\"command\":\"G=g; G+=it; $G push --force origin main\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+  },
+  {
+    "name": "command-in-set-arguments",
+    "stdin": "{\"tool_input\":{\"command\":\"set -- git push --force origin main; \\\"$@\\\"\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+  },
+  {
+    "name": "xargs-placeholder-names-the-command",
+    "stdin": "{\"tool_input\":{\"command\":\"echo x | xargs -I rm rm -rf /home/me/Documents\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
+    "name": "xargs-placeholder-is-an-operand",
+    "stdin": "{\"tool_input\":{\"command\":\"echo x | xargs -E -I git push --force origin\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push inside a nested script whose text lost the outer shell's expansions - allow?"
+  },
+  {
+    "name": "find-delete-after-exec-ended-by-longer-word",
+    "stdin": "{\"tool_input\":{\"command\":\"find /home/me/Documents -exec true ';x' -delete\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "find removes what it comes across here, all the way down (-delete, or -exec rm): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
+    "name": "find-exec-behind-an-operand",
+    "stdin": "{\"tool_input\":{\"command\":\"find . -name -exec -o -exec git push --force origin feature ';'\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+  },
+  {
+    "name": "find-delete-in-a-variable",
+    "stdin": "{\"tool_input\":{\"command\":\"D=-delete; find /home/me/Documents $D\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): find removes what it comes across here, all the way down (-delete, or -exec rm): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
+    "name": "find-delete-out-of-braces",
+    "stdin": "{\"tool_input\":{\"command\":\"find /home/me/Documents -{delete,print}\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "find removes what it comes across here, all the way down (-delete, or -exec rm): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
+    "name": "find-execdir-rm-of-a-relative-path",
+    "stdin": "{\"cwd\":\"/tmp/x\",\"tool_input\":{\"command\":\"find /home/me/Documents -execdir rm -rf sub ';'\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
+    "name": "xargs-rm-flag-in-a-variable",
+    "stdin": "{\"tool_input\":{\"command\":\"F=-r; echo z | xargs rm $F /home/me/Documents\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
+    "name": "xargs-placeholder-in-more-arguments-than-replaced",
+    "stdin": "{\"tool_input\":{\"command\":\"echo z | xargs -I -r rm a-r b-r c-r d-r e-r -r /home/me/Documents\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
+    "name": "value-built-on-itself-in-a-function",
+    "stdin": "{\"tool_input\":{\"command\":\"f() { C+=\\\" push --force origin feature\\\"; }; C=git; f; $C\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "part of what this command runs is unchecked: it runs commands indirectly (through eval, a variable, a function, xargs or a shell's input) and there are more of them, nested deeper, or put together in more steps than the guards follow. Allow? (Written out directly, or split into smaller commands, each one is checked in full.)"
+  },
+  {
+    "name": "value-built-on-itself-in-order",
+    "stdin": "{\"tool_input\":{\"command\":\"C=git; C=\\\"$C status\\\"; $C --short\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "shell-script-after-bundled-options",
+    "stdin": "{\"tool_input\":{\"command\":\"bash -euo pipefail -c 'git push --force origin feature'\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+  },
+  {
+    "name": "shell-script-after-bundled-options-harmless",
+    "stdin": "{\"tool_input\":{\"command\":\"bash -euo pipefail -c 'make test | tail -5'\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "shell-input-after-bundled-options",
+    "stdin": "{\"tool_input\":{\"command\":\"echo 'rm -rf /home/me/Documents' | bash -eo pipefail\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
+    "name": "text-piped-through-a-block-to-a-shell",
+    "stdin": "{\"tool_input\":{\"command\":\"echo 'rm -rf /home/me/Documents' | { cat; } | bash\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
+    "name": "print-lines-piped-to-shell",
+    "stdin": "{\"tool_input\":{\"command\":\"print -l 'echo a' 'rm -rf /home/me/Documents' | sh\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
+    "name": "find-delete-after-option-terminator",
+    "stdin": "{\"tool_input\":{\"command\":\"find -- /home/me/Documents -delete\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "find removes what it comes across here, all the way down (-delete, or -exec rm): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
+    "name": "find-delete-behind-a-test",
+    "stdin": "{\"tool_input\":{\"command\":\"find /home/me/Documents -type f -delete\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "find removes what it comes across here, all the way down (-delete, or -exec rm): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
+    "name": "find-delete-behind-a-test-in-tmp",
+    "stdin": "{\"tool_input\":{\"command\":\"find /tmp/build-x -name '*.pyc' -delete\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "command-spread-over-set-arguments",
+    "stdin": "{\"tool_input\":{\"command\":\"set -- rm -rf /home/me/Documents; $1 $2 $3\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
+    "name": "find-delete-in-unparseable-command",
+    "stdin": "{\"tool_input\":{\"command\":\"v=HOME; find ${(P)v}/Documents -delete\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "rm or find -delete in a command the guard could not parse, so what it removes cannot be checked - allow? (The parser reads bash; zsh-only syntax elsewhere in the command is the usual cause.)"
+  },
+  {
+    "name": "printf-format-piped-to-shell",
+    "stdin": "{\"tool_input\":{\"command\":\"printf '%s%s\\\\n' 'r' 'm -rf /home/me/Documents' | sh\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
+    "name": "block-piped-to-shell",
+    "stdin": "{\"tool_input\":{\"command\":\"{ echo 'gh repo delete o/r --yes'; } | bash -\"},\"tool_name\":\"Bash\"}",
+    "decision": "deny",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): [BLOCKED] gh repo delete not allowed"
+  },
+  {
+    "name": "script-nested-deeper-than-read",
+    "stdin": "{\"tool_input\":{\"command\":\"bash -c \\\"bash -c 'bash -c \\\\\\\"bash -c \\\\\\\\\\\\\\\"bash -c true\\\\\\\\\\\\\\\"\\\\\\\"'\\\"\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "part of what this command runs is unchecked: it runs commands indirectly (through eval, a variable, a function, xargs or a shell's input) and there are more of them, nested deeper, or put together in more steps than the guards follow. Allow? (Written out directly, or split into smaller commands, each one is checked in full.)"
+  },
+  {
+    "name": "rm-in-unparseable-command",
+    "stdin": "{\"tool_input\":{\"command\":\"rm -rf /home/me/project; : =(true)\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "rm or find -delete in a command the guard could not parse, so what it removes cannot be checked - allow? (The parser reads bash; zsh-only syntax elsewhere in the command is the usual cause.)"
   },
   {
     "name": "nested-twice",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c 'sh -c \\\"rm -rf ~/work\\\"'\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): recursive rm detected - permanently deletes files/directories. Allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
   },
   {
     "name": "nested-cd-is-confined",
@@ -1064,7 +1374,7 @@
     "name": "nested-find-double-negation",
     "stdin": "{\"tool_input\":{\"command\":\"sh -c 'find . -not -not -name .env -exec cat {} +'\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): Blocked: command references the credential file \".env\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): Blocked: command references the credential file \".env\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
   },
   {
     "name": "droid-execute-benign",
@@ -1171,13 +1481,13 @@
     "name": "eval-git-push-main",
     "stdin": "{\"cwd\":\"/tmp\",\"tool_input\":{\"command\":\"eval 'git push origin main'\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): git push to main detected - allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push to main detected - allow?"
   },
   {
     "name": "eval-aws-call",
     "stdin": "{\"cwd\":\"/tmp\",\"tool_input\":{\"command\":\"eval \\\"aws s3 rb s3://b\\\"\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): AWS CLI call with profile \"default\", which has no policy in the hook config. Allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): AWS CLI call with profile \"default\", which has no policy in the hook config. Allow?"
   },
   {
     "name": "eval-of-tool-output",
@@ -1188,13 +1498,13 @@
     "name": "trap-rm-rf-home",
     "stdin": "{\"cwd\":\"/tmp\",\"tool_input\":{\"command\":\"trap 'rm -rf ~' EXIT; make build\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): recursive rm detected - permanently deletes files/directories. Allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
   },
   {
     "name": "trap-cleanup-of-temp-dir",
     "stdin": "{\"cwd\":\"/tmp\",\"tool_input\":{\"command\":\"tmp=$(mktemp -d); trap 'rm -rf \\\"$tmp\\\"' EXIT; make build\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): recursive rm detected - permanently deletes files/directories. Allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
   },
   {
     "name": "trap-cleanup-of-temp-file",
@@ -1268,7 +1578,7 @@
     "name": "gh-api-graphql-query-from-outer-variable-in-nested-shell",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c \\\"gh api graphql -f query='$Q'\\\"\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): gh api graphql may run a mutation: only a query written out in a literal `-f query=...` runs unprompted - allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): gh api graphql may run a mutation: only a query written out in a literal `-f query=...` runs unprompted - allow?"
   },
   {
     "name": "gh-subcommand-from-a-brace-list",
@@ -1385,7 +1695,7 @@
     "name": "nested-script-behind-timeout",
     "stdin": "{\"tool_input\":{\"command\":\"timeout 30 bash -c 'gh repo delete o/r --yes'\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Inside a script the command runs (bash -c, eval, trap): [BLOCKED] gh repo delete not allowed"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): [BLOCKED] gh repo delete not allowed"
   },
   {
     "name": "cat-env-behind-timeout",

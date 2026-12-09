@@ -335,9 +335,13 @@ func (c *Census) addCall(x *syntax.CallExpr, counted map[*syntax.Assign]bool) {
 		c.addBound(cmd, rest)
 	case cmd == "set":
 		// zsh's `set -A name ...` assigns an array; bash's `set -a` exports
-		// every later assignment.
+		// every later assignment. Past `--` every word is a positional
+		// parameter, whatever it expands to.
 		for _, w := range rest {
 			text := WordLit(w)
+			if IsLiteral(w) && text == "--" {
+				break
+			}
 			if !IsLiteral(w) ||
 				(strings.HasPrefix(text, "-") || strings.HasPrefix(text, "+")) && strings.ContainsAny(text, "Aa") {
 				c.Opaque = true

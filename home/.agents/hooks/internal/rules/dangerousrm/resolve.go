@@ -75,6 +75,11 @@ const unbounded = math.MaxUint
 // multiply; past this the word is not worth reasoning about, and fails.
 const maxValues = 256
 
+// maxValueLen caps how long one of those strings may be. Values built from
+// each other double in a few bytes of command (`V="$V$V"`), and nothing
+// longer than this names a path.
+const maxValueLen = 8 << 10
+
 func off(p syntax.Pos) uint { return p.Offset() }
 
 // collect records the bindings stmts make, each bounded by end: the point past
@@ -395,41 +400,36 @@ func callRebinds(c *syntax.CallExpr) rebinds {
 	return r
 }
 
-// unreadCommand stands in for a command word with an expansion in it.
-const unreadCommand = "\x00unread"
-
 // mayRunBuiltin reports a call whose command word holds an expansion and
 // could name a builtin: `X=cd; $X /elsewhere`, or eval, or export. Such a
 // call can rebind anything and change directory. A word that comes to a path
 // cannot: the shell runs `$BIN/tool`, or `$b` with b=.build/tool, as a
-// program, which leaves the shell's own state alone.
+// program, which leaves the shell's own state alone. Neither can the `"$@"`
+// of a function that is only ever handed programs (see shellast.PureRelays).
 func (s *scope) mayRunBuiltin(c *syntax.CallExpr) bool {
-	var unread *syntax.Word
-	name, _ := shellast.Invocation(c.Args, func(w *syntax.Word) string {
-		if shellast.IsLiteral(w) {
-			return shellast.WordLit(w)
-		}
-		unread = w
-		return unreadCommand
-	})
-	if name != unreadCommand {
-		return false
-	}
-	// A slash written in the word is in it whatever the expansions hold.
-	if strings.Contains(shellast.WordLit(unread), "/") {
+	unread, ok := shellast.UnreadCommand(c)
+	if !ok || s.relays[c] {
 		return false
 	}
 	vals, ok := s.resolveWord(unread, off(c.Pos()), true)
 	return !ok || slices.ContainsFunc(vals, func(v string) bool { return !strings.Contains(v, "/") })
 }
 
-// unreadCommands returns a lasting poison for every call in file that may run
-// a builtin the resolver cannot name (see mayRunBuiltin).
+// unreadCommands returns a lasting poison for everything in file that may run
+// code in the shell that the resolver cannot read: a call that may run a
+// builtin it cannot name (see mayRunBuiltin), and a `*(...)` glob. The parser
+// reads that as a bash pattern list, but zsh reads the parentheses as glob
+// qualifiers, and two of those run code: `*(e:'cd /elsewhere':)`, `*(+fn)`.
 func (s *scope) unreadCommands(file *syntax.File) []lastingPoison {
 	var out []lastingPoison
 	syntax.Walk(file, func(n syntax.Node) bool {
-		if c, ok := n.(*syntax.CallExpr); ok && s.mayRunBuiltin(c) {
-			out = append(out, lastingPoison{rebinds{all: true}, off(c.Pos())})
+		switch x := n.(type) {
+		case *syntax.CallExpr:
+			if s.mayRunBuiltin(x) {
+				out = append(out, lastingPoison{rebinds{all: true}, off(x.Pos())})
+			}
+		case *syntax.ExtGlob:
+			out = append(out, lastingPoison{rebinds{all: true}, off(x.Pos())})
 		}
 		return true
 	})
@@ -644,6 +644,9 @@ func (s *scope) resolveParts(parts []syntax.WordPart, at uint, split bool) ([]st
 		next := make([]string, 0, len(out)*len(vals))
 		for _, prefix := range out {
 			for _, v := range vals {
+				if len(prefix)+len(v) > maxValueLen {
+					return nil, false
+				}
 				next = append(next, prefix+v)
 			}
 		}

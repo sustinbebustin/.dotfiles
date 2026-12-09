@@ -96,13 +96,28 @@ func (r Rule) Applies(toolName string) bool {
 
 // Apply runs every rule that applies to req and reduces the results to the one
 // verdict the binary emits. Rules marked Nested are run again over each script
-// the command runs as a string (see shellast.NestedScripts), so a guarded
-// command is caught whether it is written out or passed to `bash -c`, eval or
-// trap.
+// the command runs without writing it where it runs (see
+// shellast.NestedScripts), so a guarded command is caught whether it is
+// written out, passed to `bash -c`, eval, xargs or a function that runs its
+// arguments, or held in a variable.
+//
+// A command longer than maxCommandLen is asked about unread.
 func Apply(rs []Rule, req *hook.Request) hook.Verdict {
-	nested := req.Embedded()
+	if len(req.Command) > maxCommandLen {
+		return hook.Asked(fmt.Sprintf("this command is %d bytes long, more than the guards read (%d), so none "+
+			"of it was checked. Allow? (Put long text in a file with the Write tool, or split the command, and "+
+			"each part is checked in full.)", len(req.Command), maxCommandLen))
+	}
+	nested, complete := req.EmbeddedWithin()
 
 	var verdicts []hook.Verdict
+	if !complete {
+		// Answering on the scripts that were read would let the rest through.
+		verdicts = append(verdicts, hook.Asked("part of what this command runs is unchecked: it runs commands "+
+			"indirectly (through eval, a variable, a function, xargs or a shell's input) and there are more of "+
+			"them, nested deeper, or put together in more steps than the guards follow. Allow? (Written out "+
+			"directly, or split into smaller commands, each one is checked in full.)"))
+	}
 	for _, r := range rs {
 		if !r.Applies(req.ToolName) {
 			continue
@@ -118,12 +133,19 @@ func Apply(rs []Rule, req *hook.Request) hook.Verdict {
 	return hook.Merge(verdicts)
 }
 
-// nestedPrefix opens the reason for a verdict a rule reached inside a script
-// the command runs as a string: a nested shell's -c, an eval, a trap action, a
-// rebase exec. Without it the reason describes a command the user cannot find
-// in the tool call: the prompt for `bash -c 'rm -rf ~'` would report a
-// recursive rm against a command whose visible words contain no rm at all.
-const nestedPrefix = "Inside a script the command runs (bash -c, eval, trap): "
+// maxCommandLen caps the command the guards read. Their reading is not
+// linear in every shape of command, and a hook that runs out of time lets
+// its command through; this is several times the longest command an agent
+// writes, and far below the length where the slowest shape takes seconds.
+const maxCommandLen = 64 << 10
+
+// nestedPrefix opens the reason for a verdict a rule reached inside a command
+// this one runs without writing it where it runs (see shellast.NestedScripts).
+// Without it the reason describes a command the user cannot find in the tool
+// call: the prompt for `bash -c 'rm -rf ~'` would report a recursive rm
+// against a command whose visible words contain no rm at all.
+const nestedPrefix = "Inside a command this one runs indirectly (through bash -c, eval, a function or " +
+	"variable, xargs, find -exec, or a shell's input): "
 
 // A rewrite is of the inner script alone and cannot stand in for the whole
 // command, so inside a nested script it blocks instead.

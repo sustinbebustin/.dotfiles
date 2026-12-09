@@ -2,6 +2,7 @@ package rules
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -155,6 +156,48 @@ func TestApplyRunsNestedRulesOverEmbeddedScripts(t *testing.T) {
 	want := []string{`bash -c 'rm -rf ~'`, "rm -rf ~"}
 	if !slices.Equal(seen, want) {
 		t.Errorf("rule saw %q, want %q", seen, want)
+	}
+}
+
+// TestApplyAsksWhenScriptsGoUnread pins the fail-closed end of the cap on
+// nested scripts: a command that hands out more than are read is not waved
+// through on the ones that were.
+func TestApplyAsksWhenScriptsGoUnread(t *testing.T) {
+	rs := []Rule{rule("nested", []string{"Bash"}, func(*hook.Request) hook.Verdict { return hook.Allowed() })}
+	rs[0].Nested = true
+
+	// Each word a relay is handed starts a script of its own.
+	handed := func(words int) string {
+		var sb strings.Builder
+		sb.WriteString(`try() { "$@"; }; try`)
+		for i := range words {
+			sb.WriteString(" w" + strconv.Itoa(i))
+		}
+		return sb.String()
+	}
+	if got := Apply(rs, hook.NewRequest("Bash", "", "", handed(50))); got.Decision != hook.Allow {
+		t.Errorf("a command with few nested scripts = %s, want allow (reason: %s)", got.Decision, got.Reason)
+	}
+	if got := Apply(rs, hook.NewRequest("Bash", "", "", handed(5000))); got.Decision != hook.Ask {
+		t.Errorf("a command with more nested scripts than are read = %s, want ask", got.Decision)
+	}
+}
+
+// TestApplyAsksAboutACommandTooLongToRead pins the cap on the command itself:
+// past it no rule runs, and the command is not waved through unread.
+func TestApplyAsksAboutACommandTooLongToRead(t *testing.T) {
+	ran := false
+	rs := []Rule{rule("any", []string{"Bash"}, func(*hook.Request) hook.Verdict {
+		ran = true
+		return hook.Allowed()
+	})}
+	fits := "echo " + strings.Repeat("a", maxCommandLen-len("echo "))
+	if got := Apply(rs, hook.NewRequest("Bash", "", "", fits)); got.Decision != hook.Allow || !ran {
+		t.Errorf("a command of the longest length read = %s (rule ran: %v), want allow by the rule", got.Decision, ran)
+	}
+	ran = false
+	if got := Apply(rs, hook.NewRequest("Bash", "", "", fits+"a")); got.Decision != hook.Ask || ran {
+		t.Errorf("a command one byte longer = %s (rule ran: %v), want ask with no rule run", got.Decision, ran)
 	}
 }
 
