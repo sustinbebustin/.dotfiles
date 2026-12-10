@@ -198,7 +198,7 @@
         "Plan mode instead of the create-plan skill; Overview, Inputs and Quick start folded into a one-line intro and the Workflow.",
         "Short trigger-bearing description; model-invocable so release and watch-ci can hand CI failures to it. Script usage condensed to a flags line.",
         "Step 2 accepts a bare run id (release or push build with no PR) and routes it to the manual gh run view steps.",
-        "inspect_pr_checks.py file mode 644 (run via python, not executed directly).",
+        "inspect_pr_checks.py file mode 644 (run via an interpreter, not executed directly); the skill calls it with `uv run` instead of `python`, per the uv skill (user decision).",
         "Dropped agents/openai.yaml and assets/ icons: Codex UI metadata, unused by Claude Code."
       ]
     },
@@ -339,7 +339,7 @@
         "state": "tracked"
       },
       "localChanges": [
-        "Rewrote the Cursor Task subagent params to the Claude Code Agent tool: the single explainer uses general-purpose with model opus, and its brief says to make no file edits, since Cursor's readonly flag has no per-spawn equivalent here.",
+        "Replaced the single explainer subagent (Cursor Task params) with a scoutmaster dispatch per rules/codebase-exploration.md: scoutmaster maps the code and the main session writes the explanation from the spans it reports; the make-no-file-edits line moved into the Explain step (user decision).",
         "Removed disable-model-invocation so the model can invoke it, including from why's pointer to how."
       ]
     },
@@ -384,7 +384,7 @@
       "localChanges": [
         "Removed disable-model-invocation so other skills and the model can hand off to it.",
         "Lists optional best-practice skills (go, react, typescript, supabase, ddd) to load when relevant.",
-        "Commits via /commit so our commit conventions apply.",
+        "Commits via /commit so our commit conventions apply; states that invoking the skill is the explicit request to commit, so it does not conflict with the never-commit-unless-asked rule (user decision).",
         "Dropped agents/openai.yaml: Codex UI metadata, unused by Claude Code."
       ]
     },
@@ -430,7 +430,8 @@
       },
       "localChanges": [
         "Dropped agents/openai.yaml: Codex UI metadata, unused by Claude Code.",
-        "Reads a project domain doc config first for a provisional-tier GLOSSARY.md and a non-default ADR location; glossary files are always GLOSSARY.md (CONTEXT.md overrides dropped, user decision)."
+        "Reads a project domain doc config first for a provisional-tier GLOSSARY.md and a non-default ADR location; glossary files are always GLOSSARY.md (CONTEXT.md overrides dropped, user decision).",
+        "Explore step dispatches the scoutmaster agent per rules/codebase-exploration.md instead of a generic fresh-context sub-agent; the main session judges friction from the spans it reports (user decision)."
       ]
     },
     "install-anti-slop": {

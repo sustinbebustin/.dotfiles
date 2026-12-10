@@ -17,4 +17,4 @@ Run typechecking regularly, single test files regularly, and the full test suite
 
 Once done, call the Skill tool with "code-review" to review the work.
 
-Then invoke /commit to commit the work to the current branch.
+Then invoke /commit to commit the work to the current branch. Invoking this skill is the explicit request for that commit.

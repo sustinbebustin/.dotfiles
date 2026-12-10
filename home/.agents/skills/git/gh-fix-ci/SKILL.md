@@ -18,7 +18,7 @@ Locate failing PR checks with `gh`, fetch the GitHub Actions logs, summarize the
    - Given a run id with no PR (a release or push build), skip the PR and inspect that run with the manual fallback's `gh run view` steps.
 3. Inspect failing checks (GitHub Actions only).
    - Preferred: run the bundled script (handles gh field drift and job-log fallbacks):
-     - `python "<path-to-skill>/scripts/inspect_pr_checks.py" --repo "." --pr "<number-or-url>"`
+     - `uv run "<path-to-skill>/scripts/inspect_pr_checks.py" --repo "." --pr "<number-or-url>"`
      - Add `--json` for machine-friendly output.
    - Manual fallback:
      - `gh pr checks <pr> --json name,state,bucket,link,startedAt,completedAt,workflow`

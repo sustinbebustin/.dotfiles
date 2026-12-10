@@ -11,12 +11,10 @@ Explore the codebase to answer "how does X work?" questions.
 
 If the scope is ambiguous, state your interpretation and explore. The user can redirect.
 
-## 1. Explain
+## 1. Explore
 
-Spawn one Agent tool subagent with `subagent_type: general-purpose` and `model: opus` that explores and explains in one pass. Give it the user's question and this brief:
+Dispatch one `scoutmaster` subagent with the user's question. Ask it to map the code involved: entry points, the main types and modules, how control and data flow between them, and where the config and tests live.
 
-> You are writing an architectural explanation for a senior engineer. Explore the codebase and write an explanation that a senior engineer unfamiliar with this area could read and walk away with a solid mental model. They should understand the architecture well enough to start working in it confidently. You have read-only access to the codebase: make no file edits.
+## 2. Explain
 
-## 2. Present
-
-Present the subagent's output. Light edits for clarity or context from the conversation are fine. Do not substantially rewrite it.
+Read the spans its report names, then write an architectural explanation that a senior engineer unfamiliar with this area could read and walk away with a solid mental model. They should understand the architecture well enough to start working in it confidently. Make no file edits.
