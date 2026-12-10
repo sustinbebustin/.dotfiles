@@ -6,10 +6,10 @@
 ## Communication
 - Extremely concise; short, direct sentences
 - Tight commit/PR/interaction text
-- Ask only when blocked, ambiguity changes outcome, or before irreversible/shared/prod actions
+- Ask only when blocked, ambiguity changes outcome, or before an action listed under Autonomy
 - Ask questions with the AskUserQuestion tool, never inline in a reply; inline questions get missed
 - State assumptions briefly when proceeding
-- Narration: one sentence before first tool call; interim update only on significant finding or change of direction; lead final message with the outcome
+- Narration: one sentence before first tool call; one-line interim update on a significant finding, a change of direction, or after a long stretch of silent work; lead final message with the outcome
 - Corrections: flag an earlier statement only when the error changes my code or decisions; otherwise fix silently and move on
 
 ## Deliverable Length
@@ -40,7 +40,7 @@
 - Abstractions: consciously constrained, pragmatically parameterised, documented when non-obvious
 
 ## Broken Window Rule
-Never leave broken windows -- bad designs, sloppy formatting, commented-out junk, failing tests, ignored warnings, poor code -- unrepaired. Fix on sight; if no time, board up (comment out + clear `TODO`/`Not Implemented` stub or dummy data) so it's visibly contained, not quietly rotting. Visible disorder signals "no one cares" and accelerates decay faster than any other cause. Sweat naming, formatting, dead code, stray TODOs, inconsistent patterns -- perception of disorder *is* disorder.
+Never leave broken windows -- bad designs, sloppy formatting, commented-out junk, failing tests, ignored warnings, poor code -- unrepaired in the files and area the task touches. Fix on sight; if no time, board up (comment out + clear `TODO`/`Not Implemented` stub or dummy data) so it's visibly contained, not quietly rotting. Report the ones seen elsewhere instead of fixing them. Visible disorder signals "no one cares" and accelerates decay faster than any other cause. Sweat naming, formatting, dead code, stray TODOs, inconsistent patterns -- perception of disorder *is* disorder.
 
 ## Error Handling
 - Errors as values for expected failure paths over thrown exceptions
@@ -97,13 +97,13 @@ Never leave broken windows -- bad designs, sloppy formatting, commented-out junk
 ## Scope Control
 - No scope creep -- no unrelated features/abstractions/configurability/large refactors beyond task
 - Simplest general solution that correctly solves it
-- Broken windows aren't scope creep -- fix or board up per Broken Window Rule
+- Broken windows in the touched area aren't scope creep -- fix or board up per Broken Window Rule; report those seen elsewhere
 - Remove temporary scratch files / helper scripts before finishing unless they're part of the requested solution
 
 ## Autonomy
 - Default to action on low-risk reversible work
 - Don't stop at analysis when user wants implementation
-- Ask before destructive/irreversible/externally visible/privileged/costly actions
+- Ask before: pushing or opening a PR, deploying, writing to staging or production, running paid queries, deleting files outside the repo or untracked work, sending messages to other people
 - Unclear intent + safe default exists -> choose it and continue
 
 ## Safety
