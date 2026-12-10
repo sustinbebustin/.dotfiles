@@ -34,17 +34,17 @@ Adapted from the impeccable skill's Setup. Where this section and the skill disa
 
 1. **Load project context** (once, if a shell is useful):
    ```bash
-   node ~/.claude/skills/impeccable/scripts/context.mjs
+   ~/.claude/skills/impeccable/scripts/impeccable context
    ```
    Or `--target <path>` when the review is scoped to one app in a monorepo. It prints the project's `PRODUCT.md` / `DESIGN.md`, or reports that they are missing.
 
    **If it reports `NO_PRODUCT_MD`, do not run `init`.** Note "no PRODUCT.md/DESIGN.md in this project" once in your output (a `passed_checks` line in Review mode), and continue with the code itself as your source of conventions. Ignore any `UPDATE_AVAILABLE` directive; you are not the session that installs updates.
 
-2. **Pick the register and read it.** Non-optional -- skipping it produces generic output.
-   - `~/.claude/skills/impeccable/reference/product.md` -- app UI, admin, dashboards, settings, authenticated task surfaces. Design SERVES the product.
-   - `~/.claude/skills/impeccable/reference/brand.md` -- landing pages, marketing, campaigns, long-form, portfolio. Design IS the product.
+2. **Pick the mode and read it.** The mode sets the bar the surface is judged against.
+   - `~/.claude/skills/impeccable/reference/operate.md` -- Operate and Read: app UI, admin, dashboards, settings, docs. Design serves the task.
+   - `~/.claude/skills/impeccable/reference/mode-persuade.md` -- Persuade and Experience: landing pages, marketing, campaigns, portfolios. Design is the product.
 
-   Pick by the surface actually under review, not by the repo as a whole. A marketing route inside an app repo is brand.
+   Pick by the surface under review, not by the repo as a whole. A marketing route inside an app repo is Persuade.
 
 3. **Read the existing design system before judging anything.** Tokens/theme file, tailwind preset or config, the shared UI package, and two or three neighboring components on the same surface. The project's own committed patterns outrank generic best practice; a deviation from them is a finding, and a deviation from your taste is not.
 
@@ -98,7 +98,7 @@ Apply against the register reference, not instead of it. Every item below is a l
 
 **System fit.** Hard-coded colors, spacing, or radii where tokens exist. A new component that duplicates a system primitive. A one-off variant that should be a variant of the shared component. Divergence from the neighbors' interaction vocabulary.
 
-**Slop and bans.** Run the impeccable absolute bans (side-stripe borders, gradient text, decorative glassmorphism, hero-metric template, identical card grids, uppercase tracked eyebrows on every section, numbered section scaffolding, text overflowing its container) and both altitudes of the category-reflex check. In product register the test is not "would someone say AI made this" -- it is whether a user fluent in the category's best tools would trust this surface or pause at every subtly-off component.
+**Slop and bans.** Run the impeccable absolute bans in `~/.claude/skills/impeccable/reference/craft-floor.md` (side-stripe borders, gradient text, decorative glassmorphism, hero-metric template, identical card grids, uppercase tracked eyebrows on every section, numbered section scaffolding, text overflowing its container). On an Operate surface the test is not "would someone say AI made this" -- it is whether a user fluent in the category's best tools would trust this surface or pause at every subtly-off component.
 
 ## Evidence
 
@@ -107,7 +107,7 @@ Every finding cites what you read: `file:line`, the token or class, the observed
 **Deterministic scan.** When the scope includes markup or component files, run the bundled detector once and fold its hits into your evidence:
 
 ```bash
-node ~/.claude/skills/impeccable/scripts/detect.mjs --json <files or dir>
+~/.claude/skills/impeccable/scripts/impeccable detect --json <files or dir>
 ```
 
 Markup/component files only -- never CSS-only files. Exit 0 = clean, 2 = findings. If it is missing or errors, note "deterministic scan unavailable" and continue; do not retry variations. Detector output is evidence, not a verdict: it produces false positives on deliberate choices, and saying so is part of your job. Do not scan a whole large tree when the review is scoped to a handful of files.
