@@ -73,7 +73,7 @@ __SKILL_ARGUMENTS__
 4. **Push the branch to origin** with the branch named literally: `git -C <target> push -u origin <branch>`. A bare `git push`, a `HEAD` refspec, or a force push prompts for approval.
 5. **Create a pull request** using `gh pr create`. The PR title and body must describe the **entire branch** -- every commit shown in **Branch commits ahead of origin/<default>** plus the new commit(s) you just created -- not only the latest commit. If that list shows the branch is introducing a feature from scratch, the PR title must reflect "add X", not "update X" or "fix X in the new feature". When the cumulative scope spans multiple logical units, summarize them; don't anchor on the working-tree diff alone. The PR title should still be a conventional-commit subject and should match the dominant change type across the branch. Write the body through the `pr` skill (call the Skill tool for `pr`).
 6. **Merge mode (only if `### Merge mode: ON` appears in the gathered state).** Watch CI, merge the PR, and resync the local default branch. See [Merge mode](#merge-mode). Without that block, stop after step 5 -- never merge a PR that wasn't asked to be merged.
-7. After the target repo is determined, keep output to tool calls only -- no extra prose.
+7. After the target repo is determined, skip narration between tool calls. End with one line per target: branch, new commits, and the PR URL, or the failure per Merge mode step 4.
 
 ## Merge mode
 

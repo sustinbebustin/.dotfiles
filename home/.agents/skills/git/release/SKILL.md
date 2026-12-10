@@ -36,7 +36,7 @@ __SKILL_ARGUMENTS__
 
 ## Your task
 
-Run steps 3-11 independently for each `### Target:` block. Once the target is known, keep output to tool calls only -- no narration.
+Run steps 3-11 independently for each `### Target:` block. Once the target is known, skip narration between steps; the reports in steps 10 and 11 still go to the user.
 
 1. **Resolve target repo(s).** If Current State shows one or more `### Target:` blocks, they're known. If it shows `### Available repos`, call `AskUserQuestion` to pick exactly one, then re-invoke this skill scoped to it so the gather script produces a full Target block. If no repos were found, STOP and tell the user.
 2. **Honor STOP verdicts.** If a target's **Release action** is STOP, report the reason and skip that target.

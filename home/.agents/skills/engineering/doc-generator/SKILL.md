@@ -16,7 +16,7 @@ Create accurate, task-oriented documentation that matches the repo style and hel
 - If ambiguous, ask one focused question with a recommended default.
 
 ### 2. Discover context (lightweight)
-- Use semantic search first to locate key entry points, config, and existing docs.
+- Search with `rg` and `find` to locate key entry points, config, and existing docs.
 - Read existing documentation to match tone and formatting.
 - Extract key facts only: purpose, run commands, config, major modules, public APIs.
 
