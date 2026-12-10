@@ -1074,7 +1074,9 @@
         "state": "tracked"
       },
       "localChanges": [
-        "Dropped agents/openai.yaml: Codex UI metadata, unused by Claude Code."
+        "Dropped agents/openai.yaml: Codex UI metadata, unused by Claude Code.",
+        "No-op test: a weak leading word is fixed with a demanding completion criterion, not a stronger word (upstream said _relentless_); the test exempts context only the author knows (user decision, from the claude-api prompt-audit guide).",
+        "Added from the same guide: step tightness matched to fragility; a Volume paragraph (normal volume, hedges read as permission); prohibitions carry their reason; a deliberate override names the rule it overrides."
       ]
     }
   }
