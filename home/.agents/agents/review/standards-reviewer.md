@@ -60,7 +60,7 @@ Fowler's code smells (_Refactoring_, ch.3). Each reads *what it is* -> *how to f
 
 ## Report
 
-Under 400 words, organised per file/hunk where that helps. For each finding:
+Keep the report to findings, organised per file/hunk where that helps, each stated briefly. For each finding:
 
 - **Documented-standard breach** — cite the source (repo file + rule, or skill + rule) and quote the hunk. Mark it a hard violation.
 - **Baseline smell** — name the smell and quote the hunk. Mark it a judgement call.

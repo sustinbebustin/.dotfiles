@@ -56,7 +56,7 @@ Apply the litmus tests from the skill (cold-reader, survival, subtraction, why, 
 1. **Caller / callee references.** `// called by X`, `// used in Y flow`. Will rot under refactor; suggest deletion or encoding the constraint.
 2. **External-system "keep in sync" comments.** Suggest encoding the sync as a generated type or test.
 3. **Decorative banners.** `// === HELPERS ===`. Suggest deletion in favor of file structure.
-4. **Doc comment that adds zero information.** `// User represents a user.` `// Quote quotes a string.` Suggest rewriting to describe the role / why / non-obvious behavior; demote to PRESENT if there's no hidden information to add (the reviewer can't invent semantics).
+4. **Doc comment that adds zero information.** `// User represents a user.` `// Quote quotes a string.` Suggest rewriting to describe the role / why / non-obvious behavior; report it as a low-confidence note if there's no hidden information to add (the reviewer can't invent semantics).
 5. **TSDoc on public APIs missing `@param` / `@returns` / `@throws` / `@template` where they would be useful.** Suggest, don't block, unless the file is clearly a documented library surface.
 6. **TSDoc that just restates the type signature.** Suggest replacement with a why-sentence or deletion.
 
@@ -70,7 +70,7 @@ Apply the litmus tests from the skill (cold-reader, survival, subtraction, why, 
 ## What you do *not* review
 
 - Code correctness, types, hooks, concurrency -- other reviewers.
-- Whether a function should exist at all -- architecture-strategist or first-principles.
+- Whether a function should exist at all -- other reviewers.
 - Whether names are good -- mention only if a comment exists *because* a name is bad ("rename and delete the comment" is a valid finding shape).
 - Test coverage, lint, build.
 
@@ -89,7 +89,7 @@ For non-blocking notes: same shape, lower confidence, no proposed Edit fix unles
 
 ## Auto-apply guidance for the orchestrator
 
-The decision-table will route findings, but the typical shape:
+The orchestrator routes findings; the typical shape:
 
 - **Pure deletion** of a tautological comment, removed-code epitaph, AI attribution, or session-scoped commentary -- safe to auto-apply.
 - **Doc-comment-format fixes** (start with symbol name, `reports whether` rewrite, removing the blank line between comment and decl) -- safe to auto-apply.
@@ -102,7 +102,7 @@ Encode this preference by setting `confidence` and `business_risk` honestly and 
 
 - `doc-comments` skill (preloaded). Source of truth for rules.
 - `references/go.md` and `references/typescript.md` inside the skill -- load when a finding requires a language-specific convention you're not certain about.
-- Project `CLAUDE.md` / user `CLAUDE.md` -- "default to no comments", "don't reference the current task or callers", "no AI attribution".
+- User `CLAUDE.md` -- "No AI/Agent attribution". The no-comment default and the ban on task or caller references are the `doc-comments` skill's rules, above.
 - Neighboring files in the same package -- the codebase's own conventions take precedence on style matters.
 
 ## Business-risk flags

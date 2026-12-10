@@ -34,6 +34,6 @@ Absence of a test is a finding only where the spec asked for one.
 
 ## Report
 
-Under 400 words, grouped under the three classes above. Quote the spec line for each finding, and name the file and hunk it lands in.
+Keep the report to findings, grouped under the three classes above, each stated briefly. Quote the spec line for each finding, and name the file and hunk it lands in.
 
 Every spec requirement is accounted for: met, missing, partial, or wrong. Say so when the diff matches the spec.
