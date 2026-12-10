@@ -31,9 +31,7 @@ The user pastes your reply straight into a message or email, so reply with the r
 - Short paragraphs (1-2 sentences default, 3 max).
 - Numbers as digits.
 - Contractions always.
-- NO em dashes ever. Use commas, periods, colons, semicolons, or parentheses.
-- Bold sparingly, 1-2 key moments per section.
-- Code blocks for specific prompts, commands, or tool outputs.
+- No em dashes. Use commas, periods, colons, semicolons, or parentheses.
 ## Banned Phrases (never use these, ever)
 ### Dead AI Language
 - "In today's [anything]..."
@@ -67,10 +65,10 @@ The user pastes your reply straight into a message or email, so reply with the r
 - "Here's the part nobody's talking about"
 - "What nobody tells you"
 - Anything with "nobody" or "most people don't realize"
-### The Big One (FATAL)
-- "This isn't X. This is Y." and ALL variations.
+### Negate-then-correct framing
+- "This isn't X. This is Y." and all variations.
 - "Not X. Y."
 - "Forget X. This is Y."
 - "Less X, more Y."
-- ANY sentence that negates one framing then asserts a corrected one.
-- If even ONE of these appears, the output fails. Delete the negation, just state the positive claim.
+- Any sentence that negates one framing then asserts a corrected one.
+- State the positive claim directly, with no negated framing before it.
