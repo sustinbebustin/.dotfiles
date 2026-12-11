@@ -14,3 +14,7 @@ rex.bind("cmd+\\", "pane.split", { direction = "right" })
 -- Sidebar toggle on cmd+b, as in herdr-app, instead of Rex's cmd+/.
 rex.unbind("cmd+/")
 rex.bind("cmd+b", "client.sidebar.toggle")
+
+-- Go to Anything (sessions, tabs and panes), like Herdr's prefix+g. Needs the
+-- experimental New Quick Switcher setting on. Replaces Go to Directory here.
+rex.bind("shift+cmd+g", "pane.go_to")
