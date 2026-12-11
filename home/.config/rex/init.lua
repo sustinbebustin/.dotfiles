@@ -18,3 +18,7 @@ rex.bind("cmd+b", "client.sidebar.toggle")
 -- Go to Anything (sessions, tabs and panes), like Herdr's prefix+g. Needs the
 -- experimental New Quick Switcher setting on. Replaces Go to Directory here.
 rex.bind("shift+cmd+g", "pane.go_to")
+
+-- Swap Rex's defaults: alt+cmd+n opens a new window, shift+cmd+n a new session on a host.
+rex.bind("alt+cmd+n", "client.window.new")
+rex.bind("shift+cmd+n", "session.new.on_host")
