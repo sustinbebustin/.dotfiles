@@ -70,7 +70,7 @@ So `normalizeCode`, `sanitizeToolName`, `generateTypesFromJsonSchema`, `truncate
 
 ## Peer-dep ranges (codemode@0.5.x)
 
-All peers are optional: `@modelcontextprotocol/sdk ^1.25.0`, `zod ^4.0.0` (Zod 3 dropped in 0.3.0), `ai ^6 || ^7` (since 0.5.0), `@tanstack/ai >=0.8.0 <1.0.0`. Older examples pinning `ai@^4` or `zod@^3` fail with `ERESOLVE`.
+All peers are optional: `@modelcontextprotocol/sdk ^1.25.0`, `zod ^4.0.0` (Zod 3 dropped in 0.3.0), `ai ^6 || ^7` (since 0.5.0), `@tanstack/ai >=0.8.0 <2.0.0` (1.x allowed since 0.5.6). Older examples pinning `ai@^4` or `zod@^3` fail with `ERESOLVE`.
 
 ## What to write to stdout
 
