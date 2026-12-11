@@ -106,10 +106,7 @@ A marketplace install with a `package.json` plus an npm or bun lockfile gets `no
 
 ## `settings.json`
 
-Only two keys are read:
-
-- `agent` makes one of the plugin's agents the main thread. It takes priority over `settings` declared in `plugin.json`. Deprecated as of v2.1.323: it still applies, but warns at startup, in `claude plugin list`, and in `validate`.
-- `subagentStatusLine`.
+Only `agent` is read. It makes one of the plugin's agents the main thread and takes priority over `settings` declared in `plugin.json`. Deprecated as of v2.1.323: it still applies, but warns at startup, in `claude plugin list`, and in `validate`. `subagentStatusLine` was removed in v2.1.323; a file that still holds it loads as before.
 
 ## Channels
 

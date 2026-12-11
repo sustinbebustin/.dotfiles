@@ -38,7 +38,7 @@ my-plugin/
 ├── output-styles/
 ├── workflows/
 ├── bin/                   # added to the Bash tool's PATH
-├── settings.json          # only `agent` and `subagentStatusLine` keys
+├── settings.json          # only the `agent` key (deprecated)
 └── evals/                 # `claude plugin eval` cases
 ```
 
