@@ -144,7 +144,7 @@ After restarting and resuming a session, names Claude gave since the last compac
 
 ## Auto-Compaction In Subagents
 
-Subagents support automatic compaction with the same logic as the main conversation. Default trigger: ~95% capacity. Override with `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50` to compact earlier, or set `autoCompactWindow` in one subagent's frontmatter (v2.1.296+). `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, when set, takes precedence over the field. Write the value as a plain integer (`200000`, not `200k`); out-of-range values are ignored and logged as `invalid autoCompactWindow` under `claude --debug`. The field has no effect when the agent runs as the whole session via `--agent`.
+Subagents support automatic compaction with the same logic as the main conversation. Default trigger: ~95% capacity. Override with `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50` to compact earlier, or set `autoCompactWindow` in one subagent's frontmatter (v2.1.296+). When `CLAUDE_CODE_AUTO_COMPACT_WINDOW` is set, the field can only lower that window, never raise it (v2.1.312+). Write the value as a plain integer (`200000`, not `200k`); out-of-range values are ignored and logged as `invalid autoCompactWindow` under `claude --debug`. The field has no effect when the agent runs as the whole session via `--agent`.
 
 Subagent transcripts persist independently:
 

@@ -64,6 +64,8 @@ A level the model doesn't support falls back to the highest supported level at o
 
 Claude can also pass a per-invocation `effort` on the Agent tool (v2.1.292+); it persists when the subagent is resumed. The `CLAUDE_CODE_EFFORT_LEVEL` environment variable beats both frontmatter and the per-call value.
 
+With no `effort` set anywhere, a subagent's level resolves in this order: `CLAUDE_CODE_EFFORT_LEVEL`, the spawning agent's or turn's effort, `CLAUDE_CODE_SUBAGENT_EFFORT` (v2.1.316+), then the session level. The session level applies only when the subagent runs on the same model; a subagent or teammate on a different model uses that model's saved or default effort (v2.1.317+).
+
 Omitting `effort` uses the model's default: medium on Opus 5.5 and Haiku 5.5; Sonnet 5.5 and Fable 5.2 run at medium in Claude Code and high on the API. Tune effort before switching models: it often recovers the same savings. Pair `sonnet` only with `low` or `medium`; a role that needs more runs cheaper per task as `opus` at `medium`.
 
 ## Cost Awareness

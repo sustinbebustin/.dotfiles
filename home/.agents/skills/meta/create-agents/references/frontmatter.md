@@ -8,7 +8,7 @@ Every field a subagent's YAML frontmatter accepts. Source: [code.claude.com/docs
 
 Unique identifier. Lowercase letters and hyphens only. Identity comes from this field, not the filename; matching the filename (without `.md`) is a convention, not a requirement. Used in `@`-mentions, `tools: Agent(name)` allowlists, and `permissions.deny: Agent(name)` rules.
 
-A name can't start with `-` or contain `:` — the colon is reserved for plugin-scoped identifiers like `my-plugin:reviewer`, and since v2.1.218 Claude Code skips such files and logs an error to the debug log. Files are also skipped silently when there's no `name`, no `description`, the opening `---` isn't the first line, or the YAML doesn't parse. Run `claude plugin validate .claude/agents` (or `~/.claude/agents`) to find unparseable frontmatter (v2.1.233+); it won't flag a file that parses but has no `name`.
+A name can't start with `-` or contain `:` — the colon is reserved for plugin-scoped identifiers like `my-plugin:reviewer`, and since v2.1.218 Claude Code skips such files and logs an error to the debug log. Files are also skipped silently when there's no `name`, no `description`, the opening `---` isn't the first line, or the YAML doesn't parse. Run `claude plugin validate .claude/agents` (or `~/.claude/agents`) to find unparseable frontmatter (v2.1.233+); it won't flag a file that parses but has no `name`. A project or plugin agent whose frontmatter is over 64 KB doesn't load; `/status` names the file (v2.1.340+).
 
 ```yaml
 name: code-reviewer
@@ -193,7 +193,7 @@ memory: project
 
 ### `autoCompactWindow`
 
-Token window at which this subagent auto-compacts, 100000 to 1000000. Also accepted in `--agents` JSON. Requires v2.1.296+.
+Token window at which this subagent auto-compacts, 100000 to 1000000. Also accepted in `--agents` JSON. Requires v2.1.296+. Since v2.1.312 it can lower `CLAUDE_CODE_AUTO_COMPACT_WINDOW` but never raise it.
 
 ```yaml
 autoCompactWindow: 200000

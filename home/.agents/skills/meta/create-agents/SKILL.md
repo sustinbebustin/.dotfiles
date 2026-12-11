@@ -3,7 +3,7 @@ name: create-agents
 description: Designing, authoring, and auditing Claude Code subagents — frontmatter, tool scoping, model choice, and memory. Use when creating, editing, or auditing an agent file in `.claude/agents/`.
 metadata:
   author: sustinbebustin
-  last_reviewed_version: 2.1.310
+  last_reviewed_version: 2.1.346
 ---
 
 # Creating Subagents
@@ -74,7 +74,7 @@ Only `name` and `description` are required. Full details in [frontmatter.md](ref
 | `model` | `sonnet`, `opus`, `haiku`, `fable`, a full model ID, or `inherit`. If omitted, resolves via `CLAUDE_CODE_SUBAGENT_MODEL`, then the main conversation's model. |
 | `permissionMode` | `default` (alias `manual`), `acceptEdits`, `auto`, `dontAsk`, `bypassPermissions`, or `plan`. `bypassPermissions` applies only when the parent is already in it. |
 | `maxTurns` | Hard cap on agentic turns before the subagent stops. Output is returned marked partial and can be resumed (v2.1.246+). |
-| `autoCompactWindow` | Auto-compact window in tokens, 100000 to 1000000. Requires v2.1.296+. |
+| `autoCompactWindow` | Auto-compact window in tokens, 100000 to 1000000. Requires v2.1.296+. Can lower `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, never raise it (v2.1.312+). |
 | `skills` | Skills to fully preload into the subagent's context at startup (up to 32, v2.1.295+). |
 | `mcpServers` | MCP servers scoped to this subagent. Inline definitions or names. |
 | `hooks` | Lifecycle hooks scoped to this subagent's runtime. |
