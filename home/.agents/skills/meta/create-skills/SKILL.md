@@ -3,7 +3,7 @@ name: create-skills
 description: Author and improve Claude Code skills and slash commands — structure, frontmatter, invocation, and best practices. Use when creating, editing, or auditing a SKILL.md or command file.
 metadata:
   author: sustinbebustin
-  last_reviewed_version: 2.1.310
+  last_reviewed_version: 2.1.346
 ---
 
 # Creating Skills & Commands
@@ -18,7 +18,7 @@ Custom slash commands have been merged into skills. A file at `.claude/commands/
 
 All fields are optional. Only `description` is recommended.
 
-Frontmatter is read only when the opening `---` is the file's first line; otherwise the whole file, markers included, is treated as content. Boolean fields accept `yes`/`no`/`on`/`off`/`1`/`0` in any case as well as `true`/`false` (v2.1.218+).
+Frontmatter is read only when the opening `---` is the file's first line; otherwise the whole file, markers included, is treated as content. Boolean fields accept `yes`/`no`/`on`/`off`/`1`/`0` in any case as well as `true`/`false` (v2.1.218+). A project or plugin skill, command, or agent whose frontmatter exceeds 64 KB doesn't load; `/status` names the file (v2.1.340+).
 
 | Field | Required | Description |
 |-------|----------|-------------|
@@ -150,11 +150,15 @@ Priority order (higher wins on name conflicts): **enterprise > personal > projec
 
 **Skills synced from claude.ai:** these are named `/anthropic-skills:<name>` (v2.1.269+); the bare `/<name>` works only while no other command uses it. Name comparison ignores case, spacing, and invisible characters. In local sessions their `!` commands, `@` references, and `${CLAUDE_PROJECT_DIR}`/`${CLAUDE_SESSION_ID}` reach Claude as literal text. The name `anthropic-skills` (and `anthropic-skills:*`) is reserved: outside a plugin, a skill folder, frontmatter `name`, or command file so named doesn't load. Opt out per machine with `syncClaudeAiSkills: false` in user settings (v2.1.275+); already-synced skills move to `~/.claude/skills/.trash/`.
 
+**Skills from MCP servers (beta, v2.1.331+):** shown as `server:skill`. They ignore `allowed-tools`, `disallowed-tools`, `hooks`, `model`, `effort`, `context`, `agent`, `background`, `shell`, `paths`, and `metadata`; their `!` commands don't run, `@` references aren't attached, and `${CLAUDE_PROJECT_DIR}`/`${CLAUDE_SESSION_ID}` aren't substituted. To pre-approve them, allow `Skill(mcp__<server>__*)` in user or managed settings; it works for user-, local-, and managed-scope servers, not connectors, `.mcp.json`, or plugin servers. `computer-use` is a reserved skill name on Macs with computer use on (v2.1.332+).
+
 ## Skill Content Lifecycle
 
 When invoked, rendered `SKILL.md` content enters the conversation as a single message and stays there for the rest of the session. Claude Code does *not* re-read the file on later turns — write guidance as **standing instructions**, not one-time steps.
 
 Re-invoking a skill whose rendered content is identical adds only a short "already loaded" note (v2.1.202+); content that differs, because arguments or injected command output changed, is appended in full. An `allowed-tools` grant does *not* persist with the content — it clears on your next message and re-applies when you invoke the skill again.
+
+**Unattended and auto-mode runs:** scheduled tasks and `/loop` ask before running a skill that declares `allowed-tools` or hooks; add `Skill(name)` to `permissions.allow` to run it unattended (v2.1.325+). In auto mode, an "allow" from a skill's, command's, or agent's `PreToolUse`/`PermissionRequest` hooks is ignored; they can still deny (v2.1.345+).
 
 **Auto-compaction:** on summarization, Claude Code re-attaches the most recent invocation of each skill after the summary, keeping the first 5,000 tokens of each, with a combined 25,000-token budget. Older skills can be dropped. If a skill stops influencing behavior after compaction, re-invoke it to restore the full content.
 
