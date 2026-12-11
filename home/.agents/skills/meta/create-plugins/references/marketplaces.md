@@ -25,7 +25,7 @@ Reserved names include:
 - look-alikes of any of these, including another spelling (trailing dot, or a symbol in place of a hyphen, v2.1.280+), non-ASCII names, and `claudeai-*`
 - plugin-origin names: `inline`, `builtin`, `skills-dir`, `synced`, `claude-plugin-test`
 
-`npm`, `pip`, `uv`, `cargo`, `github`, and `gh` are also blocked (v2.1.275+). A marketplace already registered under an imitating name stops loading, and removing it uninstalls its plugins. Check the docs for the full list before picking a name.
+`npm`, `pip`, `uv`, `cargo`, `github`, and `gh` were blocked in v2.1.275-v2.1.322 and are allowed again from v2.1.323. A marketplace already registered under an imitating name stops loading, and removing it uninstalls its plugins. Check the docs for the full list before picking a name.
 
 ## Plugin Entries
 
@@ -51,7 +51,7 @@ Reserved names include:
 | `archive` | `{ "source": "archive", "url", "sha256"? }` | HTTPS zip; needs no git or npm (v2.1.224+) |
 | `command` | `{ "source": "command", "command", "timeout"?, "mode"?: "copy" \| "link" }` | Local tool prints the plugin dir. The user must accept the exact command. Re-runs once per session (v2.1.229+) |
 
-Marketplace sources (what the user adds) support `ref` but not `sha`. Plugin sources support both.
+Marketplace sources (what the user adds) support `ref` but not `sha`. Plugin sources support both. `ref` may be the full ID of any commit on a branch or tag (v2.1.325+); older clients can't clone such a pin, so the marketplace stops loading there.
 
 ## Caching And Install Behavior
 

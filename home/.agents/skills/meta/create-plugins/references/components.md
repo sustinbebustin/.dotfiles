@@ -102,13 +102,13 @@ A marketplace install with a `package.json` plus an npm or bun lockfile gets `no
 ## `bin/`
 
 - Executables in `bin/` are added to the Bash tool's PATH while the plugin is enabled, so they can be invoked as bare commands.
-- A plugin distributed through claude.ai organization settings can't include a top-level `bin/`.
+- A plugin distributed through claude.ai organization settings can't include a top-level `bin/`. `validate` notes a plugin with files in `bin/` (v2.1.346+; v2.1.336-v2.1.345 warned, and `--strict` failed it).
 
 ## `settings.json`
 
 Only two keys are read:
 
-- `agent` makes one of the plugin's agents the main thread. It takes priority over `settings` declared in `plugin.json`.
+- `agent` makes one of the plugin's agents the main thread. It takes priority over `settings` declared in `plugin.json`. Deprecated as of v2.1.323: it still applies, but warns at startup, in `claude plugin list`, and in `validate`.
 - `subagentStatusLine`.
 
 ## Channels

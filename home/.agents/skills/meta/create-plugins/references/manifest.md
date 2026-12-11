@@ -22,6 +22,8 @@ The manifest is optional. Without one, the directory name becomes the plugin nam
 | `userConfig` | Values prompted for at enable time; see below. |
 | `channels` | `[{ server, userConfig? }]`. `server` must be a key in `mcpServers`. |
 | `dependencies` | Other plugins this one needs; see below. |
+| `optionalDependencies` | Plugins that install alongside this one (v2.1.331+) but can be disabled or uninstalled on their own. |
+| `engines` | `{ "claude-code": "<semver range>" }` (v2.1.323+). A plugin outside the range isn't installed, updated, or loaded; install and update pick the newest version that fits. |
 
 Field validation:
 
@@ -106,7 +108,7 @@ Where the values live:
 - Git-backed sources resolve a range against tags named `{plugin}--v{version}`. Create them with `claude plugin tag [--push] [--dry-run]` from the plugin dir.
 - A cross-marketplace dependency requires the target to appear in the **root** marketplace's `allowCrossMarketplaceDependenciesOn`.
 - A bundle plugin can be only `name` + `dependencies`.
-- Dependencies install automatically. `claude plugin prune` or `uninstall --prune` removes orphaned ones.
+- Dependencies install automatically. `optionalDependencies` take the same entry forms but can be disabled or uninstalled independently. `claude plugin prune` or `uninstall --prune` removes orphaned ones.
 - Errors you may see: `dependency-unsatisfied`, `range-conflict`, `dependency-version-unsatisfied`, `no-matching-tag`.
 
 ## Versioning

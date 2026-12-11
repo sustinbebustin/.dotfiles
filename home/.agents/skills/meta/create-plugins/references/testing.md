@@ -41,6 +41,7 @@ claude plugin validate ./my-plugin --strict   # CI: add --json
 - Validating a dir without a manifest works on v2.1.233+. For example, `validate ./my-plugin/agents` checks agent frontmatter.
 - A marketplace run (`validate .` at the marketplace root) checks the schema, duplicate names, path traversal, `renames` chains, and entry vs `plugin.json` version mismatches.
 - It also checks `.mcp.json` and inline/`.json` MCP entries (v2.1.281+): entries dropped at load, undeclared `${user_config.*}` references, and insecure URLs. `outputStyles`, `themes`, `monitors`, and `lspServers` paths that are missing or escape the root fail (v2.1.283+). A shell-form hook with an unquoted `${CLAUDE_PLUGIN_ROOT}` warns.
+- A `Runs` list (v2.1.333+) names the commands and servers the plugin's or marketplace's own files launch. A plugin with files in `bin/` gets a note, since claude.ai refuses them; it doesn't fail `--strict` (v2.1.346+).
 - Unknown fields produce warnings with a suggested fix. `--strict` makes them fail.
 - Inside a session, `/plugin validate <path>` runs the same checks.
 
@@ -127,5 +128,6 @@ Exit codes: `0` every case met the threshold, `1` a case failed or a load error,
 Machine-readable and non-interactive flags:
 
 - `install`, `uninstall`, `update`, `enable`, and `disable` take `--json` (v2.1.268+).
+- `install --json` also reports `unsetOptionCount` (`userConfig` options not yet set, v2.1.323+) and `commandPrinted`/`commandFailed` for the plugin's install command (v2.1.330+).
 - `install <plugin> --marketplace <source>` adds the marketplace first if needed (v2.1.275+).
 - `install` and `update` take `--yes` or `--accept-command <sha256>` to accept a `command` source or `headersHelper` non-interactively.
