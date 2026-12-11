@@ -1,0 +1,16 @@
+-- Rex config. Rex's default keys apply except where a binding below replaces one.
+-- The previous tmux/Herdr-mirror keymap (ctrl+b and Caps+b prefixes) is saved in
+-- init.herdr-mirror.lua.bak; copy it back over this file to restore it.
+
+-- Swap Rex's defaults: shift+cmd+arrows focus a pane, alt+cmd+arrows split one.
+for _, direction in ipairs({ "left", "right", "up", "down" }) do
+  rex.bind("shift+cmd+" .. direction, "pane.focus", { direction = direction })
+  rex.bind("alt+cmd+" .. direction, "pane.split", { direction = direction })
+end
+
+-- Split right, as tmux prefix+\ did.
+rex.bind("cmd+\\", "pane.split", { direction = "right" })
+
+-- Sidebar toggle on cmd+b, as in herdr-app, instead of Rex's cmd+/.
+rex.unbind("cmd+/")
+rex.bind("cmd+b", "client.sidebar.toggle")

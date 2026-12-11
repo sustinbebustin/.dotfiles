@@ -1,0 +1,98 @@
+-- Rex keybindings mirroring tmux, Herdr and herdr-app.
+-- Every prefix binding is bound under both prefixes, as in herdr-app:
+-- ctrl+b (tmux, mouse button 4) and ctrl+alt+shift+cmd+b (Caps+b via Karabiner hyper).
+-- Where tmux and Herdr bound the same key differently, tmux's binding is kept.
+
+local prefixes = { "ctrl+b", "ctrl+alt+shift+cmd+b" }
+
+-- Binds `key` after each prefix.
+local function prefixed(key, action, args)
+  for _, prefix in ipairs(prefixes) do
+    rex.bind(prefix .. ">" .. key, action, args)
+  end
+end
+
+-- Pressing a prefix twice sends it to the program, like tmux send-prefix.
+for _, prefix in ipairs(prefixes) do
+  rex.bind(prefix .. ">" .. prefix, "pane.send_key", { key = prefix })
+end
+
+-- Panes
+prefixed("\\", "pane.split", { direction = "right" })
+prefixed("enter", "pane.split", { direction = "down" })
+-- client.close also closes the last pane (then the tab or window); pane.close refuses it.
+prefixed("x", "client.close")
+prefixed("m", "pane.zoom")
+prefixed("delete", "pane.balance")
+prefixed("shift+p", "pane.rename")
+-- pane.go_to (Go to Anything) is listed but unavailable in this Rex build, so use the session picker.
+prefixed("g", "session.switch")
+prefixed("w", "session.switch")
+for _, focus in ipairs({
+  { "left", "h", "left" },
+  { "down", "j", "down" },
+  { "up", "k", "up" },
+  { "right", "l", "right" },
+}) do
+  local arrow, vim, direction = focus[1], focus[2], focus[3]
+  prefixed(arrow, "pane.focus", { direction = direction })
+  prefixed(vim, "pane.focus", { direction = direction })
+  prefixed("shift+" .. vim, "pane.move", { direction = direction })
+  prefixed("alt+" .. arrow, "pane.resize", { direction = direction })
+end
+prefixed("-", "pane.resize", { amount = 2, direction = "down" })
+prefixed("=", "pane.resize", { amount = 2, direction = "up" })
+prefixed("]", "pane.resize", { amount = 2, direction = "right" })
+prefixed("[", "pane.resize", { amount = 2, direction = "left" })
+
+-- Tabs
+prefixed("c", "client.tab.new")
+prefixed(",", "client.tab.rename")
+prefixed("shift+t", "client.tab.rename")
+prefixed("shift+7", "client.tab.close")
+prefixed("shift+x", "client.tab.close")
+prefixed("p", "client.tab.previous")
+prefixed("n", "client.tab.next")
+for index = 1, 9 do
+  prefixed(tostring(index), "client.tab.goto", { index = index })
+end
+
+-- Sessions (Herdr workspaces)
+prefixed("shift+n", "session.new")
+prefixed("shift+d", "session.close")
+prefixed("shift+4", "session.rename")
+prefixed("shift+w", "session.rename")
+prefixed("shift+9", "session.previous")
+prefixed("shift+0", "session.next")
+
+-- App
+prefixed("b", "client.sidebar.toggle")
+prefixed("r", "client.config.reload")
+
+-- tmux `bind -r` repeatable resizes: prefix ctrl+r enters, enter or escape leaves.
+rex.mode("repeat", { exclusive = true })
+prefixed("ctrl+r", "client.mode.enter", { name = "repeat" })
+rex.bind("repeat/enter", "client.mode.exit")
+rex.bind("repeat/escape", "client.mode.exit")
+rex.bind("repeat/-", "pane.resize", { amount = 2, direction = "down" })
+rex.bind("repeat/=", "pane.resize", { amount = 2, direction = "up" })
+rex.bind("repeat/]", "pane.resize", { amount = 2, direction = "right" })
+rex.bind("repeat/[", "pane.resize", { amount = 2, direction = "left" })
+rex.bind("repeat/delete", "pane.balance")
+
+-- Herdr resize mode: prefix shift+r enters, enter or escape leaves.
+rex.mode("resize", { exclusive = true })
+prefixed("shift+r", "client.mode.enter", { name = "resize" })
+rex.bind("resize/enter", "client.mode.exit")
+rex.bind("resize/escape", "client.mode.exit")
+rex.bind("resize/left", "pane.resize", { direction = "left" })
+rex.bind("resize/down", "pane.resize", { direction = "down" })
+rex.bind("resize/up", "pane.resize", { direction = "up" })
+rex.bind("resize/right", "pane.resize", { direction = "right" })
+
+-- iTerm2 Default profile key map
+rex.bind("cmd+backspace", "pane.send_key", { key = "ctrl+u" })
+rex.bind("cmd+left", "pane.send_key", { key = "ctrl+a" })
+rex.bind("cmd+right", "pane.send_key", { key = "ctrl+e" })
+rex.bind("delete", "pane.send_key", { key = "ctrl+d" })
+rex.bind("alt+backspace", "pane.send_key", { key = "alt+backspace" })
