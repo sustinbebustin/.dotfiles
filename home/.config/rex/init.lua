@@ -16,8 +16,9 @@ rex.unbind("cmd+/")
 rex.bind("cmd+b", "client.sidebar.toggle")
 
 -- Go to Anything (sessions, tabs and panes), like Herdr's prefix+g. Needs the
--- experimental New Quick Switcher setting on. Replaces Go to Directory here.
-rex.bind("shift+cmd+g", "pane.go_to")
+-- experimental New Quick Switcher setting on. Replaces find-next, which enter
+-- already does while find is open.
+rex.bind("cmd+g", "pane.go_to")
 
 -- Swap Rex's defaults: alt+cmd+n opens a new window, shift+cmd+n a new session on a host.
 rex.bind("alt+cmd+n", "client.window.new")
