@@ -323,6 +323,14 @@ func TestCheckBash(t *testing.T) {
 		{name: "esbuild entry point naming an env file is denied", cmd: `esbuild .env --define:process.env.NODE_ENV='"x"'`, decision: "deny"},
 		{name: "another tool's --define is classified", cmd: `cat --define:process.env.NODE_ENV`, decision: "deny"},
 
+		// rsync's --exclude value is classified: an option before it can take
+		// it as its own value, or a -- make it a source, and then the word
+		// after it is copied
+		{name: "rsync include rule spelled as an exclude is denied", cmd: `rsync -a --exclude '+ .env' --exclude '*' src/ dst/`, decision: "deny"},
+		{name: "rsync include of an env file is denied", cmd: `rsync -a --include .env --exclude '*' src/ dst/`, decision: "deny"},
+		{name: "rsync exclude swallowed by -e is denied", cmd: `rsync -a -e --exclude .env dst/`, decision: "deny"},
+		{name: "rsync exclude after -- is denied", cmd: `rsync -a -- --exclude .env dst/`, decision: "deny"},
+
 		// a query expression is a program for jq, gh or aws, not a path
 		{name: "jq filter with a .key field", cmd: `jq -c '.cases | to_entries[] | [.key, .value.name]' cases.json`, decision: "allow"},
 		{name: "jq object filter with a .key field", cmd: `jq -c '{i:.key, name:.value.name}' cases.json | head -20`, decision: "allow"},
