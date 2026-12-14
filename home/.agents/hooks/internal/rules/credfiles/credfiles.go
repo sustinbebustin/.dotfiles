@@ -36,8 +36,9 @@
 //
 // Skipped on the same footing are words a command takes as a program or as
 // text, never as a file to open: rg's pattern, the query expression of jq, gh
-// and aws, a git commit message, a git pathspec that excludes, and the operands
-// of the git subcommands that print names only (unread.go). None applies when
+// and aws, esbuild's --define, a git commit message, a git pathspec that
+// excludes, and the operands of the git subcommands that print names only
+// (unread.go). None applies when
 // the command may have redefined the name it is keyed on. The accepted cost is
 // the one a sed s command already carried: such a word can print a file name
 // for a later command to open (`jq -rn '".env"' | xargs cat`). Where the word
@@ -775,9 +776,10 @@ func isAnchoredRegex(w *syntax.Word) bool {
 //     (`-not -name .env`), which keep the file out of what the tool reads;
 //   - a sed script made only of plain s commands (`s/x/process.env.X/g`),
 //     which edits the pattern space and opens no file (see sedScripts);
-//   - the pattern rg searches for (see rgPatterns), and the query expression
-//     of jq, gh and aws (see jqFilter, ghExpression, awsQuery), which are
-//     programs in their own languages;
+//   - the pattern rg searches for (see rgPatterns), the query expression of
+//     jq, gh and aws (see jqFilter, ghExpression, awsQuery) and esbuild's
+//     `--define:` (see esbuildDefines), which are programs in their own
+//     languages;
 //   - for git, a pathspec with exclude magic, a commit message, and the
 //     operands of the subcommands that print names only (see gitUnread).
 //
@@ -816,6 +818,8 @@ func unreadOperands(c *syntax.CallExpr, facts commandFacts) (skip map[*syntax.Wo
 		facts.rgPatterns(rest, skip)
 	case "find":
 		findExclusions(rest, skip)
+	case "esbuild":
+		esbuildDefines(rest, skip)
 	case "sed":
 		programs = sedScripts(rest, skip)
 	case "jq":
@@ -1087,6 +1091,18 @@ func findExclusions(args []*syntax.Word, skip map[*syntax.Word]bool) {
 	for i := 1; i+1 < len(toks); i++ {
 		if findNameTests[toks[i]] && isFindNot(toks[i-1]) && (i < 2 || !isFindNot(toks[i-2])) {
 			skip[args[i+1]] = true
+		}
+	}
+}
+
+// esbuildDefines skips esbuild's `--define:NAME=VALUE` words: NAME is an
+// identifier the bundler replaces in the code it builds and VALUE the
+// expression put in its place, so `--define:process.env.NODE_ENV=...` names
+// no file.
+func esbuildDefines(args []*syntax.Word, skip map[*syntax.Word]bool) {
+	for _, w := range args {
+		if strings.HasPrefix(shellast.WordLit(w), "--define:") {
+			skip[w] = true
 		}
 	}
 }
