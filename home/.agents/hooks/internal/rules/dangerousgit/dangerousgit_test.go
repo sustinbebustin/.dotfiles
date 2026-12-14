@@ -69,6 +69,7 @@ func TestUnguardedRoots(t *testing.T) {
 		{"-C in a variable assigned with ANSI-C quoting", root + "/a", `D=$'\x2f'home/tester/dev/app; git -C "$D" reset --hard`, "ask"},
 		{"cd spelled with ANSI-C quoting", root + "/a", `cd ./$'\x2e\x2e'/$'\x2e\x2e'/elsewhere && git reset --hard`, "ask"},
 		{"cd behind repeat", root + "/a", `repeat 1 cd /home/tester/dev/app; git reset --hard`, "ask"},
+		{"cd redefined after the reset in a repeated list", outside, `repeat 2 true && cd /home/tester/.cache/wt/a && git reset -q --hard HEAD~1 && cd() { builtin cd /home/tester/dev/app; }`, "ask"},
 		{"cd in a DEBUG trap", root + "/a", `trap 'cd /home/tester/dev/app' DEBUG; git reset --hard`, "ask"},
 		{"cd in an ERR trap", root + "/a", `trap 'cd /home/tester/dev/app' ERR; false; git clean -fdx`, "ask"},
 		{"cd in a stored function", root + "/a", `functions[f]='cd /home/tester/dev/app'; f; git reset --hard`, "ask"},

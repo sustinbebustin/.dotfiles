@@ -26,6 +26,12 @@
     "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): Blocked: command references the credential file \".env\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager. If \".env\" is code or prose inside that script or message and not a file, nothing is wrong with it, but the guard cannot tell from here: make a file edit with the Edit tool, or Write the script to a file and run the file."
   },
   {
+    "name": "rm-nested-source-after-cd",
+    "stdin": "{\"tool_input\":{\"command\":\"bash -c 'cd /tmp/x \u0026\u0026 rm -rf y \u0026\u0026 . ./env.sh'\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
     "name": "git-push-nested-lossy-refspec",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c \\\"git push origin feat/$B\\\"\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",

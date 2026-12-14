@@ -21,11 +21,13 @@
 //
 // A relative target is placed against every directory the shell may be in when
 // the rm runs: the payload's cwd until a cd moves it, and past a cd that may
-// have failed, both (see dirsAt). It is under /tmp or below an allowed root
-// only if it is from all of them. A function or alias from the user's shell profile that
+// have failed, both (see dirsAt). It is exempt only if it is from all of them,
+// each placing it under /tmp or below an allowed root on its own (see
+// placedDisposable). A function or alias from the user's shell profile that
 // changes directory (zoxide's `z`) is not visible here; that gap is accepted.
 // One the command itself defines is (see findShadows): it leaves the directory
-// unknown past a cd, and a redefined mktemp is no longer trusted.
+// unknown past a cd for every rm the definition can run before, and a
+// redefined mktemp is no longer trusted.
 //
 // A command word that is an expansion (`$X /elsewhere`) may be cd or eval, so
 // nothing after it is placed. The one exception is the `"$@"` of a retry
@@ -174,6 +176,9 @@ type scope struct {
 	// lossy marks a nested script whose text had expansions dropped from it,
 	// so no target in it is exempt: `/tmp$X/home` reads as /tmp/home.
 	lossy bool
+	// repeats marks a command that calls zsh's repeat, past which no cd can
+	// be placed (see runsRepeat).
+	repeats bool
 	// assume is the rewrite-hint what-if this scan runs under (see Check).
 	assume  assumption
 	created []createdPath
@@ -201,6 +206,7 @@ func scan(req *hook.Request, file *syntax.File, assume assumption) *scope {
 		allowedRoots: req.Config.AllowedRmRoots,
 		assume:       assume,
 		lossy:        req.Origin == hook.NestedLossy,
+		repeats:      runsRepeat(file),
 	}
 	if req.Origin == hook.Direct && homeUntouched(file, req.Command) {
 		// Claude Code runs the command with the environment the hook inherits.
@@ -210,10 +216,10 @@ func scan(req *hook.Request, file *syntax.File, assume assumption) *scope {
 	}
 	everywhere := assignedIn(file)
 	s.ifsChanged = everywhere.all || everywhere.names["IFS"]
-	s.shadows = findShadows(file, everywhere)
+	s.shadows = findShadows(file)
 	if req.Origin != hook.Direct {
 		// The parent shell's functions, aliases and PATH are not visible here.
-		s.shadows.all = true
+		s.shadows.redefinesAll(0)
 	} else {
 		s.relays = shellast.FindPureRelays(file, req.Command, shellast.TakeCensus(file))
 	}
@@ -456,9 +462,27 @@ func (s *scope) allDisposable(paths []string, wd workDirs) bool {
 			return false
 		}
 		for _, e := range expanded {
-			if e != freshTempDir && !underTmpFrom(e, wd) && !underArtifactDir(e) && !s.underAllowedRoot(e, wd.dirs) {
+			if e != freshTempDir && !underArtifactDir(e) && !s.placedDisposable(e, wd) {
 				return false
 			}
+		}
+	}
+	return true
+}
+
+// placedDisposable reports whether p is under /tmp or below an allowed root
+// from every directory in wd, each directory judged on its own: past a cd into
+// /tmp that may have failed from inside a root, the rm removes one of two
+// paths, and each is exempt by a different rule. A climb anywhere in wd still
+// counts against every directory (see underTmpFrom).
+func (s *scope) placedDisposable(p string, wd workDirs) bool {
+	if filepath.IsAbs(p) || len(wd.dirs) < 2 {
+		return underTmpFrom(p, wd) || s.underAllowedRoot(p, wd.dirs)
+	}
+	for _, d := range wd.dirs {
+		one := workDirs{dirs: []string{d}, climbed: wd.climbed}
+		if !underTmpFrom(p, one) && !s.underAllowedRoot(p, one.dirs) {
+			return false
 		}
 	}
 	return true

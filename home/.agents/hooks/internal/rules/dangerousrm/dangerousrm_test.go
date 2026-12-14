@@ -1587,6 +1587,33 @@ func TestAllowedRoots(t *testing.T) {
 			cmd:      `cd /tmp/x; rm -rf proto`,
 			decision: "ask",
 		},
+		// Past a cd that may have failed, each directory the rm may run in
+		// places the target on its own: under /tmp from one, below the root
+		// from the other.
+		{
+			name:     "a cd into tmp that may have failed from below the root is exempt",
+			cwd:      "/home/tester/dev/app/x",
+			cmd:      `cd /tmp/x; rm -rf proto`,
+			decision: "allow",
+		},
+		{
+			name:     "a cd into tmp heading a chain is exempt from below the root",
+			cwd:      "/home/tester/dev/app",
+			cmd:      `cd /tmp/x && make; rm -rf build`,
+			decision: "allow",
+		},
+		{
+			name:     "a cd into tmp that may have failed from the root's parent reaches the root",
+			cwd:      "/home/tester/dev",
+			cmd:      `cd /tmp/x; rm -rf app`,
+			decision: "ask",
+		},
+		{
+			name:     "a climb after a cd into tmp that may have failed asks",
+			cwd:      "/home/tester/dev/app/x",
+			cmd:      `cd /tmp/link; rm -rf ../proj`,
+			decision: "ask",
+		},
 		{
 			name:     "a relative target from a tmp cwd is exempt",
 			cwd:      "/tmp/claude/scratchpad",
@@ -1638,6 +1665,68 @@ func TestAllowedRoots(t *testing.T) {
 			name:     "an alias makes the directory unknown",
 			cwd:      "/home/tester/other",
 			cmd:      "alias g='cd /home/tester'\ncd /tmp/x && g && rm -rf proj",
+			decision: "ask",
+		},
+		{
+			name:     "an alias between the cd and the rm makes the directory unknown",
+			cwd:      "/home/tester/other",
+			cmd:      "cd /tmp/x && alias g='cd /home/tester'\ng && rm -rf proj",
+			decision: "ask",
+		},
+		{
+			name:     "a source before the rm makes the directory unknown",
+			cwd:      "/elsewhere",
+			cmd:      `cd /home/tester/dev/app/wt && . ./env.sh && rm -rf build`,
+			decision: "ask",
+		},
+		{
+			name:     "a source after the rm cannot have redefined the cd before it",
+			cwd:      "/elsewhere",
+			cmd:      `cd /home/tester/dev/app/wt && rm -rf build && . ./env.sh && make`,
+			decision: "allow",
+		},
+		// zsh's repeat runs a whole && list, or a { } block, again; the
+		// parser reads it as a wrapper around one command.
+		{
+			name:     "a cd redefined after the rm in a repeated list reaches the next pass",
+			cwd:      "/home/tester/other",
+			cmd:      `repeat 2 true && cd /tmp/x && rm -rf proj && cd() { builtin cd /home/tester; }`,
+			decision: "ask",
+		},
+		{
+			name:     "a repeated relative cd climbs out of the root",
+			cwd:      "/home/tester/dev/app/a/b",
+			cmd:      `repeat 5 true && cd .. && rm -rf tester`,
+			decision: "ask",
+		},
+		{
+			name:     "a cd inside a repeated brace block is not missed",
+			cwd:      "/tmp/s",
+			cmd:      `repeat 1 { cd /home/tester; true }; rm -rf proj`,
+			decision: "ask",
+		},
+		{
+			name:     "a cd defined through an assigning expansion makes the directory unknown",
+			cwd:      "/home/tester/other",
+			cmd:      `: ${functions[cd]:=builtin cd /home/tester}; cd /tmp/x && rm -rf proj`,
+			decision: "ask",
+		},
+		{
+			name:     "a function defined through an assigning expansion may change directory",
+			cwd:      "/tmp/s",
+			cmd:      `: ${functions[g]:=builtin cd /home/tester}; g && rm -rf proj`,
+			decision: "ask",
+		},
+		{
+			name:     "a disabled cd builtin makes the directory unknown",
+			cwd:      "/home/tester/other",
+			cmd:      `disable cd; cd /tmp/x && rm -rf proj`,
+			decision: "ask",
+		},
+		{
+			name:     "a cd redefined later in a loop body reaches the next pass",
+			cwd:      "/home/tester/other",
+			cmd:      `for i in 1 2; do cd /tmp/x && rm -rf proj; cd() { builtin cd /home/tester; }; done`,
 			decision: "ask",
 		},
 	}

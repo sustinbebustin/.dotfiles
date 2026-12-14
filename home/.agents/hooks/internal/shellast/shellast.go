@@ -168,9 +168,12 @@ var exitSignals = map[string]bool{"EXIT": true, "0": true}
 
 // StoresCode reports whether file stores code to run at a point the guards
 // cannot place: a trap on anything but the shell's exit (DEBUG runs before
-// every command), or an assignment into zsh's function and alias tables
-// (`functions[f]='...'`). Such code can rebind any variable and change
-// directory between two commands that look adjacent.
+// every command), or an assignment into zsh's function and alias tables,
+// plain (`functions[f]='...'`) or through an expansion
+// (`${functions[f]:=...}`). Such code can rebind any variable and change
+// directory between two commands that look adjacent. Where the assignment
+// sits says nothing about when it runs: a here-document's body follows its
+// command in the text but is expanded before the command runs.
 func StoresCode(file *syntax.File) bool {
 	found := false
 	syntax.Walk(file, func(n syntax.Node) bool {
@@ -180,6 +183,9 @@ func StoresCode(file *syntax.File) bool {
 			found = found || (CommandName(name) == "trap" && trapFires(rest))
 		case *syntax.Assign:
 			found = found || (x.Name != nil && codeTables[x.Name.Value])
+		case *syntax.ParamExp:
+			found = found || (x.Param != nil && codeTables[x.Param.Value] && x.Exp != nil &&
+				(x.Exp.Op == syntax.AssignUnset || x.Exp.Op == syntax.AssignUnsetOrNull))
 		}
 		return !found
 	})

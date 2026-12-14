@@ -801,6 +801,9 @@ type workDirs struct {
 // cd refuses those. ok is false when the directory is unknown, and so it is
 // past any cd when the command may have redefined cd.
 func (s *scope) dirsAt(at uint) (workDirs, bool) {
+	if s.repeats {
+		return workDirs{}, false
+	}
 	b := s.bindingAt(cwdVar, at)
 	if b == nil {
 		if !filepath.IsAbs(s.cwd) {
@@ -808,7 +811,7 @@ func (s *scope) dirsAt(at uint) (workDirs, bool) {
 		}
 		return workDirs{dirs: []string{filepath.Clean(s.cwd)}, climbed: hasDotDot(s.cwd)}, true
 	}
-	if b.words == nil || s.shadows.has(dirChangers...) {
+	if b.words == nil || s.shadows.hasBefore(at, dirChangers...) {
 		return workDirs{}, false
 	}
 	targets, ok := s.values(b)
@@ -853,73 +856,146 @@ func (s *scope) dirsAt(at uint) (workDirs, bool) {
 	return out, true
 }
 
+// runsRepeat reports a call to zsh's repeat anywhere in file, directly or
+// behind a wrapper. zsh repeats the whole && list after it, or a `{ }` block
+// the bash-mode parser reads as plain words, so a cd in it, or one redefined
+// later in it, runs again on the next pass: the resolver cannot say where
+// the shell is past one.
+func runsRepeat(file *syntax.File) bool {
+	found := false
+	syntax.Walk(file, func(n syntax.Node) bool {
+		c, ok := n.(*syntax.CallExpr)
+		if !ok || found {
+			return !found
+		}
+		name, rest := shellast.Invocation(c.Args, shellast.WordLit)
+		lead := c.Args
+		if name != "" {
+			lead = c.Args[:len(c.Args)-len(rest)]
+		}
+		found = slices.ContainsFunc(lead, func(w *syntax.Word) bool {
+			return shellast.CommandName(shellast.WordLit(w)) == "repeat"
+		})
+		return !found
+	})
+	return found
+}
+
 // dirChangers are the builtins the cd binding models; redefining any of them
 // leaves the directory unknown past a cd.
 var dirChangers = []string{"cd", "chdir", "pushd", "popd"}
 
 // shadows is the set of command names the command may have redefined, so that
-// a call by that name may not run the command it names. all stands for every
-// name.
+// a call by that name may not run the command it names, with where the first
+// redefinition of each sits.
 type shadows struct {
-	names map[string]bool
-	all   bool
+	// names maps a redefined name to the offset of its first redefinition,
+	// and allFrom is the offset of the first that may redefine every name
+	// (unbounded when none does).
+	names   map[string]uint
+	allFrom uint
+	// reruns are the spans of the loops in the command: what sits later in a
+	// loop also runs before what sits earlier in it, on the next pass.
+	reruns []span
 }
 
+// has reports whether the command may redefine any of names anywhere.
 func (sh shadows) has(names ...string) bool {
-	if sh.all {
+	return sh.before(unbounded, names...)
+}
+
+// hasBefore reports whether any of names may have been redefined by the time
+// the shell reaches at: by a redefinition earlier in the command, or later in
+// a loop that at sits in. One that only runs after at cannot change what a
+// call before at ran.
+func (sh shadows) hasBefore(at uint, names ...string) bool {
+	for _, loop := range sh.reruns {
+		if loop.contains(at) {
+			at = max(at, loop.to)
+		}
+	}
+	return sh.before(at, names...)
+}
+
+func (sh shadows) before(at uint, names ...string) bool {
+	if sh.allFrom < at {
 		return true
 	}
 	for _, n := range names {
-		if sh.names[n] {
+		if pos, ok := sh.names[n]; ok && pos < at {
 			return true
 		}
 	}
 	return false
 }
 
+// redefinesAll records that everything may be redefined from pos on.
+func (sh *shadows) redefinesAll(pos uint) {
+	sh.allFrom = min(sh.allFrom, pos)
+}
+
+// redefines records that name may be redefined from pos on.
+func (sh *shadows) redefines(name string, pos uint) {
+	if first, ok := sh.names[name]; !ok || pos < first {
+		sh.names[name] = pos
+	}
+}
+
 // shadowingVars change which command a name runs: the search path, and zsh's
 // tables of functions, aliases and hashed commands.
 var shadowingVars = []string{"PATH", "path", "functions", "aliases", "commands"}
 
-// shadowingCmds can redefine any command name.
+// shadowingCmds can redefine any command name. zsh's disable and unhash
+// switch off a builtin, so that cd runs whatever /usr/bin/cd is (macOS ships
+// one, which changes nothing and succeeds).
 var shadowingCmds = map[string]bool{
-	"alias": true, "hash": true, "enable": true, "autoload": true, "functions": true,
+	"alias": true, "hash": true, "enable": true, "disable": true, "unhash": true, "autoload": true,
+	"functions": true,
 }
 
 // namerefDecls are the declaration builtins whose -n flag makes a name write
 // through to another variable, which may be one of shadowingVars.
 var namerefDecls = map[string]bool{"declare": true, "typeset": true, "local": true}
 
-// findShadows returns the command names file may redefine: every function it
-// declares, and every name at all once it runs eval or source, binds one of
-// shadowingVars (assigned is what assignedIn found), calls one of
-// shadowingCmds, or declares a nameref.
+// findShadows returns the command names file may redefine, and where: every
+// function it declares, and every name at all once it runs eval or source,
+// binds one of shadowingVars (the bindings assignedIn finds), calls one of
+// shadowingCmds, or declares a nameref anywhere.
 //
 // A function, alias or PATH entry from the user's shell profile is not visible
 // here; that gap is accepted, as for cd.
-func findShadows(file *syntax.File, assigned rebinds) shadows {
-	sh := shadows{names: map[string]bool{}, all: assigned.all}
-	for _, v := range shadowingVars {
-		sh.all = sh.all || assigned.names[v]
+func findShadows(file *syntax.File) shadows {
+	sh := shadows{names: map[string]uint{}, allFrom: unbounded}
+	bindsLookup := func(r rebinds) bool {
+		return r.all || slices.ContainsFunc(shadowingVars, func(v string) bool { return r.names[v] })
 	}
 	syntax.Walk(file, func(n syntax.Node) bool {
 		switch x := n.(type) {
 		case *syntax.FuncDecl:
 			if x.Name != nil {
-				sh.names[x.Name.Value] = true
+				sh.redefines(x.Name.Value, off(x.Pos()))
 			}
 			for _, name := range x.Names {
-				sh.names[name.Value] = true
+				sh.redefines(name.Value, off(x.Pos()))
+			}
+		case *syntax.ForClause, *syntax.WhileClause:
+			sh.reruns = append(sh.reruns, span{off(x.Pos()), off(x.End())})
+		case *syntax.Assign, *syntax.WordIter:
+			// assignedIn reads one binding when handed one of these.
+			if bindsLookup(assignedIn(x)) {
+				sh.redefinesAll(off(x.Pos()))
 			}
 		case *syntax.CallExpr:
 			name, _ := shellast.Invocation(x.Args, shellast.WordLit)
-			if shadowingCmds[shellast.CommandName(name)] {
-				sh.all = true
+			if shadowingCmds[shellast.CommandName(name)] || bindsLookup(callRebinds(x)) {
+				sh.redefinesAll(off(x.Pos()))
 			}
 		}
 		return true
 	})
-	sh.all = sh.all || declaresNameref(file)
+	if declaresNameref(file) {
+		sh.redefinesAll(0)
+	}
 	return sh
 }
 
