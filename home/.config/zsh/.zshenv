@@ -100,3 +100,10 @@ esac
 # unmatched glob aborts the command. Give those shells bash's splitting and
 # globbing. CLAUDECODE is exported, so zsh scripts Claude launches get it too.
 [[ -n $CLAUDECODE ]] && setopt SH_WORD_SPLIT NO_NOMATCH
+
+# A runaway spawn loop in an agent's command once filled the per-user process
+# table (kern.maxprocperuid, 2666 on macOS), after which nothing could fork,
+# not even a shell to kill it or a clean shutdown. Agent shells and everything
+# they start stop forking well below that, so the rest of the session keeps
+# enough room to recover. Soft limit only; the count is per user, not per tree.
+[[ -n $CLAUDECODE ]] && ulimit -Su 1500 2>/dev/null
