@@ -1291,4 +1291,4 @@ if [ "$LINES" -le 200 ] && [ "$NFILES" -le 6 ]; then
   echo ""
 fi
 
-echo "**Verdict: PROCEED** -- run the verify gate, then confirm the tier and lenses."
+echo "**Verdict: PROCEED** -- run the verify gate, then settle the tier and lenses."
