@@ -96,18 +96,27 @@ git_status() {
 
 # ── Token usage ──────────────────────────────────────────────────────────────
 
-# The compaction window lives in settings.json as `autoCompactWindow`; it is not
-# part of the status_line stdin payload, so read it from the settings files
-# directly, most specific scope first (the same order Claude Code merges them).
+# The configured auto-compact window is not part of the status_line stdin
+# payload, so resolve it the way Claude Code does: CLAUDE_CODE_AUTO_COMPACT_WINDOW
+# wins, then settings files from most to least specific, where a file's
+# `modelSettings.<model>.autoCompactWindow` beats its top-level
+# `autoCompactWindow`. Prints the raw value (a token count, "200k", "auto") or
+# nothing when unset. Without jq, modelSettings cannot be told apart from the
+# top level, so the first numeric value in a file is taken.
 compact_window_setting() {
-  local f val
+  local model="$1" f val
+  if [ -n "${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-}" ]; then
+    echo "$CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+    return
+  fi
   for f in "$PWD/.claude/settings.local.json" \
            "$PWD/.claude/settings.json" \
            "$HOME/.claude/settings.local.json" \
            "$HOME/.claude/settings.json"; do
     [ -r "$f" ] || continue
     if command -v jq &>/dev/null; then
-      val=$(jq -r '.autoCompactWindow // empty' "$f" 2>/dev/null)
+      val=$(jq -r --arg m "$model" \
+        '.modelSettings[$m].autoCompactWindow // .autoCompactWindow // empty' "$f" 2>/dev/null)
     else
       val=$(sed -n 's/.*"autoCompactWindow"[[:space:]]*:[[:space:]]*\([0-9]\{1,\}\).*/\1/p' "$f" | head -1)
     fi
@@ -116,6 +125,25 @@ compact_window_setting() {
       return
     fi
   done
+}
+
+# The effective auto-compact window in tokens. Unset, "auto" and unparseable
+# values all mean Anthropic's per-model default: 400k, or the model's full
+# window when that is smaller. Explicit values are floored at 100k, as Claude
+# Code does, and every window is capped at the model's full window.
+compact_window() {
+  local full="$1" setting window=400000
+  setting=$(compact_window_setting "$2")
+  if [[ "$setting" =~ ^([0-9]+)([kKmM]?)$ ]]; then
+    window=$(( 10#${BASH_REMATCH[1]} ))
+    case "${BASH_REMATCH[2]}" in
+      k|K) window=$(( window * 1000 )) ;;
+      m|M) window=$(( window * 1000000 )) ;;
+    esac
+    [ "$window" -lt 100000 ] && window=100000
+  fi
+  [ "$window" -gt "$full" ] && window=$full
+  echo "$window"
 }
 
 # Cache what token_info computed so non-statusline callers can report the same
@@ -155,14 +183,18 @@ cache_tokens() {
 }
 
 token_info() {
-  local input_tokens cache_creation cache_read window_size used limit pct color
+  local input_tokens cache_creation cache_read window_size model used limit pct color
 
   if command -v jq &>/dev/null; then
+    # modelSettings keys use the canonical name; drop [1m] and date suffixes.
+    model=$(echo "$INPUT" | jq -r '.model.id // empty' 2>/dev/null |
+      sed -E 's/\[1m\]$//; s/-[0-9]{8}$//')
     input_tokens=$(echo "$INPUT" | jq -r '.context_window.current_usage.input_tokens // 0' 2>/dev/null)
     cache_creation=$(echo "$INPUT" | jq -r '.context_window.current_usage.cache_creation_input_tokens // 0' 2>/dev/null)
     cache_read=$(echo "$INPUT" | jq -r '.context_window.current_usage.cache_read_input_tokens // 0' 2>/dev/null)
     window_size=$(echo "$INPUT" | jq -r '.context_window.context_window_size // 200000' 2>/dev/null)
   else
+    model=""
     input_tokens=$(json_val "input_tokens")
     cache_creation=$(json_val "cache_creation_input_tokens")
     cache_read=$(json_val "cache_read_input_tokens")
@@ -175,17 +207,10 @@ token_info() {
 
   used=$(( input_tokens + cache_creation + cache_read ))
 
-  # Auto-compaction fires 33k below the effective window rather than at it --
-  # a 1M model compacts around 967k. Prefer the configured compaction window
-  # over context_window_size, which is always the model's full window.
-  local window="$window_size"
-  local compact_window
-  compact_window=$(compact_window_setting)
-  if [ -n "$compact_window" ] && [ "$compact_window" -gt 0 ] 2>/dev/null &&
-     [ "$compact_window" -lt "$window" ]; then
-    window=$compact_window
-  fi
-  limit=$(( window - 33000 ))
+  # Auto-compaction fires 33k below the auto-compact window rather than at it --
+  # 400k compacts around 367k, 1M around 967k. context_window_size is always
+  # the model's full window, so the compaction window is resolved separately.
+  limit=$(( $(compact_window "$window_size" "$model") - 33000 ))
 
   if [ "$limit" -gt 0 ]; then
     pct=$(( used * 100 / limit ))
