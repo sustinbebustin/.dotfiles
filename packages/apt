@@ -1,8 +1,8 @@
 # Debian/Ubuntu packages installed by `dot init` (one per line). The Linux
 # counterpart of packages/Brewfile; keep the two in step.
 # Not packaged here, or too old: go, atuin, starship, fzf, just, lazygit,
-# ast-grep, golangci-lint, supabase, awscli, mws, hush, qrun -- dot installs
-# those from pinned releases (LINUX_RELEASES in
+# ast-grep, golangci-lint, supabase, awscli, mws, hush, qrun, understudy -- dot
+# installs those from pinned releases (LINUX_RELEASES in
 # dot/lib/components/linux_releases.sh).
 # Debian renames: fd-find installs `fdfind` and bat installs `batcat`; dot
 # links ~/.local/bin/fd and ~/.local/bin/bat to them.
@@ -20,6 +20,9 @@ git
 imagemagick
 jq
 libimage-exiftool-perl
+libjxl-tools
+pandoc
+poppler-utils
 protobuf-compiler
 pspg
 ripgrep

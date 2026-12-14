@@ -29,6 +29,7 @@ LINUX_RELEASES=(
     "mws|0.10.0|amd64:arm64|https://github.com/sustinbebustin/mws/releases/download/v{v}/mws_{v}_linux_{a}.tar.gz|https://github.com/sustinbebustin/mws/releases/download/v{v}/checksums.txt|mws"
     "hush|0.2.1|x64:arm64|https://github.com/sustinbebustin/hush/releases/download/v{v}/hush-linux-{a}|https://github.com/sustinbebustin/hush/releases/download/v{v}/SHA256SUMS|hush"
     "qrun|0.1.0|amd64:arm64|https://github.com/sustinbebustin/qrun/releases/download/v{v}/qrun_{v}_linux_{a}.tar.gz|https://github.com/sustinbebustin/qrun/releases/download/v{v}/checksums.txt|qrun"
+    "understudy|0.2.0|amd64:arm64|https://github.com/sustinbebustin/understudy/releases/download/v{v}/understudy_{v}_linux_{a}.tar.gz|https://github.com/sustinbebustin/understudy/releases/download/v{v}/checksums.txt|understudy"
 )
 
 component_linux_releases_install() {
