@@ -266,16 +266,18 @@ export LESS_TERMCAP_so=$'\e[1;38;2;248;248;242;48;2;69;65;88m'
 export LESS_TERMCAP_ue=$'\e[0m'
 export LESS_TERMCAP_us=$'\e[1;38;2;138;255;128m'
 
-# ===== Plugins (via homebrew) =====
+# ===== Plugins (Homebrew on macOS, apt on Linux) =====
 # Source these lazily inside the deferred-compinit handler so they don't
-# block the first prompt render (they cost ~90 ms together).
+# block the first prompt render (they cost ~90 ms together). apt installs
+# them under /usr/share; Homebrew under its prefix.
 _zsh_brew_plugins_to_load=()
-if [ -n "$HOMEBREW_PREFIX" ]; then
-  [ -f "$HOMEBREW_PREFIX/share/zsh-autosuggestions/zsh-autosuggestions.zsh" ] && \
-    _zsh_brew_plugins_to_load+=("$HOMEBREW_PREFIX/share/zsh-autosuggestions/zsh-autosuggestions.zsh")
-  [ -f "$HOMEBREW_PREFIX/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh" ] && \
-    _zsh_brew_plugins_to_load+=("$HOMEBREW_PREFIX/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh")
-fi
+_zsh_plugin_root="${HOMEBREW_PREFIX:+$HOMEBREW_PREFIX/share}"
+_zsh_plugin_root="${_zsh_plugin_root:-/usr/share}"
+[ -f "$_zsh_plugin_root/zsh-autosuggestions/zsh-autosuggestions.zsh" ] && \
+  _zsh_brew_plugins_to_load+=("$_zsh_plugin_root/zsh-autosuggestions/zsh-autosuggestions.zsh")
+[ -f "$_zsh_plugin_root/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh" ] && \
+  _zsh_brew_plugins_to_load+=("$_zsh_plugin_root/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh")
+unset _zsh_plugin_root
 
 # ===== Syntax highlighting (Dracula Pro) =====
 # Declared up front so the deferred plugin source picks them up as soon as

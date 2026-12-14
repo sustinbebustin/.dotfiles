@@ -18,11 +18,12 @@ export XDG_CONFIG_HOME="$HOME/.config"
 export XDG_DATA_HOME="$HOME/.local/share"
 export XDG_CACHE_HOME="$HOME/.cache"
 
-# Initialize Homebrew/Linuxbrew (platform-aware).
+# Initialize Homebrew (macOS only). Linux gets its tools from apt and
+# ~/.local/bin (dot's pinned releases); a leftover Linuxbrew stays off PATH.
 # `brew shellenv` forks a process every shell (~20 ms on Mac). Cache the
 # output and source the cached file; refresh when brew is upgraded.
 _brew_bin=""
-for _candidate in /opt/homebrew/bin/brew /usr/local/bin/brew /home/linuxbrew/.linuxbrew/bin/brew; do
+for _candidate in /opt/homebrew/bin/brew /usr/local/bin/brew; do
     [ -x "$_candidate" ] && { _brew_bin="$_candidate"; break; }
 done
 if [ -n "$_brew_bin" ]; then
