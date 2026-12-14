@@ -44,3 +44,30 @@ teardown() {
     PATH="${apt_bin}:${PATH}" __link_debian_renames
     PATH="${apt_bin}:${PATH}" __debian_renames_linked
 }
+
+@test "update asks first, and declining skips the package update" {
+    __require_package_manager() { :; }
+    __update_brewfile_packages() { echo UPDATED; }
+    component_packages_install() { echo UPDATED; }
+    __confirm() { echo "ASKED: $1"; return 1; }
+    local manager
+    for manager in brew apt; do
+        DOT_PACKAGE_MANAGER="$manager"
+        unset DOT_PACKAGE_UPDATE_ANSWER
+        run component_packages_update
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"ASKED: "* ]]
+        [[ "$output" != *UPDATED* ]]
+    done
+    __confirm() { return 0; }
+    unset DOT_PACKAGE_UPDATE_ANSWER
+    run component_packages_update
+    [[ "$output" == *UPDATED* ]]
+}
+
+@test "the update question is asked once per run" {
+    __confirm() { echo asked >> "${DOT_TEST_TMP}/asked"; return 1; }
+    assert_fails __package_update_confirmed
+    assert_fails __package_update_confirmed
+    [ "$(wc -l < "${DOT_TEST_TMP}/asked")" -eq 1 ]
+}

@@ -100,6 +100,51 @@ teardown() {
     [ -d "${LINUX_RELEASES_OPT_DIR}/tool-0.9.0" ]
 }
 
+@test "update follows a no to the package question, and keeps ~/.local/bin on PATH" {
+    printf '#!/bin/sh\n' > "${SERVE}/tool"
+    LINUX_RELEASES=("tool|1.0.0|x86_64:aarch64|file://${SERVE}/tool|-|tool")
+    DOT_PACKAGE_UPDATE_ANSWER=no
+    PATH="/usr/bin:/bin"
+    component_linux_releases_update
+    [ ! -e "${LINUX_RELEASES_BIN_DIR}/tool" ]
+    [[ ":$PATH:" == *":${LINUX_RELEASES_BIN_DIR}:"* ]]
+}
+
+@test "after a no, update prints one skip line even when nothing is pending" {
+    __install_current_tool
+    DOT_PACKAGE_UPDATE_ANSWER=no
+    run component_linux_releases_update
+    [ "$status" -eq 0 ]
+    [ "${#lines[@]}" -eq 1 ]
+    [[ "$output" == *"Skipped the Linux releases update"* ]]
+}
+
+@test "update asks nothing, and prints one line, when every release is current" {
+    __install_current_tool
+    __confirm() { echo ASKED; return 1; }
+    run component_linux_releases_update
+    [ "$status" -eq 0 ]
+    [ "${#lines[@]}" -eq 1 ]
+    [[ "$output" != *ASKED* ]]
+}
+
+__install_current_tool() {
+    mkdir -p "${LINUX_RELEASES_OPT_DIR}/tool-1.0.0"
+    printf '#!/bin/sh\n' > "${LINUX_RELEASES_OPT_DIR}/tool-1.0.0/tool"
+    ln -s "${LINUX_RELEASES_OPT_DIR}/tool-1.0.0/tool" "${LINUX_RELEASES_BIN_DIR}/tool"
+    LINUX_RELEASES=("tool|1.0.0|x86_64:aarch64|file://${SERVE}/tool|-|tool")
+}
+
+@test "update asks when a release is pending and nothing has asked yet" {
+    printf '#!/bin/sh\n' > "${SERVE}/tool"
+    LINUX_RELEASES=("tool|1.0.0|x86_64:aarch64|file://${SERVE}/tool|-|tool")
+    __confirm() { echo ASKED; return 1; }
+    run component_linux_releases_update
+    [[ "$output" == *ASKED* ]]
+    [[ "$output" == *"tool 1.0.0"* ]]
+    [ ! -e "${LINUX_RELEASES_BIN_DIR}/tool" ]
+}
+
 @test "a binary counts as ours however PATH spells ~/.local/bin, and not from elsewhere" {
     mkdir -p "${HOME}/.local/share" "${DOT_TEST_TMP}/other"
     printf '#!/bin/sh\n' > "${LINUX_RELEASES_BIN_DIR}/tool"

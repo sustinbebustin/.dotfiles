@@ -34,18 +34,50 @@ LINUX_RELEASES=(
 
 component_linux_releases_install() {
     mkdir -p "$LINUX_RELEASES_OPT_DIR" "$LINUX_RELEASES_BIN_DIR"
-    # Later components in this run (hooks needs go) look here before a new
-    # shell picks up ~/.local/bin from .zshenv.
-    case ":$PATH:" in
-        *":${LINUX_RELEASES_BIN_DIR}:"*) ;;
-        *) export PATH="${LINUX_RELEASES_BIN_DIR}:${PATH}" ;;
-    esac
+    __linux_releases_on_path
 
     local row status=0
     for row in "${LINUX_RELEASES[@]}"; do
         __install_linux_release "$row" || status=1
     done
     return "$status"
+}
+
+# Follows the package update question (see __package_update_confirmed), but
+# asks it only when a pinned version is not installed.
+component_linux_releases_update() {
+    __linux_releases_on_path
+    local pending
+    pending="$(__pending_linux_releases)"
+    if [[ "$DOT_PACKAGE_UPDATE_ANSWER" == "no" ]] || { [[ -n "$pending" ]] && ! __package_update_confirmed; }; then
+        __print_info "Skipped the Linux releases update${pending:+ (pending: ${pending})}"
+        return 0
+    fi
+    if [[ -z "$pending" ]]; then
+        __print_success "All ${#LINUX_RELEASES[@]} Linux releases are at their pinned versions"
+        return 0
+    fi
+    component_linux_releases_install
+}
+
+# Later components in this run (hooks needs go) look in ~/.local/bin before a
+# new shell picks it up from .zshenv.
+__linux_releases_on_path() {
+    case ":$PATH:" in
+        *":${LINUX_RELEASES_BIN_DIR}:"*) ;;
+        *) export PATH="${LINUX_RELEASES_BIN_DIR}:${PATH}" ;;
+    esac
+}
+
+# Print the "<name> <version>" of each release not installed at its pinned
+# version, comma-separated.
+__pending_linux_releases() {
+    local row pending=""
+    for row in "${LINUX_RELEASES[@]}"; do
+        __parse_linux_release "$row" || continue
+        __linux_release_is_current || pending="${pending:+${pending}, }${LR_NAME} ${LR_VERSION}"
+    done
+    printf '%s\n' "$pending"
 }
 
 component_linux_releases_check() {

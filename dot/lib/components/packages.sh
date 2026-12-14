@@ -27,8 +27,13 @@ component_packages_install() {
     fi
 }
 
+# Asks first: the update is slow, and apt needs sudo.
 component_packages_update() {
     __require_package_manager || return 1
+    if ! __package_update_confirmed; then
+        __print_info "Skipped the package update"
+        return 0
+    fi
     if [[ "$DOT_PACKAGE_MANAGER" == "brew" ]]; then
         __update_brewfile_packages
         return

@@ -5,6 +5,25 @@
 # Packages that failed during this run, as "<type>:<name>"; see __save_failed_packages.
 DOT_FAILED_PACKAGES=()
 
+# `dot update` asks once whether to update packages; the packages and
+# linux_releases steps both follow the answer ("yes" or "no").
+DOT_PACKAGE_UPDATE_ANSWER=""
+
+# Succeed when this run may update packages, asking the first time it's needed.
+# Headless runs take the default (yes).
+__package_update_confirmed() {
+    if [[ -z "${DOT_PACKAGE_UPDATE_ANSWER:-}" ]]; then
+        local what="Homebrew packages"
+        [[ "$DOT_PACKAGE_MANAGER" == "apt" ]] && what="apt packages and Linux releases"
+        if __confirm "Update ${what}?" "y"; then
+            DOT_PACKAGE_UPDATE_ANSWER=yes
+        else
+            DOT_PACKAGE_UPDATE_ANSWER=no
+        fi
+    fi
+    [[ "$DOT_PACKAGE_UPDATE_ANSWER" == "yes" ]]
+}
+
 # Print the package types this machine installs, one per line.
 __package_types() {
     case "$DOT_PACKAGE_MANAGER" in
