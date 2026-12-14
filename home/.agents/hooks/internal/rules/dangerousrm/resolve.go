@@ -125,7 +125,7 @@ func (s *scope) collectCmd(cmd syntax.Command, end uint) {
 			})
 			return
 		}
-		s.poison(callRebinds(x), off(x.Pos()), end)
+		s.poison(s.rebindsOf(x), off(x.Pos()), end)
 	case *syntax.DeclClause:
 		s.bindDecl(x, end)
 	case *syntax.BinaryCmd:
@@ -397,6 +397,56 @@ func callRebinds(c *syntax.CallExpr) rebinds {
 			}
 		}
 	}
+	return r
+}
+
+// rebindsOf is callRebinds as s.assume sees it: under assumeSourcedLater a
+// script a call loads binds every variable the command reads, but leaves the
+// directory alone.
+func (s *scope) rebindsOf(c *syntax.CallExpr) rebinds {
+	if s.assume == assumeSourcedLater && loadsScript(c) {
+		return s.sourceRebinds
+	}
+	return callRebinds(c)
+}
+
+// loadsScript reports a call to source or `.`, directly or behind a wrapper.
+func loadsScript(c *syntax.CallExpr) bool {
+	name, _ := shellast.Invocation(c.Args, shellast.WordLit)
+	cmd := shellast.CommandName(name)
+	return cmd == "source" || cmd == "."
+}
+
+// loadsScriptInLoop reports a source or `.` inside a loop, which runs again
+// before the next pass's rm: no reordering puts the rm ahead of it.
+func loadsScriptInLoop(file *syntax.File) bool {
+	var loops, loads []span
+	syntax.Walk(file, func(n syntax.Node) bool {
+		switch x := n.(type) {
+		case *syntax.ForClause, *syntax.WhileClause:
+			loops = append(loops, span{off(x.Pos()), off(x.End())})
+		case *syntax.CallExpr:
+			if loadsScript(x) {
+				loads = append(loads, span{off(x.Pos()), off(x.End())})
+			}
+		}
+		return true
+	})
+	return slices.ContainsFunc(loads, func(l span) bool {
+		return slices.ContainsFunc(loops, func(loop span) bool { return loop.contains(l.from) })
+	})
+}
+
+// readNames returns every variable file expands anywhere: what a script it
+// loads may bind to steer the rm.
+func readNames(file *syntax.File) rebinds {
+	var r rebinds
+	syntax.Walk(file, func(n syntax.Node) bool {
+		if pe, ok := n.(*syntax.ParamExp); ok && pe.Param != nil {
+			r.add(pe.Param.Value)
+		}
+		return true
+	})
 	return r
 }
 
@@ -964,7 +1014,9 @@ var namerefDecls = map[string]bool{"declare": true, "typeset": true, "local": tr
 //
 // A function, alias or PATH entry from the user's shell profile is not visible
 // here; that gap is accepted, as for cd.
-func findShadows(file *syntax.File) shadows {
+//
+// With sourcedLater, a source or `.` redefines nothing (assumeSourcedLater).
+func findShadows(file *syntax.File, sourcedLater bool) shadows {
 	sh := shadows{names: map[string]uint{}, allFrom: unbounded}
 	bindsLookup := func(r rebinds) bool {
 		return r.all || slices.ContainsFunc(shadowingVars, func(v string) bool { return r.names[v] })
@@ -986,6 +1038,9 @@ func findShadows(file *syntax.File) shadows {
 				sh.redefinesAll(off(x.Pos()))
 			}
 		case *syntax.CallExpr:
+			if sourcedLater && loadsScript(x) {
+				break
+			}
 			name, _ := shellast.Invocation(x.Args, shellast.WordLit)
 			if shadowingCmds[shellast.CommandName(name)] || bindsLookup(callRebinds(x)) {
 				sh.redefinesAll(off(x.Pos()))

@@ -95,6 +95,10 @@ const (
 	reasonUnquotedTemp = "Blocked: this recursive rm names a `mktemp -d` directory through an unquoted variable. " +
 		"Unquoted, the shell splits the path into words, so a TMPDIR with spaces in it would delete other " +
 		"paths. Nothing was deleted. Quote it -- `rm -rf \"$d\"` -- and the rm runs without a prompt."
+	reasonSourceFirst = "Blocked: this recursive rm runs after `source` or `.` loads a script, which can change " +
+		"directory or redefine cd, so the guard cannot tell what the rm removes. Nothing was deleted. Run the " +
+		"rm before loading the script, keeping any cd ahead of it (`cd dir && rm -rf x && . ./env.sh && ...`), " +
+		"and it runs without a prompt."
 )
 
 // assumption is a what-if the rewrite hints in Check rescan a command under.
@@ -110,6 +114,10 @@ const (
 	// assumeTempQuoted treats an unquoted variable holding a fresh `mktemp -d`
 	// directory as if it were quoted.
 	assumeTempQuoted
+	// assumeSourcedLater treats every `source` and `.` as if it ran after the
+	// rm: it neither changes directory nor redefines a command, though it
+	// still rebinds every variable the command reads (see sourceRebinds).
+	assumeSourcedLater
 )
 
 // Check decides whether a recursive rm in req needs approval. The whole tree is
@@ -117,8 +125,8 @@ const (
 // && / || chains is still caught.
 //
 // A command whose removals would all be exempt if every && chain in it ran to
-// the end, or if its unquoted `mktemp -d` variables were quoted, is denied
-// instead, with a rewrite hint: the target really is unsafe as written, but
+// the end, if its unquoted `mktemp -d` variables were quoted, or if the
+// scripts it sources ran after the rm, is denied instead, with a rewrite hint: the target really is unsafe as written, but
 // the fix is mechanical, and a denial lets the agent make it without waiting
 // on a human.
 func Check(req *hook.Request) hook.Verdict {
@@ -143,6 +151,7 @@ func Check(req *hook.Request) hook.Verdict {
 	}{
 		{assumeChainsRun, reasonChainVar},
 		{assumeTempQuoted, reasonUnquotedTemp},
+		{assumeSourcedLater, reasonSourceFirst},
 	}
 	for _, h := range hints {
 		if _, stillHit := shellast.FirstCall(file, scan(req, file, h.assume).checkRm); !stillHit {
@@ -179,6 +188,9 @@ type scope struct {
 	// repeats marks a command that calls zsh's repeat, past which no cd can
 	// be placed (see runsRepeat).
 	repeats bool
+	// sourceRebinds is what a loaded script binds under assumeSourcedLater:
+	// every variable the command reads (see rebindsOf).
+	sourceRebinds rebinds
 	// assume is the rewrite-hint what-if this scan runs under (see Check).
 	assume  assumption
 	created []createdPath
@@ -214,9 +226,16 @@ func scan(req *hook.Request, file *syntax.File, assume assumption) *scope {
 			s.home = filepath.Clean(home)
 		}
 	}
+	if assume == assumeSourcedLater {
+		if loadsScriptInLoop(file) {
+			// No rewrite can help: rescan as written, so no hint is given.
+			s.assume = assumeNothing
+		}
+		s.sourceRebinds = readNames(file)
+	}
 	everywhere := assignedIn(file)
 	s.ifsChanged = everywhere.all || everywhere.names["IFS"]
-	s.shadows = findShadows(file)
+	s.shadows = findShadows(file, s.assume == assumeSourcedLater)
 	if req.Origin != hook.Direct {
 		// The parent shell's functions, aliases and PATH are not visible here.
 		s.shadows.redefinesAll(0)

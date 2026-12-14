@@ -1116,6 +1116,7 @@ func TestAllowedRoots(t *testing.T) {
 		cwd      string
 		cmd      string
 		decision string
+		reason   string
 	}{
 		{
 			name:     "absolute target below the root is exempt",
@@ -1673,10 +1674,44 @@ func TestAllowedRoots(t *testing.T) {
 			cmd:      "cd /tmp/x && alias g='cd /home/tester'\ng && rm -rf proj",
 			decision: "ask",
 		},
+		// A source before the rm makes the directory unknown; when moving the
+		// rm ahead of it would make the rm exempt, the denial says so.
 		{
-			name:     "a source before the rm makes the directory unknown",
+			name:     "a source before the rm is denied with the rewrite",
 			cwd:      "/elsewhere",
 			cmd:      `cd /home/tester/dev/app/wt && . ./env.sh && rm -rf build`,
+			decision: "deny",
+			reason:   reasonSourceFirst,
+		},
+		{
+			name:     "two sources before the rm are denied with the rewrite",
+			cwd:      "/elsewhere",
+			cmd:      `cd /home/tester/dev/app/wt && source ./globs.sh && . ./env.sh && rm -rf .scratch/pw-gate && make`,
+			decision: "deny",
+			reason:   reasonSourceFirst,
+		},
+		{
+			name:     "a target through a variable the script may set gets no rewrite",
+			cwd:      "/elsewhere",
+			cmd:      `S=/home/tester/dev/app/wt; cd "$S" && . ./env.sh && rm -rf "$S/out"`,
+			decision: "ask",
+		},
+		{
+			name:     "a target the rewrite would not exempt gets no rewrite",
+			cwd:      "/elsewhere",
+			cmd:      `cd /home/tester && . ./env.sh && rm -rf Documents`,
+			decision: "ask",
+		},
+		{
+			name:     "eval before the rm gets no rewrite",
+			cwd:      "/elsewhere",
+			cmd:      `cd /home/tester/dev/app/wt && eval "$X" && rm -rf build`,
+			decision: "ask",
+		},
+		{
+			name:     "a source in a loop around the rm gets no rewrite",
+			cwd:      "/elsewhere",
+			cmd:      `cd /home/tester/dev/app/wt && for i in 1 2; do rm -rf build; . ./env.sh; done`,
 			decision: "ask",
 		},
 		{
@@ -1736,6 +1771,9 @@ func TestAllowedRoots(t *testing.T) {
 			got := evaluateIn(tc.cwd, tc.cmd)
 			if name := got.Decision.String(); name != tc.decision {
 				t.Fatalf("decision = %q, want %q (reason: %s)", name, tc.decision, got.Reason)
+			}
+			if tc.reason != "" && got.Reason != tc.reason {
+				t.Fatalf("reason = %q, want %q", got.Reason, tc.reason)
 			}
 		})
 	}
