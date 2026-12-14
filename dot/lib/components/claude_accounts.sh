@@ -154,12 +154,13 @@ __merge_claude_history() {
 # Idempotent; rerunning also re-merges if Claude ever replaces a link with a
 # real file.
 __link_claude_shared_state() {
-    local dir="$1" entry rel kind canonical work aside
+    local dir="$1" entry rel kind canonical link_target work aside
     for entry in "${CLAUDE_SHARED_STATE[@]}"; do
         rel="${entry%%:*}"
         kind="${entry##*:}"
         canonical="${CLAUDE_HOME_DIR}/${rel}"
         work="${dir}/${rel}"
+        link_target="$(__relative_path "$canonical" "$(dirname "$work")")"
 
         if [[ "$kind" == "dir" ]]; then
             mkdir -p "$canonical"
@@ -169,8 +170,11 @@ __link_claude_shared_state() {
         fi
 
         if [[ -L "$work" ]]; then
-            if [[ "$(readlink "$work")" != "$canonical" ]]; then
+            if ! __links_to "$canonical" "$work"; then
                 __print_warning "$(__tilde "$work") is a symlink to $(readlink "$work"), not $canonical, so it is left unshared (remove it and rerun '${SCRIPT_NAME} stow' to share it)"
+            elif [[ "$(readlink "$work")" != "$link_target" ]]; then
+                # An absolute link from an older dot.
+                ln -snf "$link_target" "$work"
             fi
             continue
         fi
@@ -184,7 +188,7 @@ __link_claude_shared_state() {
             aside="${work}.merging-$(date +%Y%m%d_%H%M%S)"
             mv "$work" "$aside"
         fi
-        ln -s "$canonical" "$work"
+        ln -s "$link_target" "$work"
 
         if [[ -n "$aside" ]]; then
             if [[ "$kind" == "dir" ]]; then

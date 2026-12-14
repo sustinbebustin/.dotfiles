@@ -38,12 +38,38 @@ __link_tree() {
         return 1
     fi
     rm -rf "$dst"
-    ln -snf "$src" "$dst"
+    ln -snf "$(__relative_path "$src" "$(dirname "$dst")")" "$dst"
 }
 
-# True when $2 is a symlink to $1.
+# True when $2 is a symlink to absolute path $1, by its relative path (what dot
+# and stow write) or by $1 itself (what an older dot wrote).
 __links_to() {
-    [[ -L "$2" && "$(readlink "$2")" == "$1" ]]
+    local actual
+    [[ -L "$2" ]] || return 1
+    actual="$(readlink "$2")"
+    [[ "$actual" == "$1" || "$actual" == "$(__relative_path "$1" "$(dirname "$2")")" ]]
+}
+
+# Print absolute path $1 relative to absolute dir $2, lexically (no symlinks
+# resolved). Links into the repo are written this way, as stow writes its own:
+# stow 2.3 (Ubuntu 24.04's) prints "BUG in find_stowed_path?" for every
+# absolute link it meets in a target dir.
+__relative_path() {
+    local target="$1" base="$2" up=""
+    while [[ "$target" != "$base" && "$target" != "$base/"* ]]; do
+        base="${base%/*}"
+        up="../${up}"
+        if [[ -z "$base" ]]; then
+            printf '%s\n' "${up}${target#/}"
+            return
+        fi
+    done
+    if [[ "$target" == "$base" ]]; then
+        up="${up%/}"
+        printf '%s\n' "${up:-.}"
+    else
+        printf '%s\n' "${up}${target#"$base"/}"
+    fi
 }
 
 # Delete broken symlinks under $1 that point into the dotfiles dir (orphans
