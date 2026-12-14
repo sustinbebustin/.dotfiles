@@ -147,6 +147,8 @@ cache_tokens() {
   } > "$file.tmp" 2>/dev/null && mv -f "$file.tmp" "$file" 2>/dev/null
 
   # One file per session accumulates forever otherwise; keep the 50 newest.
+  # Names are session UUIDs, and find has no portable mtime sort.
+  # shellcheck disable=SC2012
   ls -1t "$dir"/*.stat 2>/dev/null | tail -n +51 | xargs -r rm -f 2>/dev/null
 
   return 0
