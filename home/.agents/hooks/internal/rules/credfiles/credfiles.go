@@ -27,9 +27,9 @@
 // The accepted cost: a real secret saved there under a vocabulary name
 // (fixtures/credentials.json) is not caught by its name.
 //
-// For Bash, an operand that names a file only to keep it out of a
-// search -- an rg exclusion glob, a negated find name test -- is skipped, and
-// so is a sed script that is a single s command; see unreadOperands. Any other
+// For Bash, an operand that names a file only to keep it out of a search -- an
+// rg exclusion glob, a negated find name test -- is skipped, and so is a sed
+// script made only of s commands; see unreadOperands. Any other
 // sed script is classified piece by piece, since it can open a file it names
 // (`1r .env`, `s/x/cat .env/e`). The cost is accepted: a sed address that
 // mentions an env-like word (`sed -n '/process.env.X/p'`) is denied too.
@@ -773,8 +773,8 @@ func isAnchoredRegex(w *syntax.Word) bool {
 //     .env'` would otherwise name a file called "cat .env");
 //   - an exclusion glob given to rg (`-g '!.env'`) or a negated find name test
 //     (`-not -name .env`), which keep the file out of what the tool reads;
-//   - a sed script that is one plain s command (`s/x/process.env.X/g`), which
-//     edits the pattern space and opens no file (see sedScripts);
+//   - a sed script made only of plain s commands (`s/x/process.env.X/g`),
+//     which edits the pattern space and opens no file (see sedScripts);
 //   - the pattern rg searches for (see rgPatterns), and the query expression
 //     of jq, gh and aws (see jqFilter, ghExpression, awsQuery), which are
 //     programs in their own languages;
@@ -878,7 +878,7 @@ type sedScript struct {
 }
 
 // sedScripts finds the scripts of a sed call with arguments args. A script
-// word that is one plain s command (see isPlainSubstitution) goes into skip:
+// word made only of plain s commands (see isPlainSubstitution) goes into skip:
 // it is the program, not a file, so `process.env.X` inside it names nothing.
 // Every other script is returned as a program to classify piece by piece.
 //
@@ -981,18 +981,39 @@ func sedShortCluster(tok string) (flag byte, value string, ok bool) {
 // (execute) or anything else.
 const sedSafeFlags = "gpiImM0123456789"
 
-// isPlainSubstitution reports whether script is exactly one s command whose
-// flags are all sedSafeFlags. Such a command reads and writes only the pattern
-// space; a second command, an address, or a w or e flag could reach a file.
-// The delimiter scan matches GNU sed's: a backslash escapes the next byte, and
-// nothing else (not even a bracket expression) hides a delimiter.
+// isPlainSubstitution reports whether script is nothing but s commands whose
+// flags are all sedSafeFlags, one or more, separated by `;` or a newline with
+// blanks around them. Such commands read and write only the pattern space;
+// any other command, an address, or a w or e flag could reach a file.
 func isPlainSubstitution(script string) bool {
+	rest := script
+	for {
+		end, ok := plainSubstitutionEnd(strings.TrimLeft(rest, " \t"))
+		if !ok {
+			return false
+		}
+		rest = strings.TrimLeft(strings.TrimLeft(rest, " \t")[end:], " \t")
+		if rest == "" {
+			return true
+		}
+		if rest[0] != ';' && rest[0] != '\n' {
+			return false
+		}
+		rest = rest[1:]
+	}
+}
+
+// plainSubstitutionEnd reads one s command at the start of script and returns
+// the offset just past its flags, all of which must be sedSafeFlags. The
+// delimiter scan matches GNU sed's: a backslash escapes the next byte, and
+// nothing else (not even a bracket expression) hides a delimiter.
+func plainSubstitutionEnd(script string) (int, bool) {
 	if len(script) < 4 || script[0] != 's' {
-		return false
+		return 0, false
 	}
 	delim := script[1]
 	if delim == '\\' || delim == '\n' {
-		return false
+		return 0, false
 	}
 	seen := 0
 	k := 2
@@ -1001,20 +1022,18 @@ func isPlainSubstitution(script string) bool {
 		case '\\':
 			k++
 		case '\n':
-			return false
+			return 0, false
 		case delim:
 			seen++
 		}
 	}
 	if seen < 2 {
-		return false
+		return 0, false
 	}
-	for _, c := range []byte(script[k:]) {
-		if strings.IndexByte(sedSafeFlags, c) < 0 {
-			return false
-		}
+	for k < len(script) && strings.IndexByte(sedSafeFlags, script[k]) >= 0 {
+		k++
 	}
-	return true
+	return k, true
 }
 
 // rgGlobFlags are rg's flags whose value is a glob; a value with one leading

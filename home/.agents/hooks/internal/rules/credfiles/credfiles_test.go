@@ -290,7 +290,7 @@ func TestCheckBash(t *testing.T) {
 		{name: "ls of a secret is denied", cmd: `ls .env | xargs cat`, decision: "deny"},
 
 		// a sed substitution script is a program, not a path, unless it can
-		// reach a file itself (w, e) or is more than one s command
+		// reach a file itself (w, e) or holds a command other than s
 		{name: "sed substitution mentioning process.env is allowed", cmd: `sed -i 's/await page.keyboard.press("Tab");/await page.keyboard.press("Tab"); await page.waitForTimeout(Number(process.env.TAB_WAIT ?? 0));/' trap-probe.cjs`, decision: "allow"},
 		{name: "sed -e substitution is allowed", cmd: `sed -n -e 's/a/process.env.A/gp' f.js`, decision: "allow"},
 		{name: "sed other delimiter and flags is allowed", cmd: `sed -E 's#x#.env.local#2I' f`, decision: "allow"},
@@ -312,6 +312,11 @@ func TestCheckBash(t *testing.T) {
 		{name: "sed -f script file is denied", cmd: `sed -f .env.sed f`, decision: "deny"},
 		{name: "sed unknown flag skips nothing", cmd: `sed --frobnicate 's/a/.env.x/' f`, decision: "deny"},
 		{name: "sed script with an expansion is classified", cmd: `sed "s/a/$X/" .env.x`, decision: "deny"},
+		{name: "sed sequence of s commands is allowed", cmd: `sed -e 's#a#b#; s#{ n: 1 }#{ n: Number(process.env.FC_RUNS ?? 1) }#' x.ts`, decision: "allow"},
+		{name: "sed s commands on separate lines are allowed", cmd: "sed 's/a/.env.x/g\ns/b/c/' f", decision: "allow"},
+		{name: "sed sequence ending in a w flag is denied", cmd: `sed 's/a/b/;s/c/d/w .env' f`, decision: "deny"},
+		{name: "sed sequence ending in an e flag is denied", cmd: `sed 's/a/b/g; s/c/cat .env/e' f`, decision: "deny"},
+		{name: "sed sequence with an address is denied", cmd: `sed 's/a/b/; 1r .env' f`, decision: "deny"},
 
 		// a query expression is a program for jq, gh or aws, not a path
 		{name: "jq filter with a .key field", cmd: `jq -c '.cases | to_entries[] | [.key, .value.name]' cases.json`, decision: "allow"},
