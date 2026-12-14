@@ -95,26 +95,6 @@
         "Dropped agents/openai.yaml: Codex UI metadata, unused by Claude Code."
       ]
     },
-    "create-formal-verification-skill": {
-      "author": "cursor",
-      "source": {
-        "repo": "cursor/plugins",
-        "ref": "main",
-        "path": "pstack/skills/create-formal-verification-skill"
-      },
-      "localPath": "engineering/create-formal-verification-skill",
-      "sync": {
-        "commit": "519d36aa98955bf680db01bcde5fdfba686dc901",
-        "tree": "091f2a26d46f7bed511d0532a1329532a45899e0",
-        "at": "2026-10-27"
-      },
-      "status": {
-        "state": "tracked"
-      },
-      "localChanges": [
-        "Mapped Cursor names to Claude Code per pstack docs/harness/claude-code.md: dropped 'pstack' from the /statechart reference; statechart is a standalone skill here."
-      ]
-    },
     "create-verification-skill": {
       "author": "cursor",
       "source": {
@@ -322,27 +302,6 @@
         "Added a CLAUDE_CONFIG_DIR passthrough (pane split --env) before agent start: we run several Claude accounts via CLAUDE_CONFIG_DIR, and Herdr panes inherit the server's env, so a started Claude agent otherwise falls back to the default account instead of the caller's (user decision)."
       ]
     },
-    "how": {
-      "author": "cursor",
-      "source": {
-        "repo": "cursor/plugins",
-        "ref": "main",
-        "path": "pstack/skills/how"
-      },
-      "localPath": "engineering/how",
-      "sync": {
-        "commit": "35a90942a7f02e1ebbc2443643179815f2147954",
-        "tree": "9c370cd686f570877a24997e9ccfba0f49096f00",
-        "at": "2026-11-19"
-      },
-      "status": {
-        "state": "tracked"
-      },
-      "localChanges": [
-        "Replaced the single explainer subagent (Cursor Task params) with a scoutmaster dispatch per rules/codebase-exploration.md: scoutmaster maps the code and the main session writes the explanation from the spans it reports; the make-no-file-edits line moved into the Explain step (user decision).",
-        "Removed disable-model-invocation so the model can invoke it, including from why's pointer to how."
-      ]
-    },
     "impeccable": {
       "author": "pbakaus",
       "source": {
@@ -477,24 +436,6 @@
         "checkout.sh exits when parse_repo fails; upstream runs it in a process substitution, so set -e never fired and the script went on with an empty path."
       ]
     },
-    "maintain-formal-verification-skill": {
-      "author": "cursor",
-      "source": {
-        "repo": "cursor/plugins",
-        "ref": "main",
-        "path": "pstack/skills/maintain-formal-verification-skill"
-      },
-      "localPath": "engineering/maintain-formal-verification-skill",
-      "sync": {
-        "commit": "9e88dad267e8991d26a6debc0db0d943d437104b",
-        "tree": "0b843c90b8b04a639dbd86fec9795610374715f2",
-        "at": "2026-10-26"
-      },
-      "status": {
-        "state": "tracked"
-      },
-      "localChanges": []
-    },
     "maintain-verification-skill": {
       "author": "cursor",
       "source": {
@@ -594,26 +535,6 @@
         "Pointer to principle-boundary-discipline says to call the Skill tool for it by its installed name; upstream dropped the pointer, but the two principles are used together here.",
         "Removed disable-model-invocation so typescript-best-practices and the other principle skill can invoke it with the Skill tool; skillOverrides lists it \"name-only\" in settings so its description stays out of the skill listing.",
         "Kept the illegal-states, constructions, don't-lie, exhaustive-matching and strengthen-only-where-partial bullets, plus the fuller brand/parse/derive wording, which upstream deleted or condensed while its description still promises them; they are core to how we type (user decision)."
-      ]
-    },
-    "prototype": {
-      "author": "mattpocock",
-      "source": {
-        "repo": "mattpocock/skills",
-        "ref": "main",
-        "path": "skills/engineering/prototype"
-      },
-      "localPath": "engineering/prototype",
-      "sync": {
-        "commit": "c55ee46073ed923f86ce59a5eb3b6d895095d1b7",
-        "tree": "e41d92e171f074a2b6887d8f6faca4a15c83d1ca",
-        "at": "2026-09-21"
-      },
-      "status": {
-        "state": "tracked"
-      },
-      "localChanges": [
-        "Dropped agents/openai.yaml: Codex UI metadata, unused by Claude Code."
       ]
     },
     "prune-tests": {
@@ -773,7 +694,7 @@
       "sync": {
         "commit": "ca7c8088db69e315a8b2deea43820270457f8f3c",
         "tree": "362200ac2fb3c17b765049444e88de73767e6d08",
-        "at": "2026-10-07"
+        "at": "2026-12-14"
       },
       "status": {
         "state": "tracked"
@@ -781,27 +702,6 @@
       "localChanges": [
         "Replaced the 'Bash(open ...)' step for HTML files with handing the user the file path: the user doesn't want files auto-opened, and 'open' is macOS-only on this Linux host.",
         "Dropped agents/openai.yaml: Codex-only invocation policy; we only run this skill under Claude Code."
-      ]
-    },
-    "statechart": {
-      "author": "cursor",
-      "source": {
-        "repo": "cursor/plugins",
-        "ref": "main",
-        "path": "pstack/skills/statechart"
-      },
-      "localPath": "engineering/statechart",
-      "sync": {
-        "commit": "35a90942a7f02e1ebbc2443643179815f2147954",
-        "tree": "e7f097e74b3297b2fbb2707be7d8e336e0df8b7c",
-        "at": "2026-11-19"
-      },
-      "status": {
-        "state": "tracked"
-      },
-      "localChanges": [
-        "Rewrote the Pele/Mermaid install in scripts/test/render.test.ts from npm install --prefix to pnpm add --dir: npm and npx are not installed here.",
-        "Removed disable-model-invocation (settings.json skillOverrides sets it name-only instead): create-formal-verification-skill and the verify skills it generates tell the agent to run /statechart, so the model must be able to invoke it."
       ]
     },
     "tdd": {
@@ -823,26 +723,6 @@
       "localChanges": [
         "Dropped agents/openai.yaml: Codex UI metadata, unused by Claude Code.",
         "Glossary files are always GLOSSARY.md; a project domain doc config (typically docs/agents/domain.md) may only add a provisional tier, read alongside, matching domain-modeling's two-tier support. CONTEXT.md overrides dropped (user decision)."
-      ]
-    },
-    "teach": {
-      "author": "mattpocock",
-      "source": {
-        "repo": "mattpocock/skills",
-        "ref": "main",
-        "path": "skills/productivity/teach"
-      },
-      "localPath": "productivity/teach",
-      "sync": {
-        "commit": "49dd158d1076134a641b33efb035946536778336",
-        "tree": "3fd617b610e59acbb99644de1ef37e394ff53cd1",
-        "at": "2026-10-09"
-      },
-      "status": {
-        "state": "tracked"
-      },
-      "localChanges": [
-        "Dropped agents/openai.yaml: Codex UI metadata, unused by Claude Code."
       ]
     },
     "test-audit": {
@@ -996,46 +876,6 @@
         "state": "tracked"
       },
       "localChanges": []
-    },
-    "wayfinder": {
-      "author": "mattpocock",
-      "source": {
-        "repo": "mattpocock/skills",
-        "ref": "main",
-        "path": "skills/engineering/wayfinder"
-      },
-      "localPath": "workflows/wayfinder",
-      "sync": {
-        "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa",
-        "tree": "25da74eadc3e388b2f2a2cc716f3d44b2fb9dfe0",
-        "at": "2026-11-19"
-      },
-      "status": {
-        "state": "tracked"
-      },
-      "localChanges": [
-        "Dropped agents/openai.yaml: Codex UI metadata, unused by Claude Code."
-      ]
-    },
-    "why": {
-      "author": "cursor",
-      "source": {
-        "repo": "cursor/plugins",
-        "ref": "main",
-        "path": "pstack/skills/why"
-      },
-      "localPath": "productivity/why",
-      "sync": {
-        "commit": "35a90942a7f02e1ebbc2443643179815f2147954",
-        "tree": "2608dc2d93794dd7060b826b81b6da0be6bc673c",
-        "at": "2026-11-19"
-      },
-      "status": {
-        "state": "tracked"
-      },
-      "localChanges": [
-        "Removed disable-model-invocation so the model can invoke it, including from how's pointer to why."
-      ]
     },
     "wizard": {
       "author": "mattpocock",
