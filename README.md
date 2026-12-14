@@ -6,10 +6,10 @@ GNU Stow-based dotfiles for macOS and Linux. One stow package, `home/`, mirrors 
 
 ```bash
 git clone --recursive https://github.com/sustinbebustin/dotfiles.git ~/.dotfiles
-~/.dotfiles/dot init
+~/.dotfiles/dot/bin/dot init             # or: init --headless in a container or VM
 ```
 
-`dot init` installs Homebrew packages, symlinks configs, and sets zsh as the default shell. Open a new terminal when it finishes.
+`dot init` installs packages (Homebrew on macOS, apt plus pinned releases on Debian/Ubuntu), symlinks configs, and sets zsh as the default shell. Open a new terminal when it finishes; `.zshenv` puts `dot` on PATH. How `dot` works: [dot/README.md](dot/README.md).
 
 ## How it works
 
@@ -44,9 +44,10 @@ The Go hooks in `home/.agents/hooks/` (`agent-guard-bin` PreToolUse guards, `age
 
 ```
 ~/.dotfiles/
-├── dot                              # CLI (v4.0.0)
+├── dot/                             # CLI (bin/dot, lib/, commands/; see dot/README.md)
 ├── packages/
-│   └── Brewfile                     # Homebrew packages
+│   ├── Brewfile                     # Homebrew packages (macOS)
+│   └── apt                          # apt packages (Debian/Ubuntu)
 ├── home/                            # the stow package -> $HOME
 │   ├── .zshenv
 │   ├── .agents/                     # config shared by Claude Code and Droid
@@ -71,12 +72,12 @@ The Go hooks in `home/.agents/hooks/` (`agent-guard-bin` PreToolUse guards, `age
 ## Commands
 
 ```
-dot init              Full bootstrap (packages, stow, shell)
-dot stow              Re-stow dotfiles
-dot update            Pull, update packages, re-stow
-dot doctor            Health check with remediation hints
-dot package add       Install and track in Brewfile
-dot package remove    Remove from package list
+dot init              Install every component (--headless, --only, --skip, --dry-run)
+dot update            Pull, then update every component
+dot doctor            Check every component, with remediation hints
+dot stow              Rebuild hooks, merge settings, re-link everything
+dot package add       Install and track in the package list
+dot package remove    Remove from the package list
 dot package list      Show packages with install status
 dot claude add        Add a Claude account (~/.claude-<name>, run as <name>)
 dot claude remove     Unlink a Claude account, keeping its login
@@ -84,9 +85,10 @@ dot claude list       Show Claude accounts
 dot retry-failed      Retry failed package installations
 dot link              Symlink dot into ~/.local/bin
 dot edit              Open dotfiles in $EDITOR
-dot gen-ssh-key       Generate ed25519 SSH key
 dot completions       Generate zsh completions
 ```
+
+`dot <command> --help` shows each command's options.
 
 ## Documentation
 

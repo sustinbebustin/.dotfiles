@@ -5,6 +5,7 @@ tap "supabase/tap"
 # Core
 brew "atuin"
 brew "bat"
+brew "bats-core"
 brew "fd"
 brew "fzf"
 brew "gawk"

@@ -17,7 +17,7 @@ Everything under `home/` is symlinked into `$HOME`, so an edit here is **live** 
 
 ## Checks
 
-- `dot`: `shellcheck dot` stays clean, and the script must parse under bash 3.2 (stock macOS).
+- `dot` (`dot/`): `dot/tests/run-tests` (shellcheck + bats) is the gate, and every file must parse under bash 3.2 (stock macOS). A new command or component needs `dot completions` rerun, or the completions test fails.
 - Hooks and the droid generator (`home/.agents/hooks/`): `make check` is the gate. A change to what the guards allow shows up in `make golden`; review that diff.
 
 ## Commits

@@ -12,9 +12,9 @@
 ^README.*
 ^LICENSE.*
 
-# Merged into settings.json by dot's sync_settings() rather than linked.
+# Merged into settings.json by dot's settings component rather than linked.
 ^/settings\.base\.json$
 
-# Claude Code mods. Published by dot's stow_mods() into ~/.claude/mods only;
+# Claude Code mods. Published by dot's mods component into ~/.claude/mods only;
 # every account's settings point there.
 ^/mods$

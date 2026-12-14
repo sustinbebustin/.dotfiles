@@ -8,9 +8,10 @@ GNU Stow-based dotfiles system. `dot` bootstraps everything. A single stow packa
 
 ```
 .dotfiles/
-├── dot                          # bootstrap entry point
+├── dot/                         # the dot CLI (dot/README.md)
 ├── packages/
-│   └── Brewfile                 # Homebrew deps
+│   ├── Brewfile                 # Homebrew deps (macOS)
+│   └── apt                      # apt deps (Debian/Ubuntu)
 ├── home/                        # stow package -> $HOME
 │   ├── .zshenv                  # sets ZDOTDIR, delegates to it
 │   ├── .agents/                 # agent config shared by Claude Code and Droid
@@ -30,9 +31,9 @@ GNU Stow-based dotfiles system. `dot` bootstraps everything. A single stow packa
 
 ## Bootstrap: `dot`
 
-Single script: Homebrew -> brew bundle -> Node toolchain -> CLI tools -> back up conflicting files -> stow `home` -> set zsh default.
+`dot/bin/dot` loads `dot/lib/` and runs one command. `init`, `update` and `doctor` walk one ordered list of components (`DOT_COMPONENT_ORDER` in `dot/lib/component-registry.sh`), each a file in `dot/lib/components/` with install, update and check steps: Homebrew -> packages -> Linux releases -> Node toolchain -> Claude Code, Bun -> hooks, droids -> settings -> stow `home` -> skills, mods, accounts -> SSH key -> zsh default. `dot stow` runs the linking subset. How components, `--only`/`--skip`/`--dry-run`, `--headless` and the run lock work, and how to add one: `dot/README.md`.
 
-The Node toolchain and CLI tool steps are non-fatal: a network failure there warns and continues, so `dot init` always reaches the stow step.
+Only `homebrew`, `packages`, `stow` and `skills` are required; a failure in any other component warns and the run continues, so `dot init` always reaches the stow step.
 
 ## Stow Strategy
 
@@ -48,15 +49,15 @@ Stow is run with `--no-folding` to create per-file symlinks rather than director
 
 Skills are the exception. `home/.agents/skills/` is stow-ignored, since stow can express neither the category flattening nor the folder-level symlink each skill is published as. `dot stow` publishes it to `~/.claude/skills` (and each account's `skills/`) and to `~/.agents/skills`, which Droid reads as personal skills. An optional one-level category dir is flattened away when linking, since Claude Code only reads `<skills dir>/<name>/SKILL.md`.
 
-`home/.config/herdr-app/mods/` is stow-ignored for the same reason as `home/.claude/mods/`: Herdr rejects a module that resolves outside its mod folder, so `stow_herdr_mods` publishes each mod as one folder symlink into `~/.config/herdr-app/mods`, a dir it shares with the mods Herdr ships. Herdr does not watch through a link, so an edit shows after `touch -h` on the link. The rest of `home/.config/herdr-app/` (`keys.json`, `layouts/ide.json`) is stowed per file; Herdr writes the layout through its link.
+`home/.config/herdr-app/mods/` is stow-ignored for the same reason as `home/.claude/mods/`: Herdr rejects a module that resolves outside its mod folder, so the `herdr_mods` component publishes each mod as one folder symlink into `~/.config/herdr-app/mods`, a dir it shares with the mods Herdr ships. Herdr does not watch through a link, so an edit shows after `touch -h` on the link. The rest of `home/.config/herdr-app/` (`keys.json`, `layouts/ide.json`) is stowed per file; Herdr writes the layout through its link.
 
-`home/.agents/commands/` and `home/.agents/agents/` are stow-ignored too and published whole by `link_shared_dirs`: one dir symlink each into `~/.claude` and every account dir, and `commands` alone into `~/.factory`. `link_tree` replaces whatever was at the target only when it is ours -- a symlink, or a dir holding nothing but links into the repo -- so a fresh machine's per-file stow leftovers are converted and hand-made content is refused.
+`home/.agents/commands/` and `home/.agents/agents/` are stow-ignored too and published whole by the `skills` component: one dir symlink each into `~/.claude` and every account dir, and `commands` alone into `~/.factory`. `__link_tree` (`dot/lib/links.sh`) replaces whatever was at the target only when it is ours -- a symlink, or a dir holding nothing but links into the repo -- so a fresh machine's per-file stow leftovers are converted and hand-made content is refused.
 
 ### Extra Claude accounts
 
 `~/.claude` is the default account and always linked. Extra accounts are opt-in per machine: `dot claude add <name>` records the name in `~/.config/dot/claude-accounts` (outside the repo) and links the Claude config into `~/.claude-<name>`; `dot stow` relinks every registered account, and `dot claude remove <name>` unlinks one while keeping its login. `.zshrc` reads the same file and defines a function `<name>` that runs the claude wrappers with `CLAUDE_CONFIG_DIR` set to that dir.
 
-`home/.claude` is stowed into each account dir as a package in its own right, which is why it carries its own `.stow-local-ignore` -- keep it in step with the `.claude` entries of `home/.stow-local-ignore`. Session state (`projects/`, `plans/`, `file-history/`, `tasks/`, `sessions/`, `paste-cache/`, `teams/`, `history.jsonl`, listed in `CLAUDE_SHARED_STATE` in `dot`) is shared by symlinking `~/.claude-<name>/<path>` to `~/.claude/<path>`; existing account data is merged into `~/.claude` first. Known cost: plan mode only writes a plan without asking when its resolved path is inside the account's own `plans/`, so extra accounts prompt once per session for the shared one; no permission setting (`additionalDirectories`, `--add-dir`) lifts this.
+`home/.claude` is stowed into each account dir as a package in its own right, which is why it carries its own `.stow-local-ignore` -- keep it in step with the `.claude` entries of `home/.stow-local-ignore`. Session state (`projects/`, `plans/`, `file-history/`, `tasks/`, `sessions/`, `paste-cache/`, `teams/`, `history.jsonl`, listed in `CLAUDE_SHARED_STATE` in `dot/lib/components/claude_accounts.sh`) is shared by symlinking `~/.claude-<name>/<path>` to `~/.claude/<path>`; existing account data is merged into `~/.claude` first. Known cost: plan mode only writes a plan without asking when its resolved path is inside the account's own `plans/`, so extra accounts prompt once per session for the shared one; no permission setting (`additionalDirectories`, `--add-dir`) lifts this.
 
 ## Shell Config
 
@@ -89,19 +90,21 @@ Only the first of several simultaneous connections gets the forward; the others 
 
 ## Node Toolchain
 
-pnpm is the single source of truth, installed by `dot init` from the standalone `get.pnpm.io` installer -- deliberately not via corepack, which pnpm upstream advises against. `pnpm runtime set node <version> -g` then provides it, pinned by `NODE_VERSION` in `dot`. pnpm v12's `globalShims` makes that global `node` project-aware: inside a project that pins Node (`devEngines.runtime`, `.nvmrc`, `.node-version`) it runs the pinned version, elsewhere `NODE_VERSION`. `PNPM_SHIM_BYPASS=1` skips the dispatch for one command.
+pnpm is the single source of truth, installed by `dot init` from the standalone `get.pnpm.io` installer -- deliberately not via corepack, which pnpm upstream advises against. `pnpm runtime set node <version> -g` then provides it, pinned by `NODE_VERSION` in `dot/lib/components/node.sh`. pnpm v12's `globalShims` makes that global `node` project-aware: inside a project that pins Node (`devEngines.runtime`, `.nvmrc`, `.node-version`) it runs the pinned version, elsewhere `NODE_VERSION`. `PNPM_SHIM_BYPASS=1` skips the dispatch for one command.
 
-Global packages are declared in `PNPM_GLOBALS` in `dot` and installed with `pnpm add -g`. `dot doctor` warns if node resolves outside `$PNPM_HOME`, which means a second manager (nvm, brew, corepack) is competing for PATH.
+Global packages are declared in `PNPM_GLOBALS` beside it and installed with `pnpm add -g`. `dot doctor` warns if node resolves outside `$PNPM_HOME`, which means a second manager (nvm, brew, corepack) is competing for PATH.
 
 pnpm settings live in the tracked `~/.config/pnpm/config.yaml`. Registry tokens live beside it in the untracked `~/.config/pnpm/auth.ini`, which `pnpm login` writes. There is no tracked `.npmrc`: pnpm reads only auth and certificate settings from INI files.
 
 ## Packages
 
-`packages/Brewfile` is the source of truth for system deps, grouped by category; manage it with `dot package add|remove|list`.
+macOS installs system deps from `packages/Brewfile`; Debian/Ubuntu installs them with apt from `packages/apt`, its Linux counterpart, so a package added to one usually belongs in the other. `dot package add|remove|list` edits this machine's list. Other distros are unsupported. Linux skips Homebrew so that root containers (which Homebrew refuses) and fresh VMs bootstrap quickly.
 
-Go is a build dependency, not a runtime one: `dot stow` compiles the hooks in `home/.agents/hooks` before linking them, and `build_hooks` warns and skips when go is absent -- so an undeclared go means a machine silently runs without the hook safety gates. `make` is not declared, since it ships with the Xcode command line tools that Homebrew already requires on macOS and with the base install on Linux.
+Tools apt lacks or ships too old -- go, atuin, starship, fzf, just, lazygit, ast-grep, golangci-lint, supabase, awscli, mws, hush, qrun -- come from pinned upstream releases on Linux: `LINUX_RELEASES` in `dot/lib/components/linux_releases.sh` names each version, unpacked to `~/.local/opt/<name>-<version>` and linked into `~/.local/bin`, with each download checked against the checksums its release publishes when it publishes any. Bump a version there and `dot update` swaps it in. Debian's renamed `fdfind` and `batcat` get `fd` and `bat` links in `~/.local/bin`.
 
-Everything else (pnpm, node, bun, cargo) managed outside Homebrew.
+Go is a build dependency, not a runtime one: `dot stow` compiles the hooks in `home/.agents/hooks` before linking them, and the `hooks` component warns and skips when go is absent -- so a missing go means a machine silently runs without the hook safety gates. `dot doctor` warns when go is older than the `go` line of the hooks' `go.mod`, the minimum; the Linux pin may sit above it. `make` is not declared, since it ships with the Xcode command line tools that Homebrew already requires on macOS, and with `build-essential` on Linux.
+
+Everything else (pnpm, node, bun, cargo) is managed outside the package managers.
 
 ## Agent Framework
 
@@ -231,7 +234,7 @@ never the source tree or the droid generator. `make list` prints the registered
 rules and the matcher each settings.base.json needs; a test reads both files and
 fails when either matcher drifts from the registry.
 `make check` is the gate before committing -- formatting, linters, tests -- and
-needs `golangci-lint` (in the Brewfile); `.golangci.yml` configures both it and
+needs `golangci-lint` (Brewfile on macOS, `LINUX_RELEASES` on Linux); `.golangci.yml` configures both it and
 the `gofumpt`/`gci` formatters `make fmt` applies.
 
 | Rule | Applies to | Purpose |
@@ -260,6 +263,6 @@ Subagents are grouped by domain under `.agents/agents/` (Claude Code reads the s
 
 1. **Stow over everything** -- custom linking only where stow cannot express it, no templating
 2. **XDG-compliant** -- all config under `~/.config/`, `.zshenv` bootstraps `ZDOTDIR`
-3. **Single bootstrap** -- `dot` handles Homebrew, packages, stow, shell in one pass
+3. **Single bootstrap** -- `dot init` installs every component in one pass; `update` and `doctor` walk the same list
 4. **Hook-enforced safety** -- the Go guards deny or ask before destructive or outward-facing tool calls
 5. **Secrets excluded** -- `mcp.json`, `settings.json`, `.env*`, hook `config.json`, `~/.config/pnpm/auth.ini`, `~/.factory/anthropic-api-key` all untracked

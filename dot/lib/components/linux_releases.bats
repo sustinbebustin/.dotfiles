@@ -1,0 +1,110 @@
+#!/usr/bin/env bats
+# Linux releases: row parsing, URL templates, checksum checks, and unpacking
+# (with local files standing in for downloads).
+
+setup() {
+    load "../../tests/test-helpers"
+    load_dot_for_test
+    LINUX_RELEASES_OPT_DIR="${HOME}/.local/opt"
+    LINUX_RELEASES_BIN_DIR="${HOME}/.local/bin"
+    mkdir -p "$LINUX_RELEASES_OPT_DIR" "$LINUX_RELEASES_BIN_DIR"
+    # Downloads read local files through curl's file:// support.
+    SERVE="${DOT_TEST_TMP}/serve"
+    mkdir -p "$SERVE"
+}
+
+teardown() {
+    cleanup_dot_test
+}
+
+@test "every row has six fields and names an arch pair" {
+    local row name version arches url sums bins
+    for row in "${LINUX_RELEASES[@]}"; do
+        IFS='|' read -r name version arches url sums bins <<< "$row"
+        [[ -n "$name" && -n "$version" && "$arches" == *:* && "$url" == https://* && -n "$sums" && -n "$bins" ]] || {
+            echo "bad row: $row"
+            return 1
+        }
+    done
+}
+
+@test "a row expands {v}, {a}, and {url} for each arch" {
+    local row="tool|1.2.3|x86_64:aarch64|https://example.com/v{v}/tool-{a}.tar.gz|{url}.sha256|tool"
+    __parse_linux_release "$row" x86_64
+    [ "$LR_URL" = "https://example.com/v1.2.3/tool-x86_64.tar.gz" ]
+    [ "$LR_SUMS_URL" = "https://example.com/v1.2.3/tool-x86_64.tar.gz.sha256" ]
+    [ "$LR_TARGET" = "${LINUX_RELEASES_OPT_DIR}/tool-1.2.3" ]
+    __parse_linux_release "$row" arm64
+    [ "$LR_URL" = "https://example.com/v1.2.3/tool-aarch64.tar.gz" ]
+    run __parse_linux_release "$row" riscv64
+    [ "$status" -eq 1 ]
+}
+
+@test "checksums match by name (with * or ./) or as a lone hash" {
+    printf 'payload' > "${SERVE}/tool.tar.gz"
+    local sum
+    sum="$(sha256sum "${SERVE}/tool.tar.gz" | awk '{ print $1 }')"
+
+    printf '%s  other.tar.gz\n%s *tool.tar.gz\n' "deadbeef" "$sum" > "${SERVE}/list.txt"
+    __verify_release_checksum "${SERVE}/tool.tar.gz" "file://${SERVE}/list.txt"
+
+    printf '%s\n\n' "$sum" > "${SERVE}/lone.sha256"
+    __verify_release_checksum "${SERVE}/tool.tar.gz" "file://${SERVE}/lone.sha256"
+}
+
+@test "a checksum mismatch or a missing entry fails" {
+    printf 'payload' > "${SERVE}/tool.tar.gz"
+    printf 'deadbeef  tool.tar.gz\n' > "${SERVE}/bad.txt"
+    run __verify_release_checksum "${SERVE}/tool.tar.gz" "file://${SERVE}/bad.txt"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Checksum mismatch for tool.tar.gz"* ]]
+
+    printf 'aaa  one\nbbb  two\n' > "${SERVE}/none.txt"
+    run __verify_release_checksum "${SERVE}/tool.tar.gz" "file://${SERVE}/none.txt"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"No checksum for tool.tar.gz"* ]]
+}
+
+@test "install unpacks a tarball, links its binaries, and replaces the old version" {
+    mkdir -p "${SERVE}/build/tool-dir"
+    printf '#!/bin/sh\necho tool\n' > "${SERVE}/build/tool-dir/tool"
+    chmod +x "${SERVE}/build/tool-dir/tool"
+    tar -czf "${SERVE}/tool-x86_64.tar.gz" -C "${SERVE}/build" tool-dir
+    (cd "$SERVE" && sha256sum tool-x86_64.tar.gz > sums.txt)
+    mkdir -p "${LINUX_RELEASES_OPT_DIR}/tool-0.9.0"
+
+    local row="tool|1.0.0|x86_64:x86_64|file://${SERVE}/tool-{a}.tar.gz|file://${SERVE}/sums.txt|tool"
+    # The arch pair is the same on purpose: the test runs on any machine.
+    __install_linux_release "$row"
+    [ "$("${LINUX_RELEASES_BIN_DIR}/tool")" = tool ]
+    [ ! -e "${LINUX_RELEASES_OPT_DIR}/tool-0.9.0" ]
+    __linux_release_is_current
+
+    run __install_linux_release "$row"
+    [[ "$output" == *"tool 1.0.0 is installed"* ]]
+}
+
+@test "a bare binary asset is installed as the first binary" {
+    printf '#!/bin/sh\necho hi\n' > "${SERVE}/hi-linux-x64"
+    local row="hi|0.1.0|x64:x64|file://${SERVE}/hi-linux-{a}|-|hi"
+    __install_linux_release "$row"
+    [ "$("${LINUX_RELEASES_BIN_DIR}/hi")" = hi ]
+}
+
+@test "a failed download leaves the installed version alone" {
+    mkdir -p "${LINUX_RELEASES_OPT_DIR}/tool-0.9.0"
+    local row="tool|1.0.0|x86_64:aarch64|file://${SERVE}/missing-{a}.tar.gz|-|tool"
+    run __install_linux_release "$row"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"any earlier version is left in place"* ]]
+    [ -d "${LINUX_RELEASES_OPT_DIR}/tool-0.9.0" ]
+}
+
+@test "a binary counts as ours however PATH spells ~/.local/bin, and not from elsewhere" {
+    mkdir -p "${HOME}/.local/share" "${DOT_TEST_TMP}/other"
+    printf '#!/bin/sh\n' > "${LINUX_RELEASES_BIN_DIR}/tool"
+    printf '#!/bin/sh\n' > "${DOT_TEST_TMP}/other/tool"
+    chmod +x "${LINUX_RELEASES_BIN_DIR}/tool" "${DOT_TEST_TMP}/other/tool"
+    PATH="${HOME}/.local/share/../bin:${PATH}" __linux_release_bin_resolves tool
+    PATH="${DOT_TEST_TMP}/other:${LINUX_RELEASES_BIN_DIR}:${PATH}" assert_fails __linux_release_bin_resolves tool
+}

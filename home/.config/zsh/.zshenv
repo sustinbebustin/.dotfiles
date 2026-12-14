@@ -69,6 +69,9 @@ export PATH="$HOME/bin:$HOME/.local/bin:$PATH"
 path_prepend "$HOME/go/bin"
 path_prepend "$HOME/.qlty/bin"
 
+# dot itself (dot/bin/dot in the dotfiles repo).
+path_append "${DOTFILES_DIR:-$HOME/.dotfiles}/dot/bin"
+
 # ===== Node toolchain =====
 # pnpm is the single source of truth: the standalone installer provides pnpm
 # (never corepack -- upstream advises against installing pnpm that way), and

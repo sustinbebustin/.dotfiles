@@ -1,5 +1,5 @@
 ---
-verify: shellcheck dot && make -C home/.agents/hooks check
+verify: dot/tests/run-tests && make -C home/.agents/hooks check
 deploy: everything under home/ is symlinked into $HOME, so a saved edit is live at once, in every session
 deploy: a new file under home/ is dead until `dot stow` runs; a new skill folder likewise
 ---
@@ -10,7 +10,7 @@ Stow-based dotfiles: `home/` mirrors `$HOME`. `README.md` has the layout and com
 
 ## Project rules
 
-- `dot` and every script under `home/.agents/skills/` run on stock macOS: bash 3.2 and BSD userland. A bash 4+ feature or a GNU-only flag is blocking.
+- `dot/` and every script under `home/.agents/skills/` run on stock macOS: bash 3.2 and BSD userland. A bash 4+ feature or a GNU-only flag is blocking.
 - `home/.claude/settings.json` and `home/.factory/settings.json` are gitignored. Settings the setup needs go in the `settings.base.json` beside each, merged by `dot stow`, which never deletes keys from the live file.
 - Skill category folders are flattened when published: a skill name must be unique across `skills/*/`.
 - A skill listed in `skills/vendored-skills.json` is a third-party copy: a hand edit needs a matching `localChanges` note.
