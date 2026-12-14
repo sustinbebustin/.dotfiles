@@ -23,3 +23,8 @@ rex.bind("cmd+g", "pane.go_to")
 -- Swap Rex's defaults: alt+cmd+n opens a new window, shift+cmd+n a new session on a host.
 rex.bind("alt+cmd+n", "client.window.new")
 rex.bind("shift+cmd+n", "session.new.on_host")
+
+-- Cycle sessions on shift+cmd+[ and ], replacing Rex's previous/next tab;
+-- tabs within a session use cmd+1..9 (Rex's default).
+rex.bind("shift+cmd+[", "session.previous")
+rex.bind("shift+cmd+]", "session.next")
