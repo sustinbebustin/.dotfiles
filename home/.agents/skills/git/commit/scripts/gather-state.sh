@@ -76,7 +76,7 @@ report_repo() {
   git -C "$dir" diff
   echo ""
   echo "**Recent commits:**"
-  git -C "$dir" log --oneline -5
+  git -C "$dir" log --oneline -5 2>/dev/null || echo "(no commits yet)"
 }
 
 if [ -n "$note" ]; then

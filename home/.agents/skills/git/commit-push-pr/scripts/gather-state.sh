@@ -191,7 +191,7 @@ report_repo() {
   git -C "$dir" branch --show-current
   echo ""
   echo "**Recent commits:**"
-  git -C "$dir" log --oneline -5
+  git -C "$dir" log --oneline -5 2>/dev/null || echo "(no commits yet)"
   echo ""
 
   # Branch commits ahead of the default branch. The agent uses this to scope
