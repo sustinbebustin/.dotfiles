@@ -17,7 +17,7 @@ _dot() {
         'completions:Regenerate the zsh completions for dot'
         'help:Show help for dot or one command'
     )
-    components=(homebrew packages linux_releases node claude_code bun hooks droids settings stow skills mods herdr_mods claude_accounts ssh_key shell)
+    components=(homebrew packages linux_releases node claude_code bun hooks subagents settings stow skills mods herdr_mods claude_accounts ssh_key shell)
 
     if (( CURRENT == 2 )); then
         _describe -t commands 'dot command' commands

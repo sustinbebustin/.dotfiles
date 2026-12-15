@@ -1,9 +1,9 @@
 # Build and check the Go binaries: agent-guard-bin (PreToolUse guards) and
-# agent-quality-bin (PostToolUse format/lint), registered with Claude Code and
-# Factory Droid, plus agent-droids-bin, which dot runs to generate Droid's
-# droids from the shared agents. Stow symlinks the hooks into ~/.agents/hooks/;
-# the sources, build tooling and generator are held back via .stow-local-ignore
-# at the package root.
+# agent-quality-bin (PostToolUse format/lint), registered with Claude Code,
+# Factory Droid, and Antigravity, plus agent-subagents-bin, which dot runs to
+# generate Droid droids and Antigravity custom agents from the shared agents.
+# Stow symlinks the hooks into ~/.agents/hooks/; the sources, build tooling and
+# generator are held back via .stow-local-ignore at the package root.
 #
 # Usage:
 #   make            # build the binaries
@@ -21,7 +21,7 @@
 
 BIN := agent-guard-bin
 QUALITY_BIN := agent-quality-bin
-DROIDS_BIN := agent-droids-bin
+SUBAGENTS_BIN := agent-subagents-bin
 COVER := coverage.out
 GOLANGCI ?= golangci-lint
 
@@ -33,7 +33,7 @@ SRC := go.mod go.sum $(shell find cmd internal -name '*.go' -not -name '*_test.g
 
 all: build
 
-build: $(BIN) $(QUALITY_BIN) $(DROIDS_BIN)
+build: $(BIN) $(QUALITY_BIN) $(SUBAGENTS_BIN)
 
 $(BIN): $(SRC)
 	@echo "==> building $@"
@@ -43,9 +43,9 @@ $(QUALITY_BIN): $(SRC)
 	@echo "==> building $@"
 	go build -o $@ ./cmd/agent-quality
 
-$(DROIDS_BIN): $(SRC)
+$(SUBAGENTS_BIN): $(SRC)
 	@echo "==> building $@"
-	go build -o $@ ./cmd/agent-droids
+	go build -o $@ ./cmd/agent-subagents
 
 # The gate to clear before committing. fmt-check rather than fmt, so an
 # unformatted tree is reported instead of being silently rewritten underfoot.
@@ -111,7 +111,7 @@ list: $(BIN)
 # The binaries this removes are the live ones: ~/.agents/hooks/ holds stow
 # symlinks to them, so the hooks are unregistered until the next `make build`.
 clean:
-	@rm -f $(BIN) $(QUALITY_BIN) $(DROIDS_BIN) $(COVER)
+	@rm -f $(BIN) $(QUALITY_BIN) $(SUBAGENTS_BIN) $(COVER)
 	@echo "==> cleaned -- run \`make build\` to restore the guards"
 
 # golangci-lint supplies both the linters and the formatters. Without this

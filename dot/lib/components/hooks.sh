@@ -6,7 +6,7 @@
 __define_component hooks all optional "Agent hooks (go build)"
 
 HOOKS_SRC_DIR="${HOME_DIR}/.agents/hooks"
-HOOKS_BINARIES=(agent-guard-bin agent-quality-bin agent-droids-bin)
+HOOKS_BINARIES=(agent-guard-bin agent-quality-bin agent-subagents-bin)
 
 component_hooks_install() {
     [[ -f "${HOOKS_SRC_DIR}/Makefile" ]] || return 0

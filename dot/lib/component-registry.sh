@@ -15,7 +15,7 @@ DOT_COMPONENT_ORDER=(
     claude_code
     bun
     hooks           # go build of home/.agents/hooks (needs go)
-    droids          # Droid droids from home/.agents/agents (needs hooks)
+    subagents       # Droid droids and Antigravity agents from home/.agents/agents (needs hooks)
     settings        # settings.base.json -> settings.json (before stow links them)
     stow            # symlink home/ into ~
     skills          # skills, commands, agents as folder links
@@ -27,7 +27,7 @@ DOT_COMPONENT_ORDER=(
 )
 
 # The components `dot stow` runs: everything that links config into ~.
-DOT_STOW_COMPONENTS="hooks,droids,settings,stow,skills,mods,herdr_mods,claude_accounts"
+DOT_STOW_COMPONENTS="hooks,subagents,settings,stow,skills,mods,herdr_mods,claude_accounts"
 
 # Names defined so far, in definition order (the loader defines them in run order).
 DOT_COMPONENTS=()

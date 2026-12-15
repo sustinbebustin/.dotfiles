@@ -1,4 +1,4 @@
-# golangci-lint configuration for the agent guard hooks and droid generator.
+# golangci-lint configuration for the agent guard hooks and subagent generator.
 #
 # These rules decide whether a tool call runs at all, so the linter set leans on
 # correctness -- unchecked errors, mishandled wrapping, dead branches -- over
@@ -85,11 +85,11 @@ linters:
           - gosec
         text: G204
 
-      # The droid generator reads the agents dir and syncs the droids dir that
-      # dot names on its command line; walking, reading and writing those paths
-      # is the whole job, as the user who owns both. Droids are config, not
-      # secrets: 0o755/0o644 like the files Droid writes there itself.
-      - path: cmd/agent-droids/
+      # The subagent generator reads the agents dir and syncs the output dir
+      # that dot names on its command line; walking, reading and writing those
+      # paths is the whole job, as the user who owns both. Generated agents are
+      # config, not secrets: 0o755/0o644 like the files the harnesses write.
+      - path: cmd/agent-subagents/
         linters:
           - gosec
         text: "G(122|301|304|306|703)"

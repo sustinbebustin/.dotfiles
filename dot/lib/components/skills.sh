@@ -6,7 +6,7 @@
 # Claude Code and Droid only read <skills dir>/<name>/SKILL.md (depth 1), so the
 # source may group skills under an optional one-level category dir for human
 # clarity (e.g. skills/meta/claude-docs/); that layer is flattened here.
-# Agents reach Droid as generated droids instead (the droids component).
+# Agents reach Droid and Antigravity as generated subagents instead (the subagents component).
 __define_component skills all required "Skills, commands, and agents"
 
 AGENTS_SRC_DIR="${HOME_DIR}/.agents"

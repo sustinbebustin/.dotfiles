@@ -136,9 +136,9 @@ func TestConvert(t *testing.T) {
 					t.Fatalf("got %#v, want a skip containing %q", got, tt.wantSkip)
 				}
 			default:
-				d, ok := got.(droid)
+				d, ok := got.(generated)
 				if !ok {
-					t.Fatalf("got %#v, want a droid", got)
+					t.Fatalf("got %#v, want a generated agent", got)
 				}
 				want := "---\n" + generatedMarker + src + "\n" + tt.wantMeta + "\n---\nprompt\n"
 				if d.content != want {
@@ -234,5 +234,95 @@ func TestGenerateFailsWholeRunOnBadAgent(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(droids, "a.md")); !os.IsNotExist(err) {
 		t.Errorf("a.md was written despite the failure (stat err %v)", err)
+	}
+}
+
+func TestConvertAntigravity(t *testing.T) {
+	const src = "/src/a.md"
+	tests := []struct {
+		name     string
+		fields   map[string]string
+		wantMeta string
+		wantErr  string
+	}{
+		{
+			name: "scoutmaster keeps subagent tools",
+			fields: map[string]string{
+				"name": "scoutmaster", "description": "Explores code",
+				"tools": "Agent, Read, Bash, Grep, Glob", "disallowedTools": "Edit, Write, NotebookEdit",
+				"model": "opus", "effort": "high", "color": "green",
+			},
+			wantMeta: "name: scoutmaster\ndescription: \"Explores code\"\nsubagent: true\nmainAgent: false\nmodel: pro\n" +
+				"tools:\n  - invoke_subagent\n  - send_message\n  - manage_subagents\n  - read_file\n  - run_command\n  - manage_task",
+		},
+		{
+			name: "skills mapped to relative .agents/skills paths",
+			fields: map[string]string{
+				"name": "design-consultant", "description": "Reviews UX",
+				"model": "sonnet", "skills": "impeccable", "tools": "Read, Bash, WebFetch",
+			},
+			wantMeta: "name: design-consultant\ndescription: \"Reviews UX\"\nsubagent: true\nmainAgent: false\nmodel: inherit\n" +
+				"tools:\n  - read_file\n  - run_command\n  - manage_task\n  - search_web\n" +
+				"skills:\n  - ../../../.agents/skills/impeccable",
+		},
+		{
+			name: "disallowedTools without allowlist subtracts from default tools",
+			fields: map[string]string{
+				"name": "vet-verifier", "description": "Verifies findings",
+				"disallowedTools": "Edit, Write, NotebookEdit, Agent", "model": "haiku",
+			},
+			wantMeta: "name: vet-verifier\ndescription: \"Verifies findings\"\nsubagent: true\nmainAgent: false\nmodel: flash\n" +
+				"tools:\n  - read_file\n  - run_command\n  - manage_task\n  - search_web",
+		},
+		{
+			name:    "missing description fails",
+			fields:  map[string]string{"name": "x", "tools": "Read"},
+			wantErr: "no description",
+		},
+		{
+			name:    "unknown tool fails",
+			fields:  map[string]string{"name": "x", "description": "d", "tools": "Teleport"},
+			wantErr: `"Teleport"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := convertFor(targetAntigravity, agentFile{fields: tt.fields, body: "prompt\n"}, src)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want one containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			d, ok := got.(generated)
+			if !ok {
+				t.Fatalf("got %#v, want a generated agent", got)
+			}
+			want := "---\n" + generatedMarker + src + "\n" + tt.wantMeta + "\n---\nprompt\n"
+			if d.content != want {
+				t.Fatalf("content mismatch\n got: %q\nwant: %q", d.content, want)
+			}
+		})
+	}
+}
+
+func TestGenerateAntigravityOnRepoAgents(t *testing.T) {
+	out := t.TempDir()
+	report, err := generateFor(targetAntigravity, "../../../agents", out)
+	if err != nil {
+		t.Fatalf("generateFor(antigravity): %v", err)
+	}
+	joined := strings.Join(report, "\n")
+	if !strings.Contains(joined, "agent(s)") {
+		t.Errorf("report = %q, want agent(s) summary", joined)
+	}
+	for _, name := range []string{"scoutmaster.md", "scout.md", "vet-reviewer.md", "vet-verifier.md", "design-consultant.md"} {
+		content := readFile(t, filepath.Join(out, name))
+		if !isGenerated(content) {
+			t.Errorf("%s missing generated marker", name)
+		}
 	}
 }

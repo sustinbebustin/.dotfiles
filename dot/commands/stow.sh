@@ -6,7 +6,7 @@ cmd_stow_usage() {
 USAGE:
     ${SCRIPT_NAME} stow
 
-Rebuild the agent hooks and droids, merge settings.base.json, re-link home/
+Rebuild the agent hooks and generated subagents, merge settings.base.json, re-link home/
 into ~ with GNU Stow, and re-link skills, mods, and extra Claude accounts.
 Run it after adding a file under home/. Same as:
     ${SCRIPT_NAME} init --only ${DOT_STOW_COMPONENTS}

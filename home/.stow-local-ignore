@@ -21,8 +21,8 @@
 ^/\.agents/hooks/go\.sum$
 ^/\.agents/hooks/\.golangci\.yml$
 
-# The droid generator. dot runs it from the repo; no harness invokes it.
-^/\.agents/hooks/agent-droids-bin$
+# The subagent generator. dot runs it from the repo; no harness invokes it.
+^/\.agents/hooks/agent-subagents-bin$
 
 # The template for the hook's machine-local settings. The real config.json is
 # gitignored and deliberately NOT ignored here: the binary reads it from
@@ -40,6 +40,7 @@
 # Merged into settings.json by dot's settings component rather than linked.
 ^/\.claude/settings\.base\.json$
 ^/\.factory/settings\.base\.json$
+^/\.gemini/antigravity-cli/settings\.base\.json$
 
 # Ignores for stowing .claude on its own into ~/.claude-<account>; meaningless
 # inside ~/.claude itself.
