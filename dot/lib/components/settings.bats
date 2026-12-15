@@ -37,3 +37,23 @@ teardown() {
     [ "$status" -eq 1 ]
     [ "$(cat "${PKG}/settings.json")" = '{"keep":true}' ]
 }
+
+@test "explicit base and live target creates missing parent dir and merges in place" {
+    local live="${DOT_TEST_TMP}/live/antigravity-cli/settings.json"
+    printf '{"permissions":{"allow":["command(git)"]}}\n' > "${PKG}/settings.base.json"
+    __sync_settings "${PKG}/settings.base.json" "$live" >/dev/null
+    cmp -s "${PKG}/settings.base.json" "$live"
+
+    printf '{"trustedWorkspaces":["/repo"],"permissions":{"allow":["command(ls)"]}}\n' > "$live"
+    __sync_settings "${PKG}/settings.base.json" "$live" >/dev/null
+    [ "$(jq -c -S . "$live")" = '{"permissions":{"allow":["command(ls)","command(git)"]},"trustedWorkspaces":["/repo"]}' ]
+}
+
+@test "reordered keys with identical values are treated as up to date" {
+    local live="${DOT_TEST_TMP}/live/antigravity-cli/settings.json"
+    mkdir -p "${live%/*}"
+    printf '{"b":2,"a":1}\n' > "${PKG}/settings.base.json"
+    printf '{"a":1,"b":2}\n' > "$live"
+    __sync_settings "${PKG}/settings.base.json" "$live" >/dev/null
+    [ -z "$(find "$DOT_BACKUPS_DIR" -name settings.json 2>/dev/null)" ]
+}

@@ -1,0 +1,45 @@
+{
+  "permissions": {
+    "allow": [
+      "command(git)",
+      "command(pnpm)",
+      "command(npm)",
+      "command(yarn)",
+      "command(go)",
+      "command(make)",
+      "command(docker)",
+      "command(docker-compose)",
+      "command(mkdir)",
+      "command(touch)",
+      "command(cp)",
+      "command(mv)",
+      "command(ls)",
+      "command(cat)",
+      "command(head)",
+      "command(tail)",
+      "command(echo)",
+      "command(tee)",
+      "command(wc)",
+      "command(find)",
+      "command(grep)",
+      "command(rg)",
+      "command(fd)",
+      "command(sed)",
+      "command(awk)",
+      "command(sort)",
+      "command(uniq)",
+      "command(diff)",
+      "command(which)",
+      "command(pwd)",
+      "command(uv run)",
+      "command(pipx)",
+      "command(uvx)",
+      "command(pytest)",
+      "command(qlty)"
+    ],
+    "deny": [
+      "command(wget)",
+      "command(brew install)"
+    ]
+  }
+}

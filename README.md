@@ -15,15 +15,15 @@ git clone --recursive https://github.com/sustinbebustin/dotfiles.git ~/.dotfiles
 
 Everything under `home/` maps 1:1 to `$HOME` -- `home/.config/zsh/` becomes `~/.config/zsh/`. Stow is run with `--no-folding` so each file gets its own symlink rather than the directory being linked wholesale.
 
-Agent config is split by who reads it. `home/.agents/` is the source of truth for what Claude Code and Factory Droid share; `home/.claude/` and `home/.factory/` keep only what is specific to one harness. `dot stow` publishes the shared tree to each:
+Agent config is split by who reads it. `home/.agents/` is the source of truth for what Claude Code, Factory Droid, and Antigravity share; `home/.claude/`, `home/.factory/`, and `home/.gemini/` keep only what is specific to one harness. `dot stow` publishes the shared tree to each:
 
-| Source | Claude Code (`~/.claude`, every `~/.claude-<account>`) | Droid |
-|---|---|---|
-| `.agents/AGENTS.md` | `CLAUDE.md` (`.claude/CLAUDE.md` is a symlink to it) | read natively at `~/.agents/AGENTS.md` |
-| `.agents/skills/` | one folder link per skill in `skills/` | one folder link per skill in `~/.agents/skills` |
-| `.agents/commands/` | dir link `commands` | dir link `~/.factory/commands` |
-| `.agents/agents/` | dir link `agents` | generated droids in `~/.factory/droids` |
-| `.agents/hooks/` | `*-bin` stowed into `~/.agents/hooks`, registered in `.claude/settings.base.json` | same binaries, registered in `.factory/settings.base.json` |
+| Source | Claude Code (`~/.claude`, every `~/.claude-<account>`) | Droid | Antigravity |
+|---|---|---|---|
+| `.agents/AGENTS.md` | `CLAUDE.md` (`.claude/CLAUDE.md` is a symlink to it) | read natively at `~/.agents/AGENTS.md` | `.gemini/config/AGENTS.md` (symlink to it) |
+| `.agents/skills/` | one folder link per skill in `skills/` | one folder link per skill in `~/.agents/skills` | read natively at `~/.agents/skills` |
+| `.agents/commands/` | dir link `commands` | dir link `~/.factory/commands` | — |
+| `.agents/agents/` | dir link `agents` | generated droids in `~/.factory/droids` | generated agents in `~/.gemini/config/agents` |
+| `.agents/hooks/` | `*-bin` stowed into `~/.agents/hooks`, registered in `.claude/settings.base.json` | same binaries, registered in `.factory/settings.base.json` | same binaries, registered in `.gemini/config/hooks.json` |
 
 Skills, commands and agents are skipped by stow and linked by `dot stow` itself. Skills may be grouped under a one-level category dir for clarity; that layer is flattened away when linking, since both harnesses read `<skills dir>/<name>/SKILL.md`.
 
@@ -38,7 +38,7 @@ Claude Code mods in `home/.claude/mods/` are published the same way, one folder 
 
 Herdr app mods in `home/.config/herdr-app/mods/` (the `ide` layout's `ide-*` mods) are published the same way into `~/.config/herdr-app/mods`, beside the mods Herdr ships; the layout and `keys.json` are plain stowed files. The file icons are gitignored: `dot stow` builds them from the Material Icon Theme extension installed in Cursor or VS Code. The editor's syntax colors come from that same install at run time (its TextMate engine, grammars and color theme, run with `node`), so on a machine without Cursor or VS Code its text is one color. The layout's theme, Dracula Pro, is paid and stays out of this repo: `~/.config/herdr-app/themes/dracula-pro.json` is made by hand on each machine.
 
-The Go hooks in `home/.agents/hooks/` (`agent-guard-bin` PreToolUse guards, `agent-quality-bin` PostToolUse format/lint) are stowed as built `*-bin` binaries only -- `dot stow` builds them first, since they are per-platform and gitignored -- and registered in each harness's `settings.base.json`, which `dot stow` merges into the gitignored `settings.json` beside it. The same module builds `agent-droids-bin`, which `dot stow` runs to turn the agents into Droid droids.
+The Go hooks in `home/.agents/hooks/` (`agent-guard-bin` PreToolUse guards, `agent-quality-bin` PostToolUse format/lint) are stowed as built `*-bin` binaries only -- `dot stow` builds them first, since they are per-platform and gitignored -- and registered in `.claude/settings.base.json`, `.factory/settings.base.json`, and `.gemini/config/hooks.json`. The same module builds `agent-subagents-bin`, which `dot stow` runs to generate Droid droids and Antigravity custom subagents from the shared agents.
 
 ## Structure
 
@@ -50,14 +50,15 @@ The Go hooks in `home/.agents/hooks/` (`agent-guard-bin` PreToolUse guards, `age
 │   └── apt                          # apt packages (Debian/Ubuntu)
 ├── home/                            # the stow package -> $HOME
 │   ├── .zshenv
-│   ├── .agents/                     # config shared by Claude Code and Droid
-│   │   ├── AGENTS.md                # global instructions (.claude/CLAUDE.md links here)
+│   ├── .agents/                     # config shared by Claude Code, Droid, and Antigravity
+│   │   ├── AGENTS.md                # global instructions (.claude/CLAUDE.md + .gemini/config/AGENTS.md link here)
 │   │   ├── skills/                  # agent skills (published by dot, not stow)
 │   │   ├── commands/                # slash commands (dir-linked by dot)
-│   │   ├── agents/                  # subagents (dir-linked; droids generated)
+│   │   ├── agents/                  # subagents (dir-linked; Droid & Antigravity copies generated)
 │   │   └── hooks/                   # Go guard hooks (sources ignored, *-bin stowed)
 │   ├── .claude/                     # Claude Code only: CLAUDE.md, rules, settings, mods
 │   ├── .factory/                    # Droid only: settings
+│   ├── .gemini/                     # Antigravity only: AGENTS.md, rules, hooks.json, CLI settings base
 │   └── .config/
 │       ├── zsh/                     # shell (ZDOTDIR)
 │       ├── starship.toml            # prompt
