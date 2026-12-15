@@ -106,4 +106,12 @@ esac
 # not even a shell to kill it or a clean shutdown. Agent shells and everything
 # they start stop forking well below that, so the rest of the session keeps
 # enough room to recover. Soft limit only; the count is per user, not per tree.
-[[ -n $CLAUDECODE ]] && ulimit -Su 1500 2>/dev/null
+# Linux counts threads, not processes, and a desktop session there already
+# holds ~1300, so its cap sits higher; systemd's per-user TasksMax is far above
+# it, so a runaway loop still stops with room to recover.
+if [[ -n $CLAUDECODE ]]; then
+  case $OSTYPE in
+    darwin*) ulimit -Su 1500 2>/dev/null ;;
+    *)       ulimit -Su 8192 2>/dev/null ;;
+  esac
+fi
