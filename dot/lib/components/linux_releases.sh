@@ -21,6 +21,7 @@ LINUX_RELEASES_BIN_DIR="${HOME}/.local/bin"
 # go must stay >= the go line in home/.agents/hooks/go.mod (dot doctor checks).
 LINUX_RELEASES=(
     "go|1.27.5|amd64:arm64|https://dl.google.com/go/go{v}.linux-{a}.tar.gz|{url}.sha256|go/bin/go,go/bin/gofmt"
+    "gopls|0.25.0|-|go:golang.org/x/tools/gopls@v{v}|-|gopls"
     "atuin|18.28.0|x86_64:aarch64|https://github.com/atuinsh/atuin/releases/download/v{v}/atuin-{a}-unknown-linux-gnu.tar.gz|{url}.sha256|atuin"
     "starship|1.28.0|x86_64:aarch64|https://github.com/starship/starship/releases/download/v{v}/starship-{a}-unknown-linux-musl.tar.gz|{url}.sha256|starship"
     "fzf|0.76.0|amd64:arm64|https://github.com/junegunn/fzf/releases/download/v{v}/fzf-{v}-linux_{a}.tar.gz|https://github.com/junegunn/fzf/releases/download/v{v}/fzf_{v}_checksums.txt|fzf"
