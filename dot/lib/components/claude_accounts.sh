@@ -47,6 +47,14 @@ component_claude_accounts_check() {
     while IFS= read -r name; do
         any=true
         dir="$(__claude_account_dir "$name")"
+        # Claude Code 2.1.347+ reads CLAUDE.md and rules/ only from
+        # CLAUDE_CONFIG_DIR, so an account without these links runs with none
+        # of the shared instructions.
+        while IFS= read -r rel; do
+            work="${dir}/${rel}"
+            __doctor_check --warn --hint "run: ${SCRIPT_NAME} stow" "$(__tilde "$work") is linked from the dotfiles" \
+                __links_to "${CLAUDE_PKG_DIR}/${rel}" "$work"
+        done < <(__claude_instruction_files)
         for entry in "${CLAUDE_SHARED_STATE[@]}"; do
             rel="${entry%%:*}"
             work="${dir}/${rel}"
@@ -61,6 +69,17 @@ component_claude_accounts_check() {
 }
 
 __claude_account_dir() { printf '%s\n' "${HOME}/.claude-$1"; }
+
+# Print the instruction files of the package -- CLAUDE.md and every rule -- as
+# paths relative to it, one per line.
+__claude_instruction_files() {
+    printf '%s\n' "CLAUDE.md"
+    [[ -d "${CLAUDE_PKG_DIR}/rules" ]] || return 0
+    local file
+    while IFS= read -r file; do
+        printf '%s\n' "${file#"$CLAUDE_PKG_DIR"/}"
+    done < <(find "${CLAUDE_PKG_DIR}/rules" ! -type d | LC_ALL=C sort)
+}
 
 # A name must also be a valid zsh function name and a safe path component; the
 # zsh loader applies the same pattern.
