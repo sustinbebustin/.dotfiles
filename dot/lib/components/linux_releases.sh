@@ -4,7 +4,7 @@
 # download is checked against the checksum file its release publishes, when
 # it has one. Bump a version in LINUX_RELEASES to upgrade;
 # `dot update` installs it and removes the old one.
-__define_component linux_releases linux optional "Linux releases (go, atuin, starship, lazygit, ...)"
+__define_component linux_releases linux optional "Linux releases (go, atuin, starship, fzf, ...)"
 
 LINUX_RELEASES_OPT_DIR="${HOME}/.local/opt"
 LINUX_RELEASES_BIN_DIR="${HOME}/.local/bin"
@@ -26,7 +26,6 @@ LINUX_RELEASES=(
     "starship|1.28.0|x86_64:aarch64|https://github.com/starship/starship/releases/download/v{v}/starship-{a}-unknown-linux-musl.tar.gz|{url}.sha256|starship"
     "fzf|0.76.0|amd64:arm64|https://github.com/junegunn/fzf/releases/download/v{v}/fzf-{v}-linux_{a}.tar.gz|https://github.com/junegunn/fzf/releases/download/v{v}/fzf_{v}_checksums.txt|fzf"
     "just|1.59.0|x86_64:aarch64|https://github.com/casey/just/releases/download/{v}/just-{v}-{a}-unknown-linux-musl.tar.gz|https://github.com/casey/just/releases/download/{v}/SHA256SUMS|just"
-    "lazygit|0.68.0|x86_64:arm64|https://github.com/jesseduffield/lazygit/releases/download/v{v}/lazygit_{v}_linux_{a}.tar.gz|https://github.com/jesseduffield/lazygit/releases/download/v{v}/checksums.txt|lazygit"
     "ast-grep|0.51.4|x86_64:aarch64|https://github.com/ast-grep/ast-grep/releases/download/{v}/app-{a}-unknown-linux-gnu.zip|-|ast-grep"
     "golangci-lint|2.16.0|amd64:arm64|https://github.com/golangci/golangci-lint/releases/download/v{v}/golangci-lint-{v}-linux-{a}.tar.gz|https://github.com/golangci/golangci-lint/releases/download/v{v}/golangci-lint-{v}-checksums.txt|golangci-lint"
     "supabase|3.6.0|amd64:arm64|https://github.com/supabase/cli/releases/download/v{v}/supabase_{v}_linux_{a}.tar.gz|https://github.com/supabase/cli/releases/download/v{v}/checksums.txt|supabase"
