@@ -5,6 +5,7 @@
     "CLAUDE_CODE_NO_FLICKER": "1",
     "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1",
     "IMPECCABLE_CONTEXT_DIR": ".impeccable",
+    "IMPECCABLE_NO_TELEMETRY": "1",
     "CLAUDE_CODE_PLUGIN_DIRS": "~/.claude/mods",
     "CLAUDE_CODE_SUBAGENT_MODEL": "opus"
   },
