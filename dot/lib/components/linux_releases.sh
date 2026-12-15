@@ -28,7 +28,6 @@ LINUX_RELEASES=(
     "just|1.59.0|x86_64:aarch64|https://github.com/casey/just/releases/download/{v}/just-{v}-{a}-unknown-linux-musl.tar.gz|https://github.com/casey/just/releases/download/{v}/SHA256SUMS|just"
     "ast-grep|0.51.4|x86_64:aarch64|https://github.com/ast-grep/ast-grep/releases/download/{v}/app-{a}-unknown-linux-gnu.zip|-|ast-grep"
     "golangci-lint|2.16.0|amd64:arm64|https://github.com/golangci/golangci-lint/releases/download/v{v}/golangci-lint-{v}-linux-{a}.tar.gz|https://github.com/golangci/golangci-lint/releases/download/v{v}/golangci-lint-{v}-checksums.txt|golangci-lint"
-    "supabase|3.6.0|amd64:arm64|https://github.com/supabase/cli/releases/download/v{v}/supabase_{v}_linux_{a}.tar.gz|https://github.com/supabase/cli/releases/download/v{v}/checksums.txt|supabase"
     "awscli|2.43.7|x86_64:aarch64|https://awscli.amazonaws.com/awscli-exe-linux-{a}-{v}.zip|-|aws/dist/aws,aws/dist/aws_completer"
     "mws|0.10.0|amd64:arm64|https://github.com/sustinbebustin/mws/releases/download/v{v}/mws_{v}_linux_{a}.tar.gz|https://github.com/sustinbebustin/mws/releases/download/v{v}/checksums.txt|mws"
     "hush|0.2.1|x64:arm64|https://github.com/sustinbebustin/hush/releases/download/v{v}/hush-linux-{a}|https://github.com/sustinbebustin/hush/releases/download/v{v}/SHA256SUMS|hush"
