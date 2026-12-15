@@ -147,7 +147,8 @@ func names() []string {
 
 func list() {
 	fmt.Printf("matcher: %s\n", rules.Matcher())
-	fmt.Printf("droid matcher: %s\n\n", rules.DroidMatcher())
+	fmt.Printf("droid matcher: %s\n", rules.DroidMatcher())
+	fmt.Printf("antigravity matcher: %s\n\n", rules.AntigravityMatcher())
 	for _, r := range rules.All() {
 		fmt.Printf("  %-22s %s\n", r.Name, strings.Join(r.Tools, ", "))
 	}

@@ -79,6 +79,18 @@ func Asked(reason string) Verdict { return Verdict{Decision: Ask, Reason: reason
 // Denied is the verdict for "this is not permitted".
 func Denied(reason string) Verdict { return Verdict{Decision: Deny, Reason: reason} }
 
+// Format identifies which harness wire protocol a hook payload used, so Encode
+// renders the matching response shape. The zero value is Claude Code (shared
+// with Factory Droid).
+type Format int
+
+const (
+	// FormatClaude is the wire format shared by Claude Code and Factory Droid.
+	FormatClaude Format = iota
+	// FormatAntigravity is Google Antigravity's camelCase hook wire format.
+	FormatAntigravity
+)
+
 // input is the subset of the PreToolUse payload the rules read. tool_input
 // varies by tool, so the fields the rules look at are pulled out of it
 // individually.
@@ -93,6 +105,11 @@ type input struct {
 	ToolInput json.RawMessage `json:"tool_input"`
 	Cwd       json.RawMessage `json:"cwd"`
 	SessionID json.RawMessage `json:"session_id"`
+
+	// Antigravity fields: camelCase with the tool name and args nested under
+	// toolCall. Presence of toolCall selects FormatAntigravity.
+	ToolCall       json.RawMessage `json:"toolCall"`
+	ConversationID json.RawMessage `json:"conversationId"`
 }
 
 // jsonString decodes raw as a JSON string. A field that is absent, null, or of
@@ -124,10 +141,24 @@ func toolInputFields(raw json.RawMessage) map[string]json.RawMessage {
 // it is not matched and its edits go unguarded.
 var droidTools = map[string]string{"Execute": "Bash", "Create": "Write"}
 
+// antigravityTools maps Antigravity's tool names onto the Claude Code tools
+// they stand in for, so one rule set guards Claude Code, Factory Droid, and
+// Antigravity. Antigravity has no separate Grep tool (search runs through
+// run_command).
+var antigravityTools = map[string]string{
+	"run_command": "Bash",
+	"read_file":   "Read",
+	"write_file":  "Write",
+	"edit_file":   "Edit",
+}
+
 // CanonicalTool returns the Claude Code name for a tool, translating a Droid
-// name and passing every other name through.
+// or Antigravity name and passing every other name through.
 func CanonicalTool(name string) string {
 	if canonical, ok := droidTools[name]; ok {
+		return canonical
+	}
+	if canonical, ok := antigravityTools[name]; ok {
 		return canonical
 	}
 	return name
@@ -144,7 +175,18 @@ func DroidTool(name string) string {
 	return name
 }
 
-// output is the PreToolUse wire format.
+// AntigravityTool returns the name Antigravity uses for a Claude Code tool, or
+// false when Antigravity has no counterpart tool (such as Grep).
+func AntigravityTool(name string) (string, bool) {
+	for agy, canonical := range antigravityTools {
+		if canonical == name {
+			return agy, true
+		}
+	}
+	return "", false
+}
+
+// output is the Claude Code / Factory Droid PreToolUse wire format.
 type output struct {
 	HookSpecificOutput struct {
 		HookEventName            string                     `json:"hookEventName"`
@@ -153,6 +195,13 @@ type output struct {
 		UpdatedInput             map[string]json.RawMessage `json:"updatedInput,omitempty"`
 		AdditionalContext        string                     `json:"additionalContext,omitempty"`
 	} `json:"hookSpecificOutput"`
+}
+
+// antigravityOutput is Antigravity's PreToolUse wire format.
+type antigravityOutput struct {
+	Decision  string                     `json:"decision"`
+	Reason    string                     `json:"reason,omitempty"`
+	Overwrite map[string]json.RawMessage `json:"overwrite,omitempty"`
 }
 
 // Origin is where a Request's command comes from.
@@ -200,6 +249,9 @@ type Request struct {
 	// Origin says whether Command is the tool call itself or a script it hands
 	// to a nested shell (see Embedded).
 	Origin Origin
+	// Format records which harness wire format Read decoded, so Encode emits
+	// the matching response shape.
+	Format Format
 	// toolInput is tool_input as sent, field by field. A rewrite must hand
 	// back the whole input object, so the fields no rule reads are kept too.
 	toolInput map[string]json.RawMessage
@@ -309,6 +361,21 @@ func Read(r io.Reader) (*Request, error) {
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return nil, fmt.Errorf("decoding hook input as JSON: %w", err)
 	}
+	if len(in.ToolCall) > 0 && len(in.ToolName) == 0 {
+		tc := toolInputFields(in.ToolCall)
+		fields := toolInputFields(tc["args"])
+		req := NewRequest(
+			CanonicalTool(jsonString(tc["name"])),
+			jsonString(fields["Path"]),
+			"",
+			jsonString(fields["CommandLine"]),
+		)
+		req.Format = FormatAntigravity
+		req.Cwd = jsonString(in.Cwd)
+		req.SessionID = jsonString(in.ConversationID)
+		req.toolInput = fields
+		return req, nil
+	}
 	fields := toolInputFields(in.ToolInput)
 	req := NewRequest(
 		CanonicalTool(jsonString(in.ToolName)),
@@ -332,6 +399,9 @@ func Read(r io.Reader) (*Request, error) {
 // so every other field is carried over as sent. The note goes to the model as
 // additionalContext. req may be nil when v carries no rewrite.
 func Encode(v Verdict, req *Request) ([]byte, error) {
+	if req != nil && req.Format == FormatAntigravity {
+		return encodeAntigravity(v)
+	}
 	var out output
 	out.HookSpecificOutput.HookEventName = "PreToolUse"
 	switch v.Decision {
@@ -355,6 +425,39 @@ func Encode(v Verdict, req *Request) ([]byte, error) {
 		fields["command"] = command
 		out.HookSpecificOutput.UpdatedInput = fields
 		out.HookSpecificOutput.AdditionalContext = v.Note
+	}
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(out); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// encodeAntigravity renders v in Antigravity's PreToolUse wire format.
+//
+// Ask maps to "force_ask" rather than "ask" so cached "Always Allow" command
+// rules (such as command(git)) cannot silently bypass a safety guard prompt.
+// Overwrite is a shallow top-level merge in Antigravity, so a rewrite only
+// sends the replaced CommandLine key.
+func encodeAntigravity(v Verdict) ([]byte, error) {
+	var out antigravityOutput
+	switch v.Decision {
+	case Allow, Rewrite:
+		out.Decision = Allow.String()
+	case Ask:
+		out.Decision = "force_ask"
+		out.Reason = v.Reason
+	default:
+		out.Decision = v.Decision.String()
+		out.Reason = v.Reason
+	}
+	if v.Command != "" && v.Decision != Deny {
+		command, err := json.Marshal(v.Command)
+		if err != nil {
+			return nil, err
+		}
+		out.Overwrite = map[string]json.RawMessage{"CommandLine": command}
 	}
 
 	var buf bytes.Buffer

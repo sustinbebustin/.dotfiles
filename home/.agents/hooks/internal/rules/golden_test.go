@@ -270,3 +270,41 @@ func TestSettingsMatcherMatchesRegistry(t *testing.T) {
 		})
 	}
 }
+
+// TestAntigravityHooksMatcherMatchesRegistry pins the Antigravity hooks.json
+// PreToolUse matcher against rules.AntigravityMatcher, the same way
+// TestSettingsMatcherMatchesRegistry pins Claude Code and Factory Droid.
+func TestAntigravityHooksMatcherMatchesRegistry(t *testing.T) {
+	const path = "../../../../.gemini/config/hooks.json"
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading %s: %v", path, err)
+	}
+
+	var cfg map[string]struct {
+		PreToolUse []struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
+				Command string `json:"command"`
+			} `json:"hooks"`
+		} `json:"PreToolUse"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatalf("decoding %s: %v", path, err)
+	}
+
+	guard, ok := cfg["agent-guard"]
+	if !ok {
+		t.Fatalf("%s has no agent-guard entry", path)
+	}
+	if len(guard.PreToolUse) != 1 {
+		t.Fatalf("%s agent-guard has %d PreToolUse entries, want 1", path, len(guard.PreToolUse))
+	}
+	if got, want := guard.PreToolUse[0].Matcher, rules.AntigravityMatcher(); got != want {
+		t.Errorf("matcher = %q, registry needs %q", got, want)
+	}
+	cmds := guard.PreToolUse[0].Hooks
+	if len(cmds) != 1 || cmds[0].Command != guardCmd {
+		t.Errorf("PreToolUse command = %v, want exactly [%q]", cmds, guardCmd)
+	}
+}

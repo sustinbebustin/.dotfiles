@@ -417,3 +417,127 @@ func TestUnparseableCommandIsDistinctFromAbsent(t *testing.T) {
 		t.Errorf("status = %v, want Absent", got)
 	}
 }
+
+func TestReadAntigravity(t *testing.T) {
+	cases := []struct {
+		name      string
+		stdin     string
+		tool      string
+		command   string
+		filePath  string
+		cwd       string
+		sessionID string
+	}{
+		{
+			name:      "run_command maps to Bash with CommandLine",
+			stdin:     `{"toolCall":{"id":"t1","name":"run_command","args":{"CommandLine":"git status","WaitMsBeforeAsync":5000}},"cwd":"/repo","conversationId":"conv-1"}`,
+			tool:      "Bash",
+			command:   "git status",
+			cwd:       "/repo",
+			sessionID: "conv-1",
+		},
+		{
+			name:     "read_file maps to Read with Path",
+			stdin:    `{"toolCall":{"name":"read_file","args":{"Path":"/repo/.env"}},"cwd":"/repo"}`,
+			tool:     "Read",
+			filePath: "/repo/.env",
+			cwd:      "/repo",
+		},
+		{
+			name:     "write_file maps to Write",
+			stdin:    `{"toolCall":{"name":"write_file","args":{"Path":"/repo/a.txt","Content":"hi"}}}`,
+			tool:     "Write",
+			filePath: "/repo/a.txt",
+		},
+		{
+			name:     "edit_file maps to Edit",
+			stdin:    `{"toolCall":{"name":"edit_file","args":{"Path":"/repo/a.txt","Target":"x","Replacement":"y"}}}`,
+			tool:     "Edit",
+			filePath: "/repo/a.txt",
+		},
+		{
+			name:    "wrong-typed Path does not hide CommandLine",
+			stdin:   `{"toolCall":{"name":"run_command","args":{"CommandLine":"rm -rf /etc","Path":123}}}`,
+			tool:    "Bash",
+			command: "rm -rf /etc",
+		},
+		{
+			name:  "malformed toolCall still selects Antigravity format",
+			stdin: `{"toolCall":"bad"}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Read(strings.NewReader(tc.stdin))
+			if err != nil {
+				t.Fatalf("Read: %v", err)
+			}
+			if got.Format != FormatAntigravity {
+				t.Errorf("Format = %v, want FormatAntigravity", got.Format)
+			}
+			if got.ToolName != tc.tool {
+				t.Errorf("ToolName = %q, want %q", got.ToolName, tc.tool)
+			}
+			if got.Command != tc.command {
+				t.Errorf("Command = %q, want %q", got.Command, tc.command)
+			}
+			if got.FilePath != tc.filePath {
+				t.Errorf("FilePath = %q, want %q", got.FilePath, tc.filePath)
+			}
+			if got.Cwd != tc.cwd {
+				t.Errorf("Cwd = %q, want %q", got.Cwd, tc.cwd)
+			}
+			if got.SessionID != tc.sessionID {
+				t.Errorf("SessionID = %q, want %q", got.SessionID, tc.sessionID)
+			}
+		})
+	}
+}
+
+func TestEncodeAntigravityWireFormat(t *testing.T) {
+	req := &Request{Format: FormatAntigravity}
+	cases := []struct {
+		name    string
+		verdict Verdict
+		want    string
+	}{
+		{
+			name:    "allow carries no reason",
+			verdict: Allowed(),
+			want:    `{"decision":"allow"}` + "\n",
+		},
+		{
+			name:    "ask uses force_ask so cached allow rules cannot bypass guards",
+			verdict: Asked("git reset detected"),
+			want:    `{"decision":"force_ask","reason":"git reset detected"}` + "\n",
+		},
+		{
+			name:    "deny carries reason",
+			verdict: Denied("[BLOCKED] secret file"),
+			want:    `{"decision":"deny","reason":"[BLOCKED] secret file"}` + "\n",
+		},
+		{
+			name:    "rewrite sends allow with CommandLine overwrite",
+			verdict: Rewritten("(\ncd /a; ls\n)", "confined"),
+			want:    `{"decision":"allow","overwrite":{"CommandLine":"(\ncd /a; ls\n)"}}` + "\n",
+		},
+		{
+			name:    "ask with rewrite sends force_ask and CommandLine overwrite",
+			verdict: Verdict{Decision: Ask, Reason: "push?", Command: "(\ncd /a; git push\n)", Note: "confined"},
+			want:    `{"decision":"force_ask","reason":"push?","overwrite":{"CommandLine":"(\ncd /a; git push\n)"}}` + "\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Encode(tc.verdict, req)
+			if err != nil {
+				t.Fatalf("Encode: %v", err)
+			}
+			if string(got) != tc.want {
+				t.Errorf("bytes mismatch\n got: %q\nwant: %q", got, tc.want)
+			}
+		})
+	}
+}

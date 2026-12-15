@@ -89,6 +89,20 @@ func DroidMatcher() string {
 	return strings.Join(tools, "|")
 }
 
+// AntigravityMatcher is Matcher in Antigravity's tool names (see
+// hook.AntigravityTool): the matcher the PreToolUse entry in
+// .gemini/config/hooks.json needs. Tools with no Antigravity counterpart (such
+// as Grep) are omitted.
+func AntigravityMatcher() string {
+	var tools []string
+	for t := range strings.SplitSeq(Matcher(), "|") {
+		if agy, ok := hook.AntigravityTool(t); ok && !slices.Contains(tools, agy) {
+			tools = append(tools, agy)
+		}
+	}
+	return strings.Join(tools, "|")
+}
+
 // Applies reports whether r inspects the given tool.
 func (r Rule) Applies(toolName string) bool {
 	return slices.Contains(r.Tools, toolName)

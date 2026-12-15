@@ -1,0 +1,29 @@
+{
+  "agent-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "read_file|edit_file|write_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.agents/hooks/agent-guard-bin"
+          }
+        ]
+      }
+    ]
+  },
+  "agent-quality": {
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.agents/hooks/agent-quality-bin",
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  }
+}
