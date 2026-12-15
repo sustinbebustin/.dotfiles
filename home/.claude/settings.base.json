@@ -29,7 +29,6 @@
       "Bash(make:*)",
       "Bash(docker:*)",
       "Bash(docker-compose:*)",
-      "Bash(supabase db diff:*)",
       "Bash(*/.agents/hooks/*)",
       "Bash(bash */.claude/skills/*)",
       "Bash(mkdir:*)",
