@@ -1,7 +1,8 @@
 # Linux tools apt lacks or ships too old, installed from pinned upstream
-# releases into ~/.local/opt/<name>-<version>, with ~/.local/bin links into
-# it. Each download is checked against the checksum file its release
-# publishes, when it has one. Bump a version in LINUX_RELEASES to upgrade;
+# releases (or built from a pinned Go module) into
+# ~/.local/opt/<name>-<version>, with ~/.local/bin links into it. Each
+# download is checked against the checksum file its release publishes, when
+# it has one. Bump a version in LINUX_RELEASES to upgrade;
 # `dot update` installs it and removes the old one.
 __define_component linux_releases linux optional "Linux releases (go, atuin, starship, lazygit, ...)"
 
@@ -14,6 +15,9 @@ LINUX_RELEASES_BIN_DIR="${HOME}/.local/bin"
 #   checksums. Binaries are comma-separated: a path inside the unpacked
 #   release, or a bare name found anywhere in it. A non-archive asset is the
 #   first binary itself.
+# A tool with no release binaries is built instead: arches "-", URL
+#   "go:<module>@v{v}", checksums "-" (go checks the Go checksum database).
+#   It builds with the pinned go, so its row must come after go's.
 # go must stay >= the go line in home/.agents/hooks/go.mod (dot doctor checks).
 LINUX_RELEASES=(
     "go|1.27.5|amd64:arm64|https://dl.google.com/go/go{v}.linux-{a}.tar.gz|{url}.sha256|go/bin/go,go/bin/gofmt"
@@ -108,15 +112,17 @@ __linux_release_bin_resolves() {
 }
 
 # Split a LINUX_RELEASES row into LR_NAME, LR_VERSION, LR_URL, LR_SUMS_URL
-# ("-" for none), LR_BINS, and LR_TARGET for an arch (default: this machine's).
+# ("-" for none), LR_BINS, and LR_TARGET for an arch (default: this machine's;
+# ignored by a go build, whose arches are "-").
 __parse_linux_release() {
     local row="$1"
     local machine="${2:-$(uname -m)}"
     local arches arch
     IFS='|' read -r LR_NAME LR_VERSION arches LR_URL LR_SUMS_URL LR_BINS <<< "$row"
-    case "$machine" in
-        x86_64|amd64) arch="${arches%%:*}" ;;
-        aarch64|arm64) arch="${arches#*:}" ;;
+    case "$arches:$machine" in
+        -:*) arch="" ;;
+        *:x86_64|*:amd64) arch="${arches%%:*}" ;;
+        *:aarch64|*:arm64) arch="${arches#*:}" ;;
         *)
             __print_error "No ${LR_NAME} release for ${machine}: the table covers x86_64 and arm64"
             return 1
@@ -179,9 +185,14 @@ __install_linux_release() {
     __print_success "${LR_NAME} ${LR_VERSION} installed"
 }
 
-# Download the parsed release into $1, verify it, and unpack it to $1/unpacked.
+# Download the parsed release into $1, verify it, and unpack it to $1/unpacked;
+# or, for a go: source, build it there.
 __fetch_linux_release() {
     local work_dir="$1"
+    if [[ "$LR_URL" == go:* ]]; then
+        __build_linux_release_with_go "${work_dir}/unpacked"
+        return
+    fi
     local asset="${work_dir}/${LR_URL##*/}"
     if ! __download_url "$LR_URL" "$asset"; then
         __print_error "Download failed: ${LR_URL}"
@@ -198,6 +209,18 @@ __fetch_linux_release() {
         *.zip) unzip -q "$asset" -d "$unpacked" ;;
         *) cp "$asset" "${unpacked}/${first_bin}" && chmod +x "${unpacked}/${first_bin}" ;;
     esac
+}
+
+# Build the parsed go: source into $1 with `go install`. GOTOOLCHAIN=local
+# keeps the build on the pinned go instead of letting go fetch a toolchain the
+# module asks for; go checks the module against the Go checksum database.
+__build_linux_release_with_go() {
+    local bin_dir="$1" module="${LR_URL#go:}"
+    mkdir -p "$bin_dir"
+    if ! GOBIN="$bin_dir" GOTOOLCHAIN=local go install "$module"; then
+        __print_error "go install ${module} failed (go's output is above; the pinned go may be older than the module needs)"
+        return 1
+    fi
 }
 
 # Check a file against a checksum file: a "<sha256>  <name>" list (a leading *

@@ -17,15 +17,61 @@ teardown() {
     cleanup_dot_test
 }
 
-@test "every row has six fields and names an arch pair" {
+@test "every row has six fields: a download names an arch pair, a go build names none" {
     local row name version arches url sums bins
     for row in "${LINUX_RELEASES[@]}"; do
         IFS='|' read -r name version arches url sums bins <<< "$row"
-        [[ -n "$name" && -n "$version" && "$arches" == *:* && "$url" == https://* && -n "$sums" && -n "$bins" ]] || {
+        [[ -n "$name" && -n "$version" && -n "$sums" && -n "$bins" ]] &&
+            { [[ "$arches" == *:* && "$url" == https://* ]] || [[ "$arches" == - && "$url" == go:* && "$sums" == - ]]; } || {
             echo "bad row: $row"
             return 1
         }
     done
+}
+
+@test "go builds come after the go row they build with" {
+    local row name version arches url seen_go=0
+    for row in "${LINUX_RELEASES[@]}"; do
+        IFS='|' read -r name version arches url _ <<< "$row"
+        [[ "$name" == go ]] && seen_go=1
+        if [[ "$url" == go:* && "$seen_go" -eq 0 ]]; then
+            echo "${name} builds with go before go is installed"
+            return 1
+        fi
+    done
+}
+
+@test "a go row expands {v} on any arch and builds with the installed go" {
+    local row="tool|1.2.3|-|go:example.com/tool@v{v}|-|tool"
+    __parse_linux_release "$row" riscv64
+    [ "$LR_URL" = "go:example.com/tool@v1.2.3" ]
+
+    # A stand-in go: records how it was called and builds the binary into GOBIN.
+    mkdir -p "${DOT_TEST_TMP}/fakego"
+    cat > "${DOT_TEST_TMP}/fakego/go" <<'EOF'
+#!/bin/sh
+printf '%s GOTOOLCHAIN=%s\n' "$*" "$GOTOOLCHAIN" > "${DOT_TEST_TMP}/go-call"
+printf '#!/bin/sh\necho tool\n' > "${GOBIN}/tool"
+chmod +x "${GOBIN}/tool"
+EOF
+    chmod +x "${DOT_TEST_TMP}/fakego/go"
+    export DOT_TEST_TMP
+    PATH="${DOT_TEST_TMP}/fakego:${PATH}" __install_linux_release "$row"
+    [ "$(cat "${DOT_TEST_TMP}/go-call")" = "install example.com/tool@v1.2.3 GOTOOLCHAIN=local" ]
+    [ "$("${LINUX_RELEASES_BIN_DIR}/tool")" = tool ]
+    __linux_release_is_current
+}
+
+@test "a failed go build leaves the installed version alone" {
+    mkdir -p "${LINUX_RELEASES_OPT_DIR}/tool-0.9.0" "${DOT_TEST_TMP}/fakego"
+    printf '#!/bin/sh\nexit 1\n' > "${DOT_TEST_TMP}/fakego/go"
+    chmod +x "${DOT_TEST_TMP}/fakego/go"
+    local row="tool|1.0.0|-|go:example.com/tool@v{v}|-|tool"
+    PATH="${DOT_TEST_TMP}/fakego:${PATH}" run __install_linux_release "$row"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"go install example.com/tool@v1.0.0 failed"* ]]
+    [[ "$output" == *"any earlier version is left in place"* ]]
+    [ -d "${LINUX_RELEASES_OPT_DIR}/tool-0.9.0" ]
 }
 
 @test "a row expands {v}, {a}, and {url} for each arch" {
