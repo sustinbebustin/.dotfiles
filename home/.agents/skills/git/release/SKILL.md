@@ -2,7 +2,7 @@
 name: release
 allowed-tools: Bash(git switch:*), Bash(git checkout:*), Bash(git pull:*), Bash(git fetch:*), Bash(git add:*), Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git branch:*), Bash(git rev-parse:*), Bash(git commit:*), Bash(git push:*), Bash(git tag:*), Bash(gh release create:*), Bash(gh release view:*), Bash(bash:*), Bash(mktemp:*), Bash(rm:*), Read, Write, Edit, AskUserQuestion, Skill(watch-ci), Skill(gh-fix-ci)
 description: Cut a release for a repo with a self-managed CHANGELOG -- finalize the changelog, tag, and publish a GitHub release from the [Unreleased] notes. Publishes to production; invoke only when the user explicitly asks for a release or the deploy skill directs it -- never on your own initiative.
-argument-hint: [repo...] [version] [-- note]
+argument-hint: "[repo...] [version] [-- note]"
 metadata:
   author: sustinbebustin
 ---

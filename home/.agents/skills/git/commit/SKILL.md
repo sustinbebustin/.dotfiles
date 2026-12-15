@@ -2,7 +2,7 @@
 name: commit
 description: Commit working-tree changes as atomic, conventional commits, optionally scoped to subdir repos or to this session's own changes. Use when asked to commit, or when a workflow reaches its commit step.
 allowed-tools: Bash
-argument-hint: [subdir...] [--all|--yours] [--skip-ci] [-- note]
+argument-hint: "[subdir...] [--all|--yours] [--skip-ci] [-- note]"
 metadata:
   author: sustinbebustin
 ---

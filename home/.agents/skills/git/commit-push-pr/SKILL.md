@@ -2,7 +2,7 @@
 name: commit-push-pr
 allowed-tools: Bash(git checkout:*), Bash(git switch:*), Bash(git add:*), Bash(git rm:*), Bash(git status:*), Bash(git diff:*), Bash(git push:*), Bash(git pull:*), Bash(git commit:*), Bash(git log:*), Bash(git branch:*), Bash(gh pr create:*), Bash(gh pr view:*), Bash(gh pr merge:*), Bash(bash:*), Read, Write, Edit, AskUserQuestion, Skill(commit), Skill(pr), Skill(watch-ci)
 description: Commit, push, and open a GitHub PR in one flow; optionally watch CI and merge.
-argument-hint: [repo...] [--merge|--bypass|--no-push] [--all|--yours] [-- note]
+argument-hint: "[repo...] [--merge|--bypass|--no-push] [--all|--yours] [-- note]"
 metadata:
   author: sustinbebustin
 ---

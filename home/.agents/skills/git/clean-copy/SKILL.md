@@ -1,7 +1,7 @@
 ---
 name: clean-copy
 description: Rebuild the current branch on a sibling branch as a narrative sequence of reviewable commits, with the final tree proven byte-identical to the original. Copies several repos in one pass for a poly-repo change, slicing their histories to match. Use for "clean copy", "clean up my history", "make this branch reviewable", "split this into proper commits", "this needs to be one commit per idea", or when a branch's history is too tangled to review.
-argument-hint: [repo...] [base-branch] [-- note]
+argument-hint: "[repo...] [base-branch] [-- note]"
 disable-model-invocation: true
 allowed-tools: Bash(git *), Bash(bash *), Bash(just *), Read, Edit, Grep, Glob, AskUserQuestion, Bash(awk *)
 metadata:
