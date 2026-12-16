@@ -493,7 +493,9 @@
       "status": {
         "state": "tracked"
       },
-      "localChanges": []
+      "localChanges": [
+        "Added an --artifact flag (argument-hint, description, and a one-line pointer above Sections) and artifact.md, which writes a review-guide pull request artifact and publishes it with the gh-pr-artifact extension; commit-push-pr --artifact routes through it."
+      ]
     },
     "principle-boundary-discipline": {
       "author": "cursor",

@@ -1,6 +1,7 @@
 ---
 name: pr
-description: "Use when writing a PR body."
+description: "Use when writing a PR body or a PR artifact."
+argument-hint: "[--artifact]"
 metadata:
   author: mattpocock
   credits:
@@ -32,6 +33,8 @@ Use this template for writing the PR body:
 
 <optional: potential ramifications of merge>
 ```
+
+With `--artifact`, also publish a review-guide artifact to the PR per [artifact.md](artifact.md).
 
 ## Sections
 
