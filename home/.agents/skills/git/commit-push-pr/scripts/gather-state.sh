@@ -21,6 +21,8 @@
 #                                       -> stop after commits + release notes;
 #                                          no push, PR, or merge (conflicts with
 #                                          the merge flags)
+# - "--artifact" anywhere before " -- " -> publish a PR artifact after the PR
+#                                          is created (conflicts with --no-push)
 #
 # Subdir names with spaces are not supported in the multi-scope form;
 # use the single-scope form for those.
@@ -51,11 +53,12 @@ else
   args_raw="$raw"
 fi
 
-# Split scopes on whitespace, pulling out the merge, no-push, and selection
-# flags wherever they appear.
+# Split scopes on whitespace, pulling out the merge, no-push, artifact, and
+# selection flags wherever they appear.
 merge=0
 bypass=0
 no_push=0
+artifact=0
 selection_flags=()
 scopes=()
 read -r -a raw_scopes <<< "$args_raw"
@@ -64,6 +67,7 @@ for tok in ${raw_scopes[@]+"${raw_scopes[@]}"}; do
     --merge) merge=1 ;;
     --bypass|--merge-bypass) merge=1; bypass=1 ;;
     --no-push|--np) no_push=1 ;;
+    --artifact) artifact=1 ;;
     --all|--yours) selection_flags+=("$tok") ;;
     *) scopes+=("$tok") ;;
   esac
@@ -81,11 +85,12 @@ if [ "${#selection_flags[@]}" -gt 0 ]; then
   echo ""
 fi
 
-if [ "$no_push" = "1" ] && [ "$merge" = "1" ]; then
+if [ "$no_push" = "1" ] && { [ "$merge" = "1" ] || [ "$artifact" = "1" ]; }; then
   echo "### Flag conflict"
-  echo "--no-push/--np cannot combine with --merge/--bypass/--merge-bypass: merging needs a pushed PR."
+  echo "--no-push/--np cannot combine with --merge/--bypass/--merge-bypass or --artifact: each needs a pushed PR."
   echo "STOP before step 2 and ask the user which mode they want. Nothing has been committed."
   echo ""
+  artifact=0
 elif [ "$no_push" = "1" ]; then
   echo "### No-push mode: ON"
   echo "Stop after step 3 (commits + release notes) for every target; skip push, PR, and merge."
@@ -98,6 +103,12 @@ elif [ "$merge" = "1" ]; then
   else
     echo "**Bypass CI:** no -- watch CI to completion before merging."
   fi
+  echo ""
+fi
+
+if [ "$artifact" = "1" ]; then
+  echo "### Artifact mode: ON"
+  echo "After the PR is created, publish its review-guide artifact (step 5) for that target."
   echo ""
 fi
 
