@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>__PAGE_TITLE__</title>
+<meta name="claude:search" content="__PAGE_SEARCH__">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#fff,#1e1e1e);--ink:light-dark(#000,#e6e6e6);--grid:light-dark(#e1e1e1,#3a3a3a);
+  --hdr:light-dark(#f3f3f3,#2b2b2b);--hdr-ink:light-dark(#444,#bdbdbd);--hdr-sel:light-dark(#d2d2d2,#454545);
+  --chrome:light-dark(#f3f3f3,#252525);--line:light-dark(#d4d4d4,#3f3f3f);
+  --green:light-dark(#217346,#3a9b63);--green-ink:light-dark(#185c37,#7fd1a1);
+  --sel:light-dark(rgba(33,115,70,.13),rgba(58,155,99,.22));
+  --input:light-dark(#0000ff,#8ab4ff);--red:light-dark(#c00000,#ff8080);--muted:light-dark(#595959,#a8a8a8);
+  --b-gray:light-dark(#f2f2f2,#2e2e2e);--b-blue:light-dark(#ddebf7,#1f3445);--b-green:light-dark(#e2efda,#23371f);
+  --b-orange:light-dark(#fce4d6,#47301f);--b-yellow:light-dark(#fff2cc,#463d1d);--b-plain:light-dark(#f2f2f2,#2e2e2e);
+  --tot:light-dark(#f2f2f2,#2a2a2a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.35 Aptos,Calibri,Carlito,"Segoe UI",Arial,sans-serif;overflow:hidden}
+#app{display:flex;flex-direction:column;height:100dvh}
+#titlebar{display:flex;align-items:center;gap:10px;background:var(--green);color:#fff;padding:6px 12px;flex-wrap:wrap}
+#titlebar h1{font-size:13px;font-weight:600;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#titlebar button{font:inherit;font-size:12.5px;color:#fff;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.45);border-radius:3px;padding:4px 10px;cursor:pointer;min-height:28px}
+#titlebar button:hover{background:rgba(255,255,255,.26)}
+#titlebar button:focus-visible,#tabs button:focus-visible{outline:2px solid #fff;outline-offset:1px}
+#fbar{display:flex;align-items:stretch;border-bottom:1px solid var(--line);background:var(--bg);min-height:28px}
+#namebox{width:96px;flex:none;border-right:1px solid var(--line);padding:5px 8px;font-size:12.5px;white-space:nowrap;overflow:hidden}
+#fx{flex:none;padding:5px 10px;color:var(--muted);font-style:italic;font-family:Cambria,Georgia,serif;border-right:1px solid var(--line)}
+#formula{flex:1;padding:5px 10px;white-space:nowrap;overflow-x:auto;font-size:12.5px}
+#wrap{flex:1;overflow:auto;position:relative;outline:none}
+table{border-collapse:separate;border-spacing:0;table-layout:fixed;width:max-content}
+th,td{border-right:1px solid var(--grid);border-bottom:1px solid var(--grid);padding:2px 5px;white-space:nowrap;overflow:hidden;vertical-align:bottom;text-align:left;font-weight:400}
+thead th{position:sticky;top:0;z-index:4;background:var(--hdr);color:var(--hdr-ink);text-align:center;font-size:12px;padding:3px 0}
+tbody th{position:sticky;left:0;z-index:3;background:var(--hdr);color:var(--hdr-ink);text-align:right;font-size:12px;padding:2px 6px}
+thead th.corner{left:0;z-index:6}thead th.fl{z-index:5}
+th.hl{background:var(--hdr-sel);color:var(--green-ink);font-weight:600}
+td{background:transparent;cursor:cell;user-select:none}
+td.st-r,td.sl{position:sticky;background-color:var(--bg)}td.sl{z-index:2}td.st-r{z-index:3}td.st-r.sl{z-index:4}
+td.ovf{overflow:visible}td.ovf .spill{display:block;overflow:hidden;text-overflow:clip}
+td.num{text-align:right}
+td.in{color:var(--input)}
+td.neg{color:var(--red)}
+td.diff{background:light-dark(#ffc7ce,#4d2228);color:light-dark(#9c0006,#ffb3ba)}
+td.b,td.head,td.tot{font-weight:700}
+td.i{font-style:italic}
+td.title{font-size:18px;font-weight:700;padding-top:8px}
+td.h{font-size:15px;padding-top:14px}
+td.desc{white-space:normal;font-style:italic;color:var(--muted);vertical-align:top;padding:4px 5px 8px}
+td.wrap{white-space:normal;vertical-align:top}
+td.band{text-align:center;font-size:11px;letter-spacing:.06em;color:var(--muted);font-weight:700}
+td.head{white-space:normal;vertical-align:bottom;border-bottom:2px solid var(--muted)}
+td.tot{background:var(--tot);border-bottom:3px double var(--muted)}
+td.b-gray{background:var(--b-gray)}td.b-blue{background:var(--b-blue)}td.b-green{background:var(--b-green)}
+td.b-orange{background:var(--b-orange)}td.b-yellow{background:var(--b-yellow)}td.b-plain{background:var(--b-plain)}
+td.note:not(.st-r):not(.sl){position:relative}
+td.note::after{content:"";position:absolute;top:0;right:0;border:4px solid transparent;border-top-color:var(--red);border-right-color:var(--red)}
+td.sel{box-shadow:inset 0 0 0 999px var(--sel)}
+td.act{outline:2px solid var(--green);outline-offset:-2px}
+#pop{position:fixed;z-index:20;max-width:300px;background:light-dark(#ffffe1,#3a3a2a);color:var(--ink);border:1px solid var(--muted);padding:6px 8px;font-size:12px;line-height:1.4;box-shadow:2px 2px 4px rgba(0,0,0,.2);display:none;white-space:normal}
+#tabs{display:flex;align-items:stretch;background:var(--chrome);border-top:1px solid var(--line);overflow-x:auto;flex:none;padding-left:8px}
+#tabs button{flex:none;font:inherit;font-size:12.5px;background:transparent;color:var(--ink);border:0;border-right:1px solid var(--line);padding:6px 14px;cursor:pointer;white-space:nowrap;min-height:32px}
+#tabs button[aria-selected=true]{background:var(--bg);color:var(--green-ink);font-weight:700;box-shadow:inset 0 -3px 0 var(--green)}
+#tabs button:focus-visible{outline:2px solid var(--green);outline-offset:-2px}
+#status{display:flex;gap:22px;justify-content:space-between;background:var(--chrome);border-top:1px solid var(--line);padding:4px 12px;font-size:12px;color:var(--muted);flex:none;flex-wrap:wrap}
+#stats{display:flex;gap:18px;flex-wrap:wrap}
+@media(max-width:600px){#namebox{width:64px}#fx{display:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="titlebar">
+    <h1 id="book-title"></h1>
+    <button type="button" id="copy-sheet" title="Copies this sheet as tab-separated text; paste it into Excel">Copy sheet</button>
+    <button type="button" id="download" hidden>Download .xlsx</button>
+  </header>
+  <div id="fbar"><div id="namebox" aria-label="Selected cell">A1</div><div id="fx">fx</div><div id="formula" aria-label="Cell contents"></div></div>
+  <div id="wrap" tabindex="0" aria-label="Sheet grid. Arrow keys move, Shift extends, Ctrl+C copies."><table id="grid"></table></div>
+  <nav id="tabs" role="tablist" aria-label="Sheets"></nav>
+  <footer id="status"><span id="msg">Ready</span><span id="stats"></span></footer>
+</div>
+<div id="pop" role="tooltip"></div>
+<script>
+{
+const BOOK = /*__BOOK__*/null;
+const XLSX_B64 = /*__XLSX__*/"";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+const letter = (i) => { let s = ""; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+const fmtNum = (v) => v.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+
+let sheet = null, cells = new Map(), anchor = null, focus = null, dragging = false, msgTimer = 0;
+const key = (r, c) => r + "," + c;
+const say = (t) => { $("msg").textContent = t; clearTimeout(msgTimer); msgTimer = setTimeout(() => { $("msg").textContent = "Ready"; }, 4000); };
+
+function render(idx) {
+  sheet = BOOK.sheets[idx];
+  cells = new Map(sheet.cells.map(([r, c, d, bar, n, st, note]) => [key(r, c), { r, c, d, bar, n, st, note }]));
+  const ncol = sheet.widths.length, covered = new Set(), span = new Map();
+  for (const [r0, c0, rs, cs] of sheet.merges) {
+    span.set(key(r0, c0), [rs, cs]);
+    for (let r = r0; r < r0 + rs; r++) for (let c = c0; c < c0 + cs; c++) if (r !== r0 || c !== c0) covered.add(key(r, c));
+  }
+  const px = sheet.widths.map((w) => Math.round(w * 7 + 8));
+  const [fr, fc] = sheet.freeze || [0, 0];
+  let html = `<colgroup><col style="width:44px">${px.map((w) => `<col style="width:${w}px">`).join("")}</colgroup>`;
+  html += `<thead><tr><th class="corner"></th>${px.map((_, i) => `<th data-c="${i + 1}"${i + 1 < fc ? ' class="fl"' : ""}>${letter(i + 1)}</th>`).join("")}</tr></thead><tbody>`;
+  for (let r = 1; r <= sheet.rows; r++) {
+    html += `<tr data-r="${r}"><th data-r="${r}">${r}</th>`;
+    for (let c = 1; c <= ncol; c++) {
+      const k = key(r, c);
+      if (covered.has(k)) continue;
+      const x = cells.get(k), sp = span.get(k);
+      const cls = [x?.st || ""];
+      if (x?.note) cls.push("note");
+      // Like Excel, text spills into the next cell when that cell is empty.
+      // It stops at the first cell that holds something, so the spill is clipped to the empty cells' width.
+      let body = esc(x?.d);
+      if (x?.d && !x.st.includes("num") && !x.st.includes("wrap") && !x.st.includes("desc") && !x.st.includes("head") && !sp && !cells.get(key(r, c + 1))?.d && !covered.has(key(r, c + 1))) {
+        cls.push("ovf");
+        let room = px[c - 1] - 10, n = c + 1;
+        while (n <= ncol && !cells.get(key(r, n))?.d && !covered.has(key(r, n))) room += px[n++ - 1];
+        body = `<span class="spill" style="width:${room}px">${body}</span>`;
+      }
+      if (fr && r >= fr - 2 && r < fr) cls.push("st-r");
+      if (fc && c < fc && r >= fr - 2 && !(sp && sp[1] > 1)) cls.push("sl");
+      html += `<td data-r="${r}" data-c="${c}"${sp ? ` rowspan="${sp[0]}" colspan="${sp[1]}"` : ""} class="${cls.join(" ").trim()}">${body}</td>`;
+    }
+    html += "</tr>";
+  }
+  $("grid").innerHTML = html + "</tbody>";
+  $("grid").style.width = 44 + px.reduce((a, w) => a + w, 0) + "px";
+  // Frozen rows and columns: offsets come from the rendered sizes.
+  const headH = $("grid").tHead.rows[0].getBoundingClientRect().height;
+  if (fr) {
+    let top = headH;
+    for (let r = Math.max(1, fr - 2); r < fr; r++) {
+      const tr = $("grid").querySelector(`tr[data-r="${r}"]`);
+      tr.querySelectorAll("td.st-r").forEach((td) => { td.style.top = top + "px"; });
+      tr.querySelector("th").style.cssText = `top:${top}px;z-index:5`;
+      top += tr.getBoundingClientRect().height;
+    }
+  }
+  let left = 44;
+  for (let c = 1; c < fc; c++) {
+    $("grid").querySelectorAll(`td.sl[data-c="${c}"], thead th.fl[data-c="${c}"]`).forEach((el) => { el.style.left = left + "px"; });
+    left += px[c - 1];
+  }
+  document.querySelectorAll("#tabs button").forEach((b, i) => b.setAttribute("aria-selected", String(i === idx)));
+  const start = sheet.freeze ? { r: sheet.freeze[0], c: 1 } : { r: 1, c: 1 };
+  anchor = focus = start;
+  paint();
+  $("wrap").scrollTo(0, 0);
+}
+
+function range() {
+  return { r0: Math.min(anchor.r, focus.r), r1: Math.max(anchor.r, focus.r), c0: Math.min(anchor.c, focus.c), c1: Math.max(anchor.c, focus.c) };
+}
+
+function paint() {
+  const g = range();
+  $("grid").querySelectorAll("td.sel,td.act,th.hl").forEach((el) => el.classList.remove("sel", "act", "hl"));
+  let n = 0, sum = 0, count = 0;
+  for (let r = g.r0; r <= g.r1; r++) for (let c = g.c0; c <= g.c1; c++) {
+    const td = $("grid").querySelector(`td[data-r="${r}"][data-c="${c}"]`);
+    if (td) td.classList.add("sel");
+    const x = cells.get(key(r, c));
+    if (x?.d) count++;
+    if (x?.n != null) { n++; sum += x.n; }
+  }
+  for (let c = g.c0; c <= g.c1; c++) $("grid").querySelector(`thead th[data-c="${c}"]`)?.classList.add("hl");
+  for (let r = g.r0; r <= g.r1; r++) $("grid").querySelector(`tbody th[data-r="${r}"]`)?.classList.add("hl");
+  const act = $("grid").querySelector(`td[data-r="${focus.r}"][data-c="${focus.c}"]`);
+  act?.classList.add("act");
+  const one = g.r0 === g.r1 && g.c0 === g.c1;
+  $("namebox").textContent = one ? letter(focus.c) + focus.r : `${letter(g.c0)}${g.r0}:${letter(g.c1)}${g.r1}`;
+  $("formula").textContent = cells.get(key(focus.r, focus.c))?.bar ?? "";
+  // Excel's status bar: shown once more than one cell is selected.
+  $("stats").innerHTML = !one && count > 1
+    ? (n ? `<span>Average: ${fmtNum(sum / n)}</span>` : "") + `<span>Count: ${count}</span>` + (n ? `<span>Sum: ${fmtNum(sum)}</span>` : "")
+    : "";
+  act?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+const tdAt = (el) => el?.closest?.("td[data-r]");
+$("grid").addEventListener("mousedown", (e) => {
+  const td = tdAt(e.target);
+  if (!td) return;
+  const p = { r: +td.dataset.r, c: +td.dataset.c };
+  if (e.shiftKey && anchor) focus = p; else anchor = focus = p;
+  dragging = true;
+  $("wrap").focus({ preventScroll: true });
+  paint();
+});
+$("grid").addEventListener("mouseover", (e) => {
+  const td = tdAt(e.target);
+  const x = td && cells.get(key(+td.dataset.r, +td.dataset.c));
+  if (x?.note) {
+    const b = td.getBoundingClientRect(), pop = $("pop");
+    pop.textContent = x.note;
+    pop.style.display = "block";
+    pop.style.left = Math.min(b.right + 4, innerWidth - 310) + "px";
+    pop.style.top = Math.min(b.top, innerHeight - pop.offsetHeight - 8) + "px";
+  } else $("pop").style.display = "none";
+  if (dragging && td) { focus = { r: +td.dataset.r, c: +td.dataset.c }; paint(); }
+});
+$("grid").addEventListener("mouseleave", () => { $("pop").style.display = "none"; });
+addEventListener("mouseup", () => { dragging = false; });
+
+$("wrap").addEventListener("keydown", (e) => {
+  const d = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+  if (!d) return;
+  e.preventDefault();
+  const p = { r: Math.min(Math.max(focus.r + d[0], 1), sheet.rows), c: Math.min(Math.max(focus.c + d[1], 1), sheet.widths.length) };
+  if (e.shiftKey) focus = p; else anchor = focus = p;
+  paint();
+});
+
+const tsv = (g) => {
+  const lines = [];
+  for (let r = g.r0; r <= g.r1; r++) {
+    const row = [];
+    for (let c = g.c0; c <= g.c1; c++) {
+      const x = cells.get(key(r, c));
+      row.push(x?.n != null ? String(x.st.includes("num") && x.d.endsWith("%") ? x.d : x.n) : (x?.d ?? "").replace(/\s+/g, " "));
+    }
+    lines.push(row.join("\t"));
+  }
+  return lines.join("\n");
+};
+document.addEventListener("copy", (e) => {
+  if (!anchor || document.activeElement !== $("wrap")) return;
+  e.preventDefault();
+  e.clipboardData.setData("text/plain", tsv(range()));
+  say("Copied the selection. Paste it into Excel.");
+});
+$("copy-sheet").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(tsv({ r0: 1, r1: sheet.rows, c0: 1, c1: sheet.widths.length }));
+    say(`Copied "${sheet.name}". Paste it into Excel.`);
+  } catch {
+    say("This view blocked the copy. Select a range and press Ctrl+C instead.");
+  }
+});
+
+// The .xlsx is offered through the viewer's downloads capability where the page is hosted, or as a plain download from disk.
+const xlsxBytes = () => Uint8Array.from(atob(XLSX_B64), (ch) => ch.charCodeAt(0));
+const host = window.claude;
+if (host?.use) {
+  host.use("downloads").then((dl) => {
+    if (!dl) return;
+    $("download").hidden = false;
+    $("download").onclick = async () => {
+      try { await dl.save({ filename: BOOK.title, data: xlsxBytes() }); say(`Saved ${BOOK.title}.`); }
+      catch (err) { say(err?.code === "declined" ? "Download cancelled." : "This view can't save files."); }
+    };
+  }).catch(() => {});
+} else {
+  $("download").hidden = false;
+  $("download").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([xlsxBytes()], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    a.download = BOOK.title;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+}
+
+$("book-title").textContent = BOOK.title;
+$("tabs").innerHTML = BOOK.sheets.map((s, i) => `<button type="button" role="tab" data-i="${i}">${esc(s.name)}</button>`).join("");
+$("tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (b) location.hash = BOOK.sheets[+b.dataset.i].slug;
+});
+const fromHash = () => {
+  const i = BOOK.sheets.findIndex((s) => "#" + s.slug === location.hash);
+  render(i < 0 ? 0 : i);
+};
+addEventListener("hashchange", fromHash);
+fromHash();
+}
+</script>
+</body>
+</html>

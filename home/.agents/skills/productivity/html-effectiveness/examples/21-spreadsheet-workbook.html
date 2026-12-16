@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Invoices vs purchase orders</title>
+<meta name="claude:search" content="An Excel-style workbook page comparing invoices with their purchase orders: sheet tabs, formula bar, frozen panes, notes and a status bar sum. Illustrative figures.">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#fff,#1e1e1e);--ink:light-dark(#000,#e6e6e6);--grid:light-dark(#e1e1e1,#3a3a3a);
+  --hdr:light-dark(#f3f3f3,#2b2b2b);--hdr-ink:light-dark(#444,#bdbdbd);--hdr-sel:light-dark(#d2d2d2,#454545);
+  --chrome:light-dark(#f3f3f3,#252525);--line:light-dark(#d4d4d4,#3f3f3f);
+  --green:light-dark(#217346,#3a9b63);--green-ink:light-dark(#185c37,#7fd1a1);
+  --sel:light-dark(rgba(33,115,70,.13),rgba(58,155,99,.22));
+  --input:light-dark(#0000ff,#8ab4ff);--red:light-dark(#c00000,#ff8080);--muted:light-dark(#595959,#a8a8a8);
+  --b-gray:light-dark(#f2f2f2,#2e2e2e);--b-blue:light-dark(#ddebf7,#1f3445);--b-green:light-dark(#e2efda,#23371f);
+  --b-orange:light-dark(#fce4d6,#47301f);--b-yellow:light-dark(#fff2cc,#463d1d);--b-plain:light-dark(#f2f2f2,#2e2e2e);
+  --tot:light-dark(#f2f2f2,#2a2a2a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.35 Aptos,Calibri,Carlito,"Segoe UI",Arial,sans-serif;overflow:hidden}
+#app{display:flex;flex-direction:column;height:100dvh}
+#titlebar{display:flex;align-items:center;gap:10px;background:var(--green);color:#fff;padding:6px 12px;flex-wrap:wrap}
+#titlebar h1{font-size:13px;font-weight:600;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#titlebar button{font:inherit;font-size:12.5px;color:#fff;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.45);border-radius:3px;padding:4px 10px;cursor:pointer;min-height:28px}
+#titlebar button:hover{background:rgba(255,255,255,.26)}
+#titlebar button:focus-visible,#tabs button:focus-visible{outline:2px solid #fff;outline-offset:1px}
+#fbar{display:flex;align-items:stretch;border-bottom:1px solid var(--line);background:var(--bg);min-height:28px}
+#namebox{width:96px;flex:none;border-right:1px solid var(--line);padding:5px 8px;font-size:12.5px;white-space:nowrap;overflow:hidden}
+#fx{flex:none;padding:5px 10px;color:var(--muted);font-style:italic;font-family:Cambria,Georgia,serif;border-right:1px solid var(--line)}
+#formula{flex:1;padding:5px 10px;white-space:nowrap;overflow-x:auto;font-size:12.5px}
+#wrap{flex:1;overflow:auto;position:relative;outline:none}
+table{border-collapse:separate;border-spacing:0;table-layout:fixed;width:max-content}
+th,td{border-right:1px solid var(--grid);border-bottom:1px solid var(--grid);padding:2px 5px;white-space:nowrap;overflow:hidden;vertical-align:bottom;text-align:left;font-weight:400}
+thead th{position:sticky;top:0;z-index:4;background:var(--hdr);color:var(--hdr-ink);text-align:center;font-size:12px;padding:3px 0}
+tbody th{position:sticky;left:0;z-index:3;background:var(--hdr);color:var(--hdr-ink);text-align:right;font-size:12px;padding:2px 6px}
+thead th.corner{left:0;z-index:6}thead th.fl{z-index:5}
+th.hl{background:var(--hdr-sel);color:var(--green-ink);font-weight:600}
+td{background:transparent;cursor:cell;user-select:none}
+td.st-r,td.sl{position:sticky;background-color:var(--bg)}td.sl{z-index:2}td.st-r{z-index:3}td.st-r.sl{z-index:4}
+td.ovf{overflow:visible}td.ovf .spill{display:block;overflow:hidden;text-overflow:clip}
+td.num{text-align:right}
+td.in{color:var(--input)}
+td.neg{color:var(--red)}
+td.diff{background:light-dark(#ffc7ce,#4d2228);color:light-dark(#9c0006,#ffb3ba)}
+td.b,td.head,td.tot{font-weight:700}
+td.i{font-style:italic}
+td.title{font-size:18px;font-weight:700;padding-top:8px}
+td.h{font-size:15px;padding-top:14px}
+td.desc{white-space:normal;font-style:italic;color:var(--muted);vertical-align:top;padding:4px 5px 8px}
+td.wrap{white-space:normal;vertical-align:top}
+td.band{text-align:center;font-size:11px;letter-spacing:.06em;color:var(--muted);font-weight:700}
+td.head{white-space:normal;vertical-align:bottom;border-bottom:2px solid var(--muted)}
+td.tot{background:var(--tot);border-bottom:3px double var(--muted)}
+td.b-gray{background:var(--b-gray)}td.b-blue{background:var(--b-blue)}td.b-green{background:var(--b-green)}
+td.b-orange{background:var(--b-orange)}td.b-yellow{background:var(--b-yellow)}td.b-plain{background:var(--b-plain)}
+td.note:not(.st-r):not(.sl){position:relative}
+td.note::after{content:"";position:absolute;top:0;right:0;border:4px solid transparent;border-top-color:var(--red);border-right-color:var(--red)}
+td.sel{box-shadow:inset 0 0 0 999px var(--sel)}
+td.act{outline:2px solid var(--green);outline-offset:-2px}
+#pop{position:fixed;z-index:20;max-width:300px;background:light-dark(#ffffe1,#3a3a2a);color:var(--ink);border:1px solid var(--muted);padding:6px 8px;font-size:12px;line-height:1.4;box-shadow:2px 2px 4px rgba(0,0,0,.2);display:none;white-space:normal}
+#tabs{display:flex;align-items:stretch;background:var(--chrome);border-top:1px solid var(--line);overflow-x:auto;flex:none;padding-left:8px}
+#tabs button{flex:none;font:inherit;font-size:12.5px;background:transparent;color:var(--ink);border:0;border-right:1px solid var(--line);padding:6px 14px;cursor:pointer;white-space:nowrap;min-height:32px}
+#tabs button[aria-selected=true]{background:var(--bg);color:var(--green-ink);font-weight:700;box-shadow:inset 0 -3px 0 var(--green)}
+#tabs button:focus-visible{outline:2px solid var(--green);outline-offset:-2px}
+#status{display:flex;gap:22px;justify-content:space-between;background:var(--chrome);border-top:1px solid var(--line);padding:4px 12px;font-size:12px;color:var(--muted);flex:none;flex-wrap:wrap}
+#stats{display:flex;gap:18px;flex-wrap:wrap}
+@media(max-width:600px){#namebox{width:64px}#fx{display:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="titlebar">
+    <h1 id="book-title"></h1>
+    <button type="button" id="copy-sheet" title="Copies this sheet as tab-separated text; paste it into Excel">Copy sheet</button>
+    <button type="button" id="download" hidden>Download .xlsx</button>
+  </header>
+  <div id="fbar"><div id="namebox" aria-label="Selected cell">A1</div><div id="fx">fx</div><div id="formula" aria-label="Cell contents"></div></div>
+  <div id="wrap" tabindex="0" aria-label="Sheet grid. Arrow keys move, Shift extends, Ctrl+C copies."><table id="grid"></table></div>
+  <nav id="tabs" role="tablist" aria-label="Sheets"></nav>
+  <footer id="status"><span id="msg">Ready</span><span id="stats"></span></footer>
+</div>
+<div id="pop" role="tooltip"></div>
+<script>
+{
+const BOOK = {"title":"Invoices vs POs.xlsx","sheets":[{"name":"Read me","slug":"read-me","widths":[120],"rows":5,"freeze":null,"merges":[],"cells":[[1,1,"Invoices vs purchase orders (illustrative figures)","Invoices vs purchase orders (illustrative figures)",null,"title",null],[2,1,"What this is","What this is",null,"b h",null],[3,1,"A worked example of the spreadsheet form: five invoices whose totals differ from their purchase orders.","A worked example of the spreadsheet form: five invoices whose totals differ from their purchase orders.",null,"wrap",null],[4,1,"Reading the cells","Reading the cells",null,"b h",null],[5,1,"Blue numbers are inputs; black numbers are formulas (click one to see it in the formula bar). Red cells disagree with the purchase order. Headers with a red corner carry a note. Negatives are in parentheses; a dash is zero.","Blue numbers are inputs; black numbers are formulas (click one to see it in the formula bar). Red cells disagree with the purchase order. Headers with a red corner carry a note. Negatives are in parentheses; a dash is zero.",null,"wrap",null]]},{"name":"Summary","slug":"summary","widths":[34,14],"rows":7,"freeze":null,"merges":[],"cells":[[1,1,"Summary","Summary",null,"title",null],[3,1,"Measure","Measure",null,"head b-gray",null],[3,2,"Value","Value",null,"head b-gray num",null],[4,1,"Invoices that differ","Invoices that differ",null,"",null],[4,2,"5","=COUNT('Invoices vs POs'!E5:E9)",5,"num",null],[5,1,"Ordered $","Ordered $",null,"",null],[5,2,"15,110.00","='Invoices vs POs'!E10",15110.0,"num",null],[6,1,"Billed $","Billed $",null,"",null],[6,2,"15,725.00","='Invoices vs POs'!H10",15725.0,"num",null],[7,1,"Over / (under) $","Over / (under) $",null,"",null],[7,2,"615.00","=B6-B5",615.0,"num",null]]},{"name":"Invoices vs POs","slug":"invoices-vs-pos","widths":[18,11,8,10,12,8,10,12,13,9,40],"rows":10,"freeze":[5,2],"merges":[[2,1,1,10],[3,2,1,1],[3,3,1,3],[3,6,1,3],[3,9,1,2],[3,11,1,1]],"cells":[[1,1,"Invoices vs POs","Invoices vs POs",null,"title",null],[2,1,"Every invoice whose total differs from its purchase order. Blue numbers are inputs; black are formulas. Red cells disagree with the order.","Every invoice whose total differs from its purchase order. Blue numbers are inputs; black are formulas. Red cells disagree with the order.",null,"desc",null],[3,1,"","",null,"band b-gray",null],[3,2,"","",null,"band b-gray",null],[3,3,"PURCHASE ORDER","PURCHASE ORDER",null,"band b-blue",null],[3,4,"","",null,"band b-blue",null],[3,5,"","",null,"band b-blue",null],[3,6,"INVOICE","INVOICE",null,"band b-orange",null],[3,7,"","",null,"band b-orange",null],[3,8,"","",null,"band b-orange",null],[3,9,"DIFFERENCE","DIFFERENCE",null,"band b-yellow",null],[3,10,"","",null,"band b-yellow",null],[3,11,"","",null,"band b-plain",null],[4,1,"Vendor","Vendor",null,"head b-gray",null],[4,2,"Invoice","Invoice",null,"head b-gray",null],[4,3,"Qty","Qty",null,"head b-blue num","Quantity on the purchase order."],[4,4,"Unit $","Unit $",null,"head b-blue num",null],[4,5,"Total $","Total $",null,"head b-blue num","Qty x unit price."],[4,6,"Qty","Qty",null,"head b-orange num",null],[4,7,"Unit $","Unit $",null,"head b-orange num",null],[4,8,"Total $","Total $",null,"head b-orange num","Qty x unit price as billed."],[4,9,"Over / (under) $","Over / (under) $",null,"head b-yellow num","Invoice total minus PO total: positive means billed more than ordered."],[4,10,"% of PO","% of PO",null,"head b-yellow num",null],[4,11,"Note","Note",null,"head b-plain",null],[5,1,"Alder Supply","Alder Supply",null,"",null],[5,2,"INV-1041","INV-1041",null,"",null],[5,3,"120","120",120,"num in",null],[5,4,"14.50","14.5",14.5,"num in",null],[5,5,"1,740.00","=C5*D5",1740.0,"num",null],[5,6,"120","120",120,"num in",null],[5,7,"15.25","15.25",15.25,"num in diff",null],[5,8,"1,830.00","=F5*G5",1830.0,"num",null],[5,9,"90.00","=H5-E5",90.0,"num",null],[5,10,"5.17%","=I5/E5",0.05172413793103448,"num",null],[5,11,"Price rose after the PO was cut.","Price rose after the PO was cut.",null,"wrap",null],[6,1,"Birch & Co","Birch & Co",null,"",null],[6,2,"INV-2213","INV-2213",null,"",null],[6,3,"40","40",40,"num in",null],[6,4,"210.00","210",210.0,"num in",null],[6,5,"8,400.00","=C6*D6",8400.0,"num",null],[6,6,"44","44",44,"num in diff",null],[6,7,"210.00","210",210.0,"num in",null],[6,8,"9,240.00","=F6*G6",9240.0,"num",null],[6,9,"840.00","=H6-E6",840.0,"num",null],[6,10,"10.00%","=I6/E6",0.1,"num",null],[6,11,"4 extra units shipped; receiving confirmed 40.","4 extra units shipped; receiving confirmed 40.",null,"wrap",null],[7,1,"Cedar Freight","Cedar Freight",null,"",null],[7,2,"INV-0377","INV-0377",null,"",null],[7,3,"1","1",1,"num in",null],[7,4,"1,850.00","1850",1850.0,"num in",null],[7,5,"1,850.00","=C7*D7",1850.0,"num",null],[7,6,"1","1",1,"num in",null],[7,7,"1,650.00","1650",1650.0,"num in diff",null],[7,8,"1,650.00","=F7*G7",1650.0,"num",null],[7,9,"(200.00)","=H7-E7",-200.0,"num neg",null],[7,10,"(10.81%)","=I7/E7",-0.10810810810810811,"num",null],[7,11,"Fuel surcharge waived.","Fuel surcharge waived.",null,"wrap",null],[8,1,"Dogwood Tools","Dogwood Tools",null,"",null],[8,2,"INV-5520","INV-5520",null,"",null],[8,3,"75","75",75,"num in",null],[8,4,"32.00","32",32.0,"num in",null],[8,5,"2,400.00","=C8*D8",2400.0,"num",null],[8,6,"70","70",70,"num in diff",null],[8,7,"32.00","32",32.0,"num in",null],[8,8,"2,240.00","=F8*G8",2240.0,"num",null],[8,9,"(160.00)","=H8-E8",-160.0,"num neg",null],[8,10,"(6.67%)","=I8/E8",-0.06666666666666667,"num",null],[8,11,"Backordered 5; second invoice expected.","Backordered 5; second invoice expected.",null,"wrap",null],[9,1,"Elm Packaging","Elm Packaging",null,"",null],[9,2,"INV-0912","INV-0912",null,"",null],[9,3,"300","300",300,"num in",null],[9,4,"2.40","2.4",2.4,"num in",null],[9,5,"720.00","=C9*D9",720.0,"num",null],[9,6,"300","300",300,"num in",null],[9,7,"2.55","2.55",2.55,"num in diff",null],[9,8,"765.00","=F9*G9",765.0,"num",null],[9,9,"45.00","=H9-E9",45.0,"num",null],[9,10,"6.25%","=I9/E9",0.0625,"num",null],[9,11,"","",null,"wrap",null],[10,1,"Total (5 invoices)","Total (5 invoices)",null,"tot b",null],[10,2,"","",null,"tot",null],[10,3,"","",null,"tot",null],[10,4,"","",null,"tot",null],[10,5,"15,110.00","=SUM(E5:E9)",15110.0,"tot b num",null],[10,6,"","",null,"tot",null],[10,7,"","",null,"tot",null],[10,8,"15,725.00","=SUM(H5:H9)",15725.0,"tot b num",null],[10,9,"615.00","=SUM(I5:I9)",615.0,"tot b num",null],[10,10,"","",null,"tot",null],[10,11,"","",null,"tot",null]]}]};
+const XLSX_B64 = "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";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+const letter = (i) => { let s = ""; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+const fmtNum = (v) => v.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+
+let sheet = null, cells = new Map(), anchor = null, focus = null, dragging = false, msgTimer = 0;
+const key = (r, c) => r + "," + c;
+const say = (t) => { $("msg").textContent = t; clearTimeout(msgTimer); msgTimer = setTimeout(() => { $("msg").textContent = "Ready"; }, 4000); };
+
+function render(idx) {
+  sheet = BOOK.sheets[idx];
+  cells = new Map(sheet.cells.map(([r, c, d, bar, n, st, note]) => [key(r, c), { r, c, d, bar, n, st, note }]));
+  const ncol = sheet.widths.length, covered = new Set(), span = new Map();
+  for (const [r0, c0, rs, cs] of sheet.merges) {
+    span.set(key(r0, c0), [rs, cs]);
+    for (let r = r0; r < r0 + rs; r++) for (let c = c0; c < c0 + cs; c++) if (r !== r0 || c !== c0) covered.add(key(r, c));
+  }
+  const px = sheet.widths.map((w) => Math.round(w * 7 + 8));
+  const [fr, fc] = sheet.freeze || [0, 0];
+  let html = `<colgroup><col style="width:44px">${px.map((w) => `<col style="width:${w}px">`).join("")}</colgroup>`;
+  html += `<thead><tr><th class="corner"></th>${px.map((_, i) => `<th data-c="${i + 1}"${i + 1 < fc ? ' class="fl"' : ""}>${letter(i + 1)}</th>`).join("")}</tr></thead><tbody>`;
+  for (let r = 1; r <= sheet.rows; r++) {
+    html += `<tr data-r="${r}"><th data-r="${r}">${r}</th>`;
+    for (let c = 1; c <= ncol; c++) {
+      const k = key(r, c);
+      if (covered.has(k)) continue;
+      const x = cells.get(k), sp = span.get(k);
+      const cls = [x?.st || ""];
+      if (x?.note) cls.push("note");
+      // Like Excel, text spills into the next cell when that cell is empty.
+      // It stops at the first cell that holds something, so the spill is clipped to the empty cells' width.
+      let body = esc(x?.d);
+      if (x?.d && !x.st.includes("num") && !x.st.includes("wrap") && !x.st.includes("desc") && !x.st.includes("head") && !sp && !cells.get(key(r, c + 1))?.d && !covered.has(key(r, c + 1))) {
+        cls.push("ovf");
+        let room = px[c - 1] - 10, n = c + 1;
+        while (n <= ncol && !cells.get(key(r, n))?.d && !covered.has(key(r, n))) room += px[n++ - 1];
+        body = `<span class="spill" style="width:${room}px">${body}</span>`;
+      }
+      if (fr && r >= fr - 2 && r < fr) cls.push("st-r");
+      if (fc && c < fc && r >= fr - 2 && !(sp && sp[1] > 1)) cls.push("sl");
+      html += `<td data-r="${r}" data-c="${c}"${sp ? ` rowspan="${sp[0]}" colspan="${sp[1]}"` : ""} class="${cls.join(" ").trim()}">${body}</td>`;
+    }
+    html += "</tr>";
+  }
+  $("grid").innerHTML = html + "</tbody>";
+  $("grid").style.width = 44 + px.reduce((a, w) => a + w, 0) + "px";
+  // Frozen rows and columns: offsets come from the rendered sizes.
+  const headH = $("grid").tHead.rows[0].getBoundingClientRect().height;
+  if (fr) {
+    let top = headH;
+    for (let r = Math.max(1, fr - 2); r < fr; r++) {
+      const tr = $("grid").querySelector(`tr[data-r="${r}"]`);
+      tr.querySelectorAll("td.st-r").forEach((td) => { td.style.top = top + "px"; });
+      tr.querySelector("th").style.cssText = `top:${top}px;z-index:5`;
+      top += tr.getBoundingClientRect().height;
+    }
+  }
+  let left = 44;
+  for (let c = 1; c < fc; c++) {
+    $("grid").querySelectorAll(`td.sl[data-c="${c}"], thead th.fl[data-c="${c}"]`).forEach((el) => { el.style.left = left + "px"; });
+    left += px[c - 1];
+  }
+  document.querySelectorAll("#tabs button").forEach((b, i) => b.setAttribute("aria-selected", String(i === idx)));
+  const start = sheet.freeze ? { r: sheet.freeze[0], c: 1 } : { r: 1, c: 1 };
+  anchor = focus = start;
+  paint();
+  $("wrap").scrollTo(0, 0);
+}
+
+function range() {
+  return { r0: Math.min(anchor.r, focus.r), r1: Math.max(anchor.r, focus.r), c0: Math.min(anchor.c, focus.c), c1: Math.max(anchor.c, focus.c) };
+}
+
+function paint() {
+  const g = range();
+  $("grid").querySelectorAll("td.sel,td.act,th.hl").forEach((el) => el.classList.remove("sel", "act", "hl"));
+  let n = 0, sum = 0, count = 0;
+  for (let r = g.r0; r <= g.r1; r++) for (let c = g.c0; c <= g.c1; c++) {
+    const td = $("grid").querySelector(`td[data-r="${r}"][data-c="${c}"]`);
+    if (td) td.classList.add("sel");
+    const x = cells.get(key(r, c));
+    if (x?.d) count++;
+    if (x?.n != null) { n++; sum += x.n; }
+  }
+  for (let c = g.c0; c <= g.c1; c++) $("grid").querySelector(`thead th[data-c="${c}"]`)?.classList.add("hl");
+  for (let r = g.r0; r <= g.r1; r++) $("grid").querySelector(`tbody th[data-r="${r}"]`)?.classList.add("hl");
+  const act = $("grid").querySelector(`td[data-r="${focus.r}"][data-c="${focus.c}"]`);
+  act?.classList.add("act");
+  const one = g.r0 === g.r1 && g.c0 === g.c1;
+  $("namebox").textContent = one ? letter(focus.c) + focus.r : `${letter(g.c0)}${g.r0}:${letter(g.c1)}${g.r1}`;
+  $("formula").textContent = cells.get(key(focus.r, focus.c))?.bar ?? "";
+  // Excel's status bar: shown once more than one cell is selected.
+  $("stats").innerHTML = !one && count > 1
+    ? (n ? `<span>Average: ${fmtNum(sum / n)}</span>` : "") + `<span>Count: ${count}</span>` + (n ? `<span>Sum: ${fmtNum(sum)}</span>` : "")
+    : "";
+  act?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+const tdAt = (el) => el?.closest?.("td[data-r]");
+$("grid").addEventListener("mousedown", (e) => {
+  const td = tdAt(e.target);
+  if (!td) return;
+  const p = { r: +td.dataset.r, c: +td.dataset.c };
+  if (e.shiftKey && anchor) focus = p; else anchor = focus = p;
+  dragging = true;
+  $("wrap").focus({ preventScroll: true });
+  paint();
+});
+$("grid").addEventListener("mouseover", (e) => {
+  const td = tdAt(e.target);
+  const x = td && cells.get(key(+td.dataset.r, +td.dataset.c));
+  if (x?.note) {
+    const b = td.getBoundingClientRect(), pop = $("pop");
+    pop.textContent = x.note;
+    pop.style.display = "block";
+    pop.style.left = Math.min(b.right + 4, innerWidth - 310) + "px";
+    pop.style.top = Math.min(b.top, innerHeight - pop.offsetHeight - 8) + "px";
+  } else $("pop").style.display = "none";
+  if (dragging && td) { focus = { r: +td.dataset.r, c: +td.dataset.c }; paint(); }
+});
+$("grid").addEventListener("mouseleave", () => { $("pop").style.display = "none"; });
+addEventListener("mouseup", () => { dragging = false; });
+
+$("wrap").addEventListener("keydown", (e) => {
+  const d = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+  if (!d) return;
+  e.preventDefault();
+  const p = { r: Math.min(Math.max(focus.r + d[0], 1), sheet.rows), c: Math.min(Math.max(focus.c + d[1], 1), sheet.widths.length) };
+  if (e.shiftKey) focus = p; else anchor = focus = p;
+  paint();
+});
+
+const tsv = (g) => {
+  const lines = [];
+  for (let r = g.r0; r <= g.r1; r++) {
+    const row = [];
+    for (let c = g.c0; c <= g.c1; c++) {
+      const x = cells.get(key(r, c));
+      row.push(x?.n != null ? String(x.st.includes("num") && x.d.endsWith("%") ? x.d : x.n) : (x?.d ?? "").replace(/\s+/g, " "));
+    }
+    lines.push(row.join("\t"));
+  }
+  return lines.join("\n");
+};
+document.addEventListener("copy", (e) => {
+  if (!anchor || document.activeElement !== $("wrap")) return;
+  e.preventDefault();
+  e.clipboardData.setData("text/plain", tsv(range()));
+  say("Copied the selection. Paste it into Excel.");
+});
+$("copy-sheet").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(tsv({ r0: 1, r1: sheet.rows, c0: 1, c1: sheet.widths.length }));
+    say(`Copied "${sheet.name}". Paste it into Excel.`);
+  } catch {
+    say("This view blocked the copy. Select a range and press Ctrl+C instead.");
+  }
+});
+
+// The .xlsx is offered through the viewer's downloads capability where the page is hosted, or as a plain download from disk.
+const xlsxBytes = () => Uint8Array.from(atob(XLSX_B64), (ch) => ch.charCodeAt(0));
+const host = window.claude;
+if (host?.use) {
+  host.use("downloads").then((dl) => {
+    if (!dl) return;
+    $("download").hidden = false;
+    $("download").onclick = async () => {
+      try { await dl.save({ filename: BOOK.title, data: xlsxBytes() }); say(`Saved ${BOOK.title}.`); }
+      catch (err) { say(err?.code === "declined" ? "Download cancelled." : "This view can't save files."); }
+    };
+  }).catch(() => {});
+} else {
+  $("download").hidden = false;
+  $("download").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([xlsxBytes()], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    a.download = BOOK.title;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+}
+
+$("book-title").textContent = BOOK.title;
+$("tabs").innerHTML = BOOK.sheets.map((s, i) => `<button type="button" role="tab" data-i="${i}">${esc(s.name)}</button>`).join("");
+$("tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (b) location.hash = BOOK.sheets[+b.dataset.i].slug;
+});
+const fromHash = () => {
+  const i = BOOK.sheets.findIndex((s) => "#" + s.slug === location.hash);
+  render(i < 0 ? 0 : i);
+};
+addEventListener("hashchange", fromHash);
+fromHash();
+}
+</script>
+</body>
+</html>

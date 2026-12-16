@@ -1,6 +1,6 @@
 # Wireframes
 
-Low-fidelity structure: what belongs on the screen and how the task flows, before visual design. The one form that departs from the house look.
+Low-fidelity structure: what belongs on the screen and how the task flows, before visual design. It departs from the house look for grayscale.
 
 ## Establish the review question
 

@@ -22,7 +22,7 @@ The look is constant; the structure is earned per artifact. Every layout choice 
    Authority runs: the user's explicit instructions, then the project's own design system (tokens, components, `DESIGN.md`), then this house style. Sharpen a fuzzy subject to one concrete purpose before laying anything out.
 2. **Load the form.** Read the form's reference file and 1-2 of its examples in full. The layout vocabulary lives in the examples.
 3. **Steal structure, not strings.** Lift layout, card patterns, and CSS. Every word comes from the user's actual material: real names, real numbers, real file paths. Where content is missing, ask one targeted question or mark it visibly as illustrative.
-4. **Write one file.** Start from `starter.html`. Inline `<style>`, inline SVG, system fonts, a dash of vanilla JS for toggles, tabs, and scroll highlights. The file works opened straight from disk.
+4. **Write one file.** Start from `starter.html` (a spreadsheet is generated instead: see its reference). Inline `<style>`, inline SVG, system fonts, a dash of vanilla JS for toggles, tabs, and scroll highlights. The file works opened straight from disk.
 5. **Verify.** Open it with `agent-browser` at ~1280px and ~390px. Done when: console is clean, the body has no horizontal scroll, every control has been exercised, nothing clips or overlaps, and the form's own checks pass. If no browser is available, say which checks went unrun.
 6. **Hand off.** Return the absolute path and a short note on the structural choices and anything deliberately left out.
 
@@ -39,6 +39,7 @@ The look is constant; the structure is earned per artifact. Every layout choice 
 | Visual exploration | [interfaces.md](references/interfaces.md) | `02` 2-4 directions side by side, light/dark toggle; `05` design-system token reference |
 | Diagram, chart | [diagrams.md](references/diagrams.md) | `13` annotated flowchart with side panel; `15` inline concept diagrams; `10` spot illustrations / header art |
 | Wireframe | [wireframes.md](references/wireframes.md) | `02` for the direction switcher only; the look is grayscale |
+| Spreadsheet, reconciliation, ledger | [spreadsheets.md](references/spreadsheets.md) | `21` Excel-style workbook with its .xlsx, built by `assets/spreadsheet/demo.py`; the look is Excel's |
 
 Examples live in `examples/NN-*.html`. A request spanning forms reads every reference that applies, then gives the page one coherent structure.
 
