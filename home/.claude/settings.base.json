@@ -4,8 +4,6 @@
     "ENABLE_TOOL_SEARCH": "true",
     "CLAUDE_CODE_NO_FLICKER": "1",
     "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1",
-    "IMPECCABLE_CONTEXT_DIR": ".impeccable",
-    "IMPECCABLE_NO_TELEMETRY": "1",
     "CLAUDE_CODE_PLUGIN_DIRS": "~/.claude/mods",
     "CLAUDE_CODE_SUBAGENT_MODEL": "opus"
   },
@@ -91,7 +89,6 @@
     "gh-stack": "name-only",
     "grilling": "name-only",
     "handoff": "name-only",
-    "impeccable": "name-only",
     "implement": "name-only",
     "librarian": "name-only",
     "opentui": "name-only",

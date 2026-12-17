@@ -302,28 +302,6 @@
         "Added a CLAUDE_CONFIG_DIR passthrough (pane split --env) before agent start: we run several Claude accounts via CLAUDE_CONFIG_DIR, and Herdr panes inherit the server's env, so a started Claude agent otherwise falls back to the default account instead of the caller's (user decision)."
       ]
     },
-    "impeccable": {
-      "author": "pbakaus",
-      "source": {
-        "repo": "pbakaus/impeccable",
-        "ref": "main",
-        "path": ".claude/skills/impeccable"
-      },
-      "localPath": "engineering/impeccable",
-      "sync": {
-        "commit": "a5e851836e762f73cd00282c20e4311ac059303f",
-        "tree": "67e6a5e8f109735a98df4f3207bfb58061bd75e5",
-        "at": "2026-12-15"
-      },
-      "status": {
-        "state": "tracked"
-      },
-      "localChanges": [
-        "allowed-tools pre-approves Bash(${CLAUDE_SKILL_DIR}/scripts/impeccable *) and all launcher paths use ${CLAUDE_SKILL_DIR}, because the skill is installed user-level, not per project.",
-        "PRODUCT.md and DESIGN.md live in PROJECT_ROOT/.impeccable/ (IMPECCABLE_CONTEXT_DIR=.impeccable in user settings) to keep project roots clean; document.md and init.md write there.",
-        "Rewrote npx/npm commands to pnpm (dlx/exec/add): npm and npx are not installed here."
-      ]
-    },
     "implement": {
       "author": "mattpocock",
       "source": {

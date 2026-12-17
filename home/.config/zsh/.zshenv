@@ -13,11 +13,6 @@ export EDITOR='nano'
 # image/volume prunes that wipe the CLI's own `supabase telemetry disable` state.
 export SUPABASE_TELEMETRY_DISABLED=1
 
-# Opt out of Impeccable's usage pings and saved-report uploads. The engine also
-# honors `"telemetry": false` in ~/.impeccable/config.json, but that file lives
-# outside this repo, so a fresh machine or a wiped ~/.impeccable would lose it.
-export IMPECCABLE_NO_TELEMETRY=1
-
 # XDG directories
 export XDG_CONFIG_HOME="$HOME/.config"
 export XDG_DATA_HOME="$HOME/.local/share"
