@@ -353,13 +353,18 @@ func convertAntigravity(a agentFile, source string) (result, error) {
 	if len(tools) > 0 {
 		lines = append(lines, yamlStringList("tools", tools))
 	}
-	if skills := splitList(a.fields["skills"]); len(skills) > 0 {
-		paths := make([]string, len(skills))
-		for i, s := range skills {
-			// Generated agents live in ~/.gemini/config/agents/<name>.md; three
-			// levels up reaches ~, where dot links every skill into .agents/skills.
-			paths[i] = "../../../.agents/skills/" + s
+	var paths []string
+	for _, s := range splitList(a.fields["skills"]) {
+		// A plugin skill (plugin:skill) exists only inside Claude Code, with
+		// no directory under .agents/skills, so it has no path to give.
+		if strings.Contains(s, ":") {
+			continue
 		}
+		// Generated agents live in ~/.gemini/config/agents/<name>.md; three
+		// levels up reaches ~, where dot links every skill into .agents/skills.
+		paths = append(paths, "../../../.agents/skills/"+s)
+	}
+	if len(paths) > 0 {
 		lines = append(lines, yamlStringList("skills", paths))
 	}
 

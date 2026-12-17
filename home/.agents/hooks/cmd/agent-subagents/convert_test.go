@@ -266,6 +266,25 @@ func TestConvertAntigravity(t *testing.T) {
 				"skills:\n  - ../../../.agents/skills/impeccable",
 		},
 		{
+			name: "plugin skills dropped: dot links only user skills into .agents/skills",
+			fields: map[string]string{
+				"name": "design-consultant", "description": "Reviews UX",
+				"skills": "grilling, ui:interface", "tools": "Read",
+			},
+			wantMeta: "name: design-consultant\ndescription: \"Reviews UX\"\nsubagent: true\nmainAgent: false\n" +
+				"tools:\n  - read_file\n" +
+				"skills:\n  - ../../../.agents/skills/grilling",
+		},
+		{
+			name: "only plugin skills leaves no skills list",
+			fields: map[string]string{
+				"name": "design-consultant", "description": "Reviews UX",
+				"skills": "ui:interface", "tools": "Read",
+			},
+			wantMeta: "name: design-consultant\ndescription: \"Reviews UX\"\nsubagent: true\nmainAgent: false\n" +
+				"tools:\n  - read_file",
+		},
+		{
 			name: "disallowedTools without allowlist subtracts from default tools",
 			fields: map[string]string{
 				"name": "vet-verifier", "description": "Verifies findings",
