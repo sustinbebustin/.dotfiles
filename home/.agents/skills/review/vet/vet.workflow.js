@@ -163,7 +163,7 @@ Set lens to "comments" and category to "comments" on every finding.`
   if (r.agent === 'design-consultant') {
     return `Review mode. The change is described in the briefing at ${A.briefing}; read it first and run its diff commands verbatim.
 ${files}${note}
-Set lens to "design". Use the impeccable references for depth, not their report format, and never run an ask-the-user flow.`
+Set lens to "design". Use the interface skill's references for depth, not their report format, and never run an ask-the-user flow.`
   }
   const lensFiles = r.lenses.map(l => `- ${A.lens_dir}/${l}.md`).join('\n')
   return `Review the change described in the briefing at ${A.briefing}. Read it first: its diff commands are the only correct ones.
