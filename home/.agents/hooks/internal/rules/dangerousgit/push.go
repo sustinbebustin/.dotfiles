@@ -2,6 +2,8 @@ package dangerousgit
 
 import (
 	"fmt"
+	"path"
+	"regexp"
 	"strings"
 
 	"agent-hooks/internal/hook"
@@ -165,6 +167,15 @@ func checkRefspec(spec string, mainGranted bool) (hook.Verdict, bool) {
 		dst = src
 	}
 	branch, isBranch := strings.CutPrefix(dst, "refs/heads/")
+	// A short name git resolves to a tag pushes the tag, under whatever name
+	// dst gives it, and a tag can start a release. Which a short name is
+	// depends on the repository, so one named like a version asks.
+	for _, name := range []string{src, dst} {
+		if !strings.HasPrefix(name, "refs/heads/") && versionName.MatchString(path.Base(name)) {
+			return hook.Asked(fmt.Sprintf("git push of %q, which may be a tag and start a release - allow?",
+				name)), true
+		}
+	}
 	switch {
 	case dst == "" || dst == "HEAD":
 		return hook.Asked(fmt.Sprintf("git push %s writes whatever is checked out, "+
@@ -176,6 +187,12 @@ func checkRefspec(spec string, mainGranted bool) (hook.Verdict, bool) {
 	}
 	return hook.Verdict{}, false
 }
+
+// versionName matches a release tag's name: v and a number (v1), or a dotted
+// version with or without the v and an optional pre-release or build suffix
+// (1.2, v1.2.3, v2.0.0-rc1). A branch named for one (feat/v2-api,
+// fix/2024-cleanup) does not match.
+var versionName = regexp.MustCompile(`^(v\d+|v?\d+(\.\d+)+([-+][0-9A-Za-z.]+)?)$`)
 
 // plainRefText reports whether s holds only characters that the shell passes
 // through unchanged and that name a ref directly, plus any in extra.

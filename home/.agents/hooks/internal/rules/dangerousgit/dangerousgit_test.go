@@ -491,6 +491,16 @@ func TestDecide(t *testing.T) {
 		{"push push-option", `git push -o merge_request.merge_when_pipeline_succeeds origin feat/x`, "ask"},
 		{"push --repo", `git push --repo=origin feat/x`, "ask"},
 		{"push tag ref", `git push origin refs/tags/v1`, "ask"},
+		// A short name that is a tag pushes the tag, which can start a release.
+		// The guard cannot tell a tag from a branch, so a version name asks.
+		{"push bare tag", `git push origin v1.2.0`, "ask"},
+		{"push bare major tag", `git push origin v1`, "ask"},
+		{"push unprefixed version", `git push origin 1.2.3`, "ask"},
+		{"push prerelease tag", `git push origin v2.0.0-rc1`, "ask"},
+		{"push package tag", `git push origin pkg/v1.2.3`, "ask"},
+		{"push tag under a branch name", `git push origin v1.2.0:feat/x`, "ask"},
+		{"push branch onto a version name", `git push origin feat/x:v1.2.0`, "ask"},
+		{"push branch with a version-like word", `git push -u origin feat/v2-api`, "allow"},
 		{"push glob", `git push origin 'refs/heads/*:refs/heads/*'`, "ask"},
 		{"push brace expansion", `git push origin {feat/x,main}`, "ask"},
 		{"push brace in remote", `git push {origin,main} feat/x`, "ask"},
