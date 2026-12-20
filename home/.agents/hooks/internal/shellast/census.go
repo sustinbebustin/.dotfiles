@@ -1,6 +1,7 @@
 package shellast
 
 import (
+	"slices"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -34,6 +35,9 @@ type Site struct {
 	Literal bool
 	// End is where the binding takes effect: statements after it see it.
 	End syntax.Pos
+	// step is the statement of a BindShell or BindExport site, which scopes
+	// where its effect is certain (see Step.Reaches).
+	step *Step
 	// Call is the command a BindCall site applies to.
 	Call *syntax.CallExpr
 	// Single marks a value meant as one word: an arithmetic result, or a
@@ -41,6 +45,14 @@ type Site struct {
 	Single bool
 	// Loop is set on a for-loop variable whose items are all literal text.
 	Loop *LiteralLoop
+}
+
+// Reaches reports whether the binding is certain to have taken effect by pos.
+func (s *Site) Reaches(pos syntax.Pos) bool {
+	if s.step != nil {
+		return s.step.Reaches(pos)
+	}
+	return pos.After(s.End)
 }
 
 // LiteralLoop is a `for NAME in ...` loop whose items are all literal text.
@@ -102,17 +114,31 @@ var opaqueCommands = map[string]bool{
 // shellSpecials are variables the shell itself rewrites as commands run --
 // `$_` after every command, REPLY after a bare read, OPTARG after getopts -- so
 // a binding the census saw says nothing about their value later. The same goes
-// for zsh's tied pairs: assigning the array `cdpath` rewrites CDPATH.
+// for zsh's tied pairs and aliases (assigning the array `cdpath` rewrites
+// CDPATH; PS1, PROMPT and prompt are one parameter), for the ones bash ignores
+// assignments to or that are read-only (FUNCNAME, DIRSTACK, UID), and for
+// zsh's integer specials, which evaluate what they are assigned (LINES=x).
 var shellSpecials = map[string]bool{
 	"PATH": true, "path": true, "CDPATH": true, "cdpath": true, "FPATH": true, "fpath": true,
 	"MANPATH": true, "manpath": true, "MAILPATH": true, "mailpath": true,
 	"MODULE_PATH": true, "module_path": true, "FIGNORE": true, "fignore": true,
 	"PSVAR": true, "psvar": true, "WATCH": true, "watch": true,
+	"HISTCHARS": true, "histchars": true, "TERMINFO_DIRS": true, "terminfo_dirs": true,
+	"PS1": true, "PROMPT": true, "prompt": true, "PS2": true, "PROMPT2": true, "PS3": true, "PROMPT3": true,
+	"PS4": true, "PROMPT4": true, "RPS1": true, "RPROMPT": true, "RPS2": true, "RPROMPT2": true,
 	"_": true, "REPLY": true, "reply": true, "OPTARG": true, "OPTIND": true, "MAPFILE": true,
 	"COPROC": true, "PWD": true, "OLDPWD": true, "RANDOM": true, "SRANDOM": true, "SECONDS": true,
 	"LINENO": true, "BASH_REMATCH": true, "PIPESTATUS": true, "pipestatus": true, "status": true,
 	"match": true, "MATCH": true, "mbegin": true, "MBEGIN": true, "mend": true, "MEND": true,
-	"argv": true, "ERRNO": true, "EPOCHSECONDS": true, "EPOCHREALTIME": true,
+	"argv": true, "ARGC": true, "ERRNO": true, "EPOCHSECONDS": true, "EPOCHREALTIME": true,
+	"FUNCNAME": true, "BASH_SOURCE": true, "BASH_LINENO": true, "BASH_ARGV": true, "BASH_ARGC": true,
+	"BASH_ARGV0": true, "BASH_COMMAND": true, "BASH_SUBSHELL": true, "BASH_ALIASES": true, "BASH_CMDS": true,
+	"BASH_VERSINFO": true, "BASHOPTS": true, "SHELLOPTS": true, "BASHPID": true, "DIRSTACK": true,
+	"GROUPS": true, "HISTCMD": true, "PPID": true, "UID": true, "EUID": true, "GID": true, "EGID": true,
+	"USERNAME": true, "SHLVL": true, "TTYIDLE": true, "ZSH_SUBSHELL": true, "ZSH_EVAL_CONTEXT": true,
+	"COLUMNS": true, "LINES": true, "HISTSIZE": true, "SAVEHIST": true, "KEYTIMEOUT": true,
+	"LISTMAX": true, "LOGCHECK": true, "MAILCHECK": true, "PERIOD": true, "TMOUT": true,
+	"DIRSTACKSIZE": true, "ZLE_RPROMPT_INDENT": true, "TRY_BLOCK_ERROR": true, "TRY_BLOCK_INTERRUPT": true,
 }
 
 // declCommands declare variables; with -n, a name becomes a reference through
@@ -134,23 +160,66 @@ func isNameref(x *syntax.DeclClause) bool {
 	return false
 }
 
+// Step is one statement of the sequence TopLevel returns.
+type Step struct {
+	*syntax.Stmt
+	// Until is valid for a statement past the head of an && chain, and is the
+	// end of that chain. Such a statement runs only if everything before it
+	// in the chain succeeded, so only the rest of the chain can count on what
+	// it did: in `false && X=y; cmd`, cmd sees whatever X held before.
+	Until syntax.Pos
+	// early are the heredoc bodies written after the statement but expanded
+	// before it runs, by an earlier command on its line: in `cat <<EOF; X=y`,
+	// the body below sees whatever X held before.
+	early []span
+}
+
+// span is the text from one position to another.
+type span struct{ from, to syntax.Pos }
+
+// Reaches reports whether what st does is certain to have happened by pos.
+func (st *Step) Reaches(pos syntax.Pos) bool {
+	if !pos.After(st.End()) || st.Until.IsValid() && pos.After(st.Until) {
+		return false
+	}
+	return !slices.ContainsFunc(st.early, func(s span) bool { return !s.from.After(pos) && !pos.After(s.to) })
+}
+
 // TopLevel flattens the file's statements and && chains into the sequence the
 // shell runs in order, so `export X=y && cmd` counts the export as preceding
-// the call. Statements inside subshells, functions and conditionals are not
-// included: what they bind may never reach a later call.
-func TopLevel(stmts []*syntax.Stmt) []*syntax.Stmt {
-	var out []*syntax.Stmt
-	var add func(st *syntax.Stmt)
-	add = func(st *syntax.Stmt) {
+// the call (see Step.Reaches). Statements inside subshells, functions and
+// conditionals are not included: what they bind may never reach a later call.
+func TopLevel(stmts []*syntax.Stmt) []Step {
+	var heredocs []*syntax.Redirect
+	for _, st := range stmts {
+		syntax.Walk(st, func(n syntax.Node) bool {
+			if r, ok := n.(*syntax.Redirect); ok && r.Hdoc != nil {
+				heredocs = append(heredocs, r)
+			}
+			return true
+		})
+	}
+	var out []Step
+	var add func(st *syntax.Stmt, head bool, chain syntax.Pos)
+	add = func(st *syntax.Stmt, head bool, chain syntax.Pos) {
 		if b, ok := st.Cmd.(*syntax.BinaryCmd); ok && b.Op == syntax.AndStmt && !st.Negated && !st.Background {
-			add(b.X)
-			add(b.Y)
+			add(b.X, head, chain)
+			add(b.Y, false, chain)
 			return
 		}
-		out = append(out, st)
+		step := Step{Stmt: st}
+		if !head {
+			step.Until = chain
+		}
+		for _, r := range heredocs {
+			if st.Pos().After(r.OpPos) && r.Hdoc.Pos().After(st.End()) {
+				step.early = append(step.early, span{r.Hdoc.Pos(), r.Hdoc.End()})
+			}
+		}
+		out = append(out, step)
 	}
 	for _, st := range stmts {
-		add(st)
+		add(st, true, st.End())
 	}
 	return out
 }
@@ -161,15 +230,19 @@ func TakeCensus(file *syntax.File) Census {
 	c := Census{Sites: map[string][]Site{}, Opaque: StoresCode(file)}
 	counted := map[*syntax.Assign]bool{}
 
-	for _, st := range TopLevel(file.Stmts) {
-		if st.Background || st.Coprocess {
+	steps := TopLevel(file.Stmts)
+	for i := range steps {
+		st := &steps[i]
+		// zsh skips the assignments of a statement whose redirect fails, and
+		// neither shell exports then.
+		if st.Background || st.Coprocess || len(st.Redirs) > 0 {
 			continue
 		}
 		switch x := st.Cmd.(type) {
 		case *syntax.CallExpr:
 			if len(x.Args) == 0 {
 				for _, a := range x.Assigns {
-					c.addAssign(a, BindShell, st.End(), nil)
+					c.addAssign(a, BindShell, st.End(), st, nil)
 					counted[a] = true
 				}
 			}
@@ -179,7 +252,7 @@ func TakeCensus(file *syntax.File) Census {
 					if a.Naked {
 						continue // `export NAME` or a flag: counted as BindOther below.
 					}
-					c.addAssign(a, BindExport, st.End(), nil)
+					c.addAssign(a, BindExport, st.End(), st, nil)
 					counted[a] = true
 				}
 			}
@@ -261,7 +334,7 @@ func (c *Census) addNaked(a *syntax.Assign) {
 	c.add(name, Site{Kind: BindOther})
 }
 
-func (c *Census) addAssign(a *syntax.Assign, kind BindKind, end syntax.Pos, call *syntax.CallExpr) {
+func (c *Census) addAssign(a *syntax.Assign, kind BindKind, end syntax.Pos, step *Step, call *syntax.CallExpr) {
 	if a.Name == nil {
 		return
 	}
@@ -275,6 +348,7 @@ func (c *Census) addAssign(a *syntax.Assign, kind BindKind, end syntax.Pos, call
 		// A value with a NUL in it is more than the text WordLit renders.
 		Literal: IsLiteral(a.Value) && !HoldsNUL(a.Value),
 		End:     end,
+		step:    step,
 		Call:    call,
 		Single:  isArithmetic(a.Value),
 	})
@@ -311,7 +385,7 @@ func (c *Census) addCall(x *syntax.CallExpr, counted map[*syntax.Assign]bool) {
 	name, rest := Invocation(x.Args, WordLit)
 	if len(x.Args) > 0 {
 		for _, a := range x.Assigns {
-			c.addAssign(a, BindCall, x.End(), x)
+			c.addAssign(a, BindCall, x.End(), nil, x)
 			counted[a] = true
 		}
 	}
@@ -419,8 +493,8 @@ func (c Census) LiteralValue(name string, pos syntax.Pos) (string, bool) {
 	if len(ss) != 1 {
 		return "", false
 	}
-	s := ss[0]
-	if (s.Kind != BindShell && s.Kind != BindExport) || !s.Literal || !pos.After(s.End) {
+	s := &ss[0]
+	if (s.Kind != BindShell && s.Kind != BindExport) || !s.Literal || !s.Reaches(pos) {
 		return "", false
 	}
 	return s.Value, true

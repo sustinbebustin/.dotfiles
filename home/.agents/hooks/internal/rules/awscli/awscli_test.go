@@ -49,6 +49,8 @@ func TestCheck(t *testing.T) {
 		{"export then call is allowed", `export AWS_ENDPOINT_URL=http://127.0.0.1:4566; aws sqs list-queues`, "allow"},
 		{"export && call is allowed", `export AWS_ACCESS_KEY_ID=test AWS_ENDPOINT_URL=http://localhost:4566 && aws s3 ls && aws sqs list-queues`, "allow"},
 		{"call before the export asks", `aws s3 ls; export AWS_ENDPOINT_URL=http://127.0.0.1:4566`, "ask"},
+		{"export after the head of a chain asks after it", `false && export AWS_ENDPOINT_URL=http://127.0.0.1:4566; aws s3 ls`, "ask"},
+		{"export after the head of a chain holds within it", `true && export AWS_ENDPOINT_URL=http://127.0.0.1:4566 && aws s3 ls`, "allow"},
 		{"export inside a subshell does not count", `(export AWS_ENDPOINT_URL=http://127.0.0.1:4566); aws s3 ls`, "ask"},
 		{"export from a variable asks", `export AWS_ENDPOINT_URL=$EP; aws s3 ls`, "ask"},
 		{"remote service endpoint poisons the env route", `export AWS_ENDPOINT_URL=http://127.0.0.1:4566 AWS_ENDPOINT_URL_S3=https://s3.amazonaws.com; aws s3 ls`, "ask"},
@@ -166,6 +168,8 @@ func TestProfilePolicies(t *testing.T) {
 		{"export after a call in a function, which runs later", `export AWS_PROFILE=rec; f() { aws s3 rb s3://b; }; export AWS_PROFILE=prod; f`, "ask"},
 		{"export later in the loop the call repeats in", `export AWS_PROFILE=rec; for i in 1 2; do aws s3 rb s3://b; export AWS_PROFILE=prod; done`, "ask"},
 		{"export before a call in a function", `export AWS_PROFILE=rec; f() { aws sqs delete-queue --queue-url q; }; f`, "allow"},
+		{"export past the head of a chain, call after it", `false && export AWS_PROFILE=rec; aws s3 rb s3://b`, "ask"},
+		{"export past the head of a chain, call within it", `true && export AWS_PROFILE=rec && aws s3 rb s3://b`, "allow"},
 
 		// Profile unknown, so ask.
 		{"bare assignment", `AWS_PROFILE=rec; aws sqs delete-queue --queue-url q`, "ask"},
@@ -336,6 +340,23 @@ func TestProfilePolicies(t *testing.T) {
 		{"call after the loop", `for c in a; do :; done; aws --profile rec s3 ls $c`, "ask"},
 		{"call before the loop", `aws --profile rec s3 ls $c; for c in a; do :; done`, "ask"},
 		{"loop never runs, so the call is outside it", `false && for c in a; do :; done; aws --profile rec s3 ls $c`, "ask"},
+		{"profile assigned before the call", `P=rec; aws --profile $P s3 rb s3://b`, "allow"},
+		{"profile assigned past the head of a chain, call after it", `false && P=rec; aws --profile $P s3 rb s3://b`, "ask"},
+		{"profile assigned past the head of a chain, call within it", `true && P=rec && aws --profile $P s3 rb s3://b`, "allow"},
+		// Assignments the shell skips or reshapes, so the variable keeps or
+		// takes another value.
+		{"profile in a variable bash ignores", `FUNCNAME=rec; aws --profile $FUNCNAME prod s3 rb s3://b`, "ask"},
+		{"profile in a zsh tied prompt variable", `PROMPT=rec; prompt=prod; aws --profile $PROMPT s3 rb s3://b`, "ask"},
+		{"profile in a zsh integer variable", `LINES=rec; aws --profile $LINES s3 rb s3://b`, "ask"},
+		{"profile assigned with a redirect that may fail", `P=rec >/nonexistent/x; aws --profile $P s3 rb s3://b`, "ask"},
+		{"profile exported with a redirect that may fail", `export AWS_PROFILE=rec >/nonexistent/x; aws s3 rb s3://b`, "ask"},
+		{"profile exported after a heredoc that expands first", "cat <<EOF; export AWS_PROFILE=rec\n$(aws s3 rb s3://b)\nEOF\n", "ask"},
+		{"endpoint exported after a heredoc that expands first", "export AWS_PROFILE=rec; cat <<EOF; export AWS_ENDPOINT_URL=http://127.0.0.1:4566\n$(aws s3 rb s3://b --profile prod)\nEOF\n", "deny"},
+		{"profile assigned after a heredoc that expands first", "cat <<EOF; P=rec\n$(aws --profile $P s3 rb s3://b)\nEOF\n", "ask"},
+		// A call's own prefix outranks an export that may not have run, and an
+		// export certain to run counts even after one that may not.
+		{"own prefix past an uncertain export", `false && export AWS_PROFILE=prod; AWS_PROFILE=rec aws s3 rb s3://b`, "allow"},
+		{"certain endpoint export after an uncertain one", `false && export AWS_ENDPOINT_URL=http://127.0.0.1:4566; export AWS_ENDPOINT_URL=http://127.0.0.1:4566; aws --profile prod s3 rb s3://b`, "allow"},
 		{"body reassigns the variable", `for c in a; do c=--profile=prod; aws --profile rec s3 ls $c; done`, "ask"},
 		{"body reads into the variable", `for c in a; do read c; aws --profile rec s3 ls $c; done`, "ask"},
 		{"two loops bind the variable", `for c in a; do aws --profile rec s3 ls $c; done; for c in --profile=prod; do :; done`, "ask"},
@@ -467,6 +488,7 @@ func TestWrapperFunctions(t *testing.T) {
 		{"loop variable in a wrapped call", work + `for e in prod stg; do a ecs describe-services --cluster=c-$e; done`, "allow"},
 		{"called behind a test", work + `[ -n "$HOME" ] && a ecs list-clusters`, "allow"},
 		{"never called, so the body is judged", work + `echo done`, "ask"},
+		{"defined past the head of a chain, so it may not exist", `false && ` + work + `a ecs list-clusters`, "ask"},
 
 		// Functions the shell calls by itself, and spellings of a call or of the
 		// name that one of the two counts would miss.

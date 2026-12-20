@@ -100,7 +100,7 @@ func (c census) oneField(pe *syntax.ParamExp, pos syntax.Pos) bool {
 		return false
 	}
 	s := ss[0]
-	return (s.Kind == shellast.BindShell || s.Kind == shellast.BindExport) && s.Single && pos.After(s.End)
+	return (s.Kind == shellast.BindShell || s.Kind == shellast.BindExport) && s.Single && s.Reaches(pos)
 }
 
 // token is one argument as the aws CLI will receive it.

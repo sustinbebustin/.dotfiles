@@ -221,7 +221,9 @@ func (pe profileEnv) envProfile(call *syntax.CallExpr) (string, error) {
 	if pe.census.Opaque {
 		return "", unknownProfile("eval or source could set AWS_PROFILE")
 	}
-	var own, exported *shellast.Site
+	// uncertain is the last export written before the call that may not have
+	// run by then (see shellast.Site.Reaches).
+	var own, exported, uncertain *shellast.Site
 	for i := range pe.census.Sites[profileVar] {
 		s := &pe.census.Sites[profileVar][i]
 		switch {
@@ -231,8 +233,10 @@ func (pe profileEnv) envProfile(call *syntax.CallExpr) (string, error) {
 			own = s
 		case s.Kind == shellast.BindExport:
 			switch {
-			case call.Pos().After(s.End):
+			case s.Reaches(call.Pos()):
 				exported = s
+			case call.Pos().After(s.End):
+				uncertain = s
 			case pe.repeated(call.Pos()):
 				return "", unknownProfile("AWS_PROFILE is exported below this call, which sits in a loop or " +
 					"function and so may run after that export")
@@ -248,6 +252,9 @@ func (pe profileEnv) envProfile(call *syntax.CallExpr) (string, error) {
 	switch {
 	case own != nil:
 		return nonEmptyProfile(own.Value), nil
+	case uncertain != nil && (exported == nil || uncertain.End.After(exported.End)):
+		return "", unknownProfile("AWS_PROFILE is exported past the head of an && chain or before a heredoc " +
+			"this call expands in, so the call may run with the value from before that export")
 	case exported != nil:
 		return nonEmptyProfile(exported.Value), nil
 	case pe.hasInherited:

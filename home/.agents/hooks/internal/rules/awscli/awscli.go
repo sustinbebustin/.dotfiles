@@ -160,11 +160,15 @@ type endpointEnv struct {
 	// endpoint setting in the command or the hook's environment is dynamic,
 	// remote, unset, or disabled.
 	poisoned bool
-	// exportedFrom is the end of the first top-level statement exporting a
-	// loopback AWS_ENDPOINT_URL; calls after it inherit that endpoint. Valid
-	// only when exported is true.
-	exportedFrom syntax.Pos
-	exported     bool
+	// exports are the top-level statements exporting a loopback
+	// AWS_ENDPOINT_URL; a call one of them reaches (see shellast.Step.Reaches)
+	// inherits that endpoint.
+	exports []shellast.Step
+}
+
+// exported reports whether a loopback endpoint export reaches pos.
+func (e endpointEnv) exported(pos syntax.Pos) bool {
+	return slices.ContainsFunc(e.exports, func(st shellast.Step) bool { return st.Reaches(pos) })
 }
 
 // checkAWS judges c when it invokes the aws CLI; hit is false for any other
@@ -226,7 +230,7 @@ func (s *scope) judge(c *syntax.CallExpr, wrapperArgs int, toks []token) hook.Ve
 			return hook.Allowed()
 		}
 	} else if !s.env.poisoned && !wrappers.drops(endpointVar) && (callSetsLocalEndpoint(c, wrapperArgs) ||
-		(s.env.exported && c.Pos().After(s.env.exportedFrom))) {
+		s.env.exported(c.Pos())) {
 		return hook.Allowed()
 	}
 
@@ -501,9 +505,8 @@ func scanEnv(file *syntax.File, environ []string) endpointEnv {
 		return true
 	})
 	for _, st := range shellast.TopLevel(file.Stmts) {
-		if exportsLocalEndpoint(st) {
-			env.exportedFrom, env.exported = st.End(), true
-			break
+		if exportsLocalEndpoint(st.Stmt) {
+			env.exports = append(env.exports, st)
 		}
 	}
 	return env
@@ -558,7 +561,8 @@ func callPoisons(c *syntax.CallExpr) bool {
 // loopback URL>`, possibly among other exports.
 func exportsLocalEndpoint(st *syntax.Stmt) bool {
 	d, ok := st.Cmd.(*syntax.DeclClause)
-	if !ok || d.Variant == nil || d.Variant.Value != "export" || st.Background {
+	// A failed redirect skips the export.
+	if !ok || d.Variant == nil || d.Variant.Value != "export" || st.Background || len(st.Redirs) > 0 {
 		return false
 	}
 	for _, as := range d.Args {

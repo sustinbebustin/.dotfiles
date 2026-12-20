@@ -208,8 +208,11 @@ func FindWrapperFuncs(file *syntax.File, src string, c Census) WrapperFuncs {
 	}
 	found := WrapperFuncs{}
 	for _, st := range TopLevel(file.Stmts) {
+		// A definition past the head of an && chain may never run, leaving a
+		// later call to reach some other command of that name.
 		decl, ok := st.Cmd.(*syntax.FuncDecl)
-		if !ok || st.Negated || st.Background || st.Coprocess || len(st.Redirs) > 0 || decl.Name == nil {
+		if !ok || st.Until.IsValid() || st.Negated || st.Background || st.Coprocess || len(st.Redirs) > 0 ||
+			decl.Name == nil {
 			continue
 		}
 		name := decl.Name.Value

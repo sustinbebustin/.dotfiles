@@ -1710,6 +1710,12 @@
     "reason": "Blocked: this gh api call has an unquoted shell expansion or glob character: repos/o/r/git/trees/$S?recursive=1. The shell may turn such a word into several, and any of them could be a flag such as -X DELETE, so the guard cannot tell what the call does. Nothing else about it needs approval. Put each of those words in double quotes, as in `gh api \"repos/o/r/commits/$SHA\"`, and this gh api call needs no approval."
   },
   {
+    "name": "aws-endpoint-exported-past-chain-head",
+    "stdin": "{\"tool_input\":{\"command\":\"false \u0026\u0026 export AWS_ENDPOINT_URL=http://127.0.0.1:4566; aws s3 rb s3://b\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "AWS CLI call with profile \"default\", which has no policy in the hook config. Allow?"
+  },
+  {
     "name": "git-subcommand-in-variable",
     "stdin": "{\"tool_input\":{\"command\":\"X=\\\"push --force origin main\\\"; git $X\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",

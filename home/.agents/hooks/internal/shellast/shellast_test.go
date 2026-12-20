@@ -256,8 +256,10 @@ func TestArg(t *testing.T) {
 		{`x repos/o/r`, ArgFixed, "repos/o/r", "repos/o/r"},
 		{`x 'a b'"c d"`, ArgFixed, "a bc d", "a bc d"},
 		{`x ""`, ArgFixed, "", ""},
-		// A variable's value is never read, however plainly it was assigned.
+		// A variable's value is never read, however plainly it was assigned:
+		// bash ignores `FUNCNAME=abc`, so $FUNCNAME is no word at all.
 		{`V=abc; x $V/y`, ArgUnknown, "/y", ""},
+		{`FUNCNAME=abc; x $FUNCNAME`, ArgUnknown, "", ""},
 		{`V=abc; x "p/$V"`, ArgOne, "p/", "p/"},
 		// An expansion in double quotes stays in its word.
 		{`x "repos/${S:-main}"`, ArgOne, "repos/", "repos/"},
@@ -372,6 +374,23 @@ func TestWordText(t *testing.T) {
 		{`functions[f]='V=x'; V=abc; f; x $V`, "", false},
 		// zsh rewrites a tied scalar when its array is assigned.
 		{`CDPATH=/a; cdpath=(/b); x "$CDPATH"`, "", false},
+		// Past the head of an && chain an assignment runs only if what precedes
+		// it succeeded: a later statement may see the inherited value instead.
+		// Within the chain it is certain.
+		{`false && V=abc; x "$V"`, "", false},
+		{`false && V=abc || :; x "$V"`, "", false},
+		{`V=abc && false; x "$V"`, "abc", true},
+		{`true && V=abc && x "$V"`, "abc", true},
+		// zsh skips an assignment whose redirect fails.
+		{`V=abc >/nonexistent/f; x "$V"`, "", false},
+		// A heredoc body expands when its command runs, before what follows
+		// that command on its line.
+		{"cat <<EOF; V=abc\n$(x \"$V\")\nEOF\n", "", false},
+		{"V=abc; cat <<EOF\n$(x \"$V\")\nEOF\n", "abc", true},
+		// Variables the shell owns: bash ignores FUNCNAME=, and in zsh PS1,
+		// PROMPT and prompt are one parameter.
+		{`FUNCNAME=abc; x "$FUNCNAME"`, "", false},
+		{`PROMPT=abc; x "$PROMPT"`, "", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.cmd, func(t *testing.T) {
