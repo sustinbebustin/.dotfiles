@@ -10,6 +10,7 @@ DOT_COMMAND_SUMMARIES=(
     "stow|Re-link home/ into ~ (hooks, settings, stow, skills, mods, accounts)"
     "package|Add, remove, or list packages in the package list"
     "claude|Add, remove, or list extra Claude Code accounts"
+    "boot|Reboot once into another OS on this machine (UEFI BootNext)"
     "retry-failed|Retry packages that failed during init"
     "link|Put dot on PATH with a symlink in ~/.local/bin"
     "unlink|Remove the dot symlinks that link created"

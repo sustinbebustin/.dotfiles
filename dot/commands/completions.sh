@@ -84,6 +84,25 @@ EOF
                 [[ -r "$file" ]] && compadd -- ${(f)"$(<$file)"}
             fi
             ;;
+        boot)
+            local -a subcmds targets
+            subcmds=(
+                'list:Show targets and a pending BootNext'
+                'add:Map a target name to a UEFI boot entry label'
+                'remove:Forget a target'
+                'clear:Cancel a pending BootNext'
+                'help:Show boot help'
+            )
+            local file="${XDG_CONFIG_HOME:-$HOME/.config}/dot/boot-targets"
+            # Target names: the first field of each NAME<TAB>LABEL line.
+            [[ -r "$file" ]] && targets=(${${(M)${(f)"$(<$file)"}:#[a-z]*}%%$'\t'*})
+            if (( CURRENT == 3 )); then
+                _describe -t subcmds 'boot subcommand' subcmds
+                (( $#targets )) && compadd -- $targets
+            elif (( CURRENT == 4 )) && [[ "$words[3]" == remove ]]; then
+                compadd -- $targets
+            fi
+            ;;
         help)
             (( CURRENT == 3 )) && _describe -t commands 'dot command' commands
             ;;

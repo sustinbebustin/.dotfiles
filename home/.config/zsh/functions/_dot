@@ -10,6 +10,7 @@ _dot() {
         'stow:Re-link home/ into ~ (hooks, settings, stow, skills, mods, accounts)'
         'package:Add, remove, or list packages in the package list'
         'claude:Add, remove, or list extra Claude Code accounts'
+        'boot:Reboot once into another OS on this machine (UEFI BootNext)'
         'retry-failed:Retry packages that failed during init'
         'link:Put dot on PATH with a symlink in ~/.local/bin'
         'unlink:Remove the dot symlinks that link created'
@@ -64,6 +65,25 @@ _dot() {
             elif (( CURRENT == 4 )) && [[ "$words[3]" == remove ]]; then
                 local file="${XDG_CONFIG_HOME:-$HOME/.config}/dot/claude-accounts"
                 [[ -r "$file" ]] && compadd -- ${(f)"$(<$file)"}
+            fi
+            ;;
+        boot)
+            local -a subcmds targets
+            subcmds=(
+                'list:Show targets and a pending BootNext'
+                'add:Map a target name to a UEFI boot entry label'
+                'remove:Forget a target'
+                'clear:Cancel a pending BootNext'
+                'help:Show boot help'
+            )
+            local file="${XDG_CONFIG_HOME:-$HOME/.config}/dot/boot-targets"
+            # Target names: the first field of each NAME<TAB>LABEL line.
+            [[ -r "$file" ]] && targets=(${${(M)${(f)"$(<$file)"}:#[a-z]*}%%$'\t'*})
+            if (( CURRENT == 3 )); then
+                _describe -t subcmds 'boot subcommand' subcmds
+                (( $#targets )) && compadd -- $targets
+            elif (( CURRENT == 4 )) && [[ "$words[3]" == remove ]]; then
+                compadd -- $targets
             fi
             ;;
         help)

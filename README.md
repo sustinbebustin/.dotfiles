@@ -83,6 +83,9 @@ dot package list      Show packages with install status
 dot claude add        Add a Claude account (~/.claude-<name>, run as <name>)
 dot claude remove     Unlink a Claude account, keeping its login
 dot claude list       Show Claude accounts
+dot boot add          Map a name to a UEFI boot entry (~/.config/dot/boot-targets)
+dot boot <name>       Reboot once into that OS (BootNext); the next boot is the default
+dot boot list         Show boot targets and a pending BootNext
 dot retry-failed      Retry failed package installations
 dot link              Symlink dot into ~/.local/bin
 dot edit              Open dotfiles in $EDITOR
