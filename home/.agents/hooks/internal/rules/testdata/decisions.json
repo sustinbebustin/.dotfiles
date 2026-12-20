@@ -367,6 +367,12 @@
     "reason": "git clean removes untracked files - allow?"
   },
   {
+    "name": "push-behind-env-assignment-after-dashes",
+    "stdin": "{\"tool_input\":{\"command\":\"env -- X=1 git push origin main\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "git push to main detected - allow?"
+  },
+  {
     "name": "git-branch-delete",
     "stdin": "{\"tool_input\":{\"command\":\"git branch -D feature\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",

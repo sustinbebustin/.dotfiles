@@ -416,6 +416,9 @@ func TestInvocation(t *testing.T) {
 		{`sudo -u deploy git push`, "git", []string{"push"}},
 		{`sudo -n -u deploy -- git push`, "git", []string{"push"}},
 		{`env FOO=1 BAR=2 git push`, "git", []string{"push"}},
+		// env still reads assignments after `--`.
+		{`env -- FOO=1 git push`, "git", []string{"push"}},
+		{`env -i -- FOO=1 BAR=2 git push`, "git", []string{"push"}},
 		{`env -u FOO git push`, "git", []string{"push"}},
 		{`sudo env FOO=1 command git push`, "git", []string{"push"}},
 		{`nohup git push`, "git", []string{"push"}},

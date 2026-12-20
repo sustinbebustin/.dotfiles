@@ -666,8 +666,13 @@ func (inv *wrapperScan) skipWrapperArgs(args []*syntax.Word, i int, wrapper stri
 		}
 		switch {
 		case a == "--":
-			// End of the wrapper's options; the command word is next.
-			return i + 1, false
+			// End of the wrapper's options; the command word is next, except
+			// that env still reads assignments (`env -- GIT_DIR=x git`).
+			i++
+			for wrapper == "env" && i < len(args) && isEnvAssign(render(args[i])) {
+				i++
+			}
+			return i, false
 		case a == "-" && wrapper == "env":
 			// A lone dash is env's -i.
 			i++
