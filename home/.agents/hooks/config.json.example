@@ -5,9 +5,14 @@
     ]
   },
   "dangerousGit": {
-    "unguardedRoots": [
-      "~/.cache/example-worktrees"
-    ]
+    "repos": {
+      "octo/example-project": [
+        "pushMain",
+        "prMerge",
+        "releaseCreate",
+        "workflowRun"
+      ]
+    }
   },
   "credentialFiles": {
     "relaxedRoots": [

@@ -69,6 +69,15 @@ linters:
           - gosec
         text: G204
 
+      # The repository waiver reads a directory's remotes with git itself, so
+      # insteadOf and pushurl resolve as they will for the push. The program is
+      # fixed; the directory and remote name are arguments, never a shell.
+      # Its test builds a throwaway repository with git the same way.
+      - path: internal/rules/dangerousgit/repos(_test)?\.go
+        linters:
+          - gosec
+        text: G204
+
       # A grant file's path is the store directory plus a session id already
       # checked to be a bare file name (see grant.sessionID), read as the user
       # who owns the store.

@@ -8,9 +8,10 @@ import (
 
 // Locator says where the calls of one command run and what their words hold,
 // read with the resolver this package places rm targets with. It is the one
-// part of that resolver lent out: dangerousgit asks it whether git runs inside
-// a configured root, which is the question allowedRoots already answers for rm
-// and must not get a second, weaker answer.
+// part of that resolver lent out: dangerousgit asks it which directory a git
+// or gh call runs in, to read the remotes of the repository there, which is
+// the question this package already answers for rm and must not get a second,
+// weaker answer.
 type Locator struct{ s *scope }
 
 // Locate reads file, the parsed command of req.

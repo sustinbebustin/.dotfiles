@@ -1,8 +1,20 @@
 // Package dangerousgit guards git and gh invocations. Commands that publish
-// work or discard it (push, reset --hard, clean, forced branch delete, tag
-// delete) return `ask`, so the user approves each case by case. A plain `git
-// branch -d` runs unprompted, since git refuses it for an unmerged branch; see
-// checkBranch.
+// work return `ask`, so the user approves each case by case.
+//
+// Discarding local work is not guarded: reset --hard, clean, a forced branch
+// delete, a tag delete, `git checkout -- <path>`, `git restore`, and the whole
+// of `git stash`. What they throw away is local state, which was prompt
+// friction the user approved without reading; publishing or deleting anything
+// on a remote is a push or a gh call, which stays guarded.
+//
+// That holds only while the guard can read which subcommand runs and that it
+// runs nothing else, so any git call asks when it sets configuration beyond
+// plain data keys (`-c core.fsmonitor=...`, --config-env, --exec-path; see
+// checkGitConfig), when the command binds an environment variable that names
+// a command or configuration (GIT_PAGER, GIT_CONFIG_*; see commandEnv), and
+// when it sits in a nested script that lost its expansions. A word before the
+// subcommand that the shell may split is denied with the rewrite to quote it
+// (see checkGitOptionWords).
 //
 // A merge runs unprompted: it changes only the local branch, `git merge
 // --abort` or `git reset --hard ORIG_HEAD` undoes it, and publishing the result
@@ -18,11 +30,6 @@
 // published without a prompt. A push that could reach main or master, or that
 // forces, deletes, or pushes something the guard cannot name, still asks. See
 // checkPush.
-//
-// Discarding uncommitted work is not guarded: `git checkout -- <path>`, `git
-// restore`, and the whole of `git stash`. Those are routine enough that the
-// prompt was pure friction, and what they throw away is working-tree state, not
-// published history.
 //
 // The gh operations that are outward-facing ask as well: gh pr merge and close,
 // gh release create and delete, gh repo rename, sync, archive and edit, gh
@@ -46,10 +53,14 @@
 // the machine-local config can also waive gh workflow run, gh release create
 // and a plain push that names main. See checkGh and checkRefspec.
 //
-// The other exception is a directory the machine-local config hands over
-// (dangerousGit.unguardedRoots): a place for throwaway repositories and
-// worktrees, where reset --hard, clean and a forced branch delete run
-// unprompted. Nothing that publishes is waived there. See unguarded.
+// The machine-local config can waive the same operations per repository: a
+// call that provably writes to a GitHub repository listed under
+// dangerousGit.repos runs the operations listed for it unprompted. See
+// repoWaiver.
+//
+// A gh call with a flag where its command's name goes (`gh pr -R o/r merge`)
+// asks, since gh finds the command past it and the guard reads only the first
+// two words.
 //
 // Two operations that destroy what cannot be restored return a hard `deny`: gh
 // repo delete and `gh api` with the DELETE method.
@@ -66,8 +77,7 @@ package dangerousgit
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -77,7 +87,6 @@ import (
 
 	"agent-hooks/internal/grant"
 	"agent-hooks/internal/hook"
-	"agent-hooks/internal/rules/dangerousrm"
 	"agent-hooks/internal/shellast"
 )
 
@@ -93,15 +102,23 @@ func Check(req *hook.Request) hook.Verdict {
 	if !ok {
 		// The bash-mode parser rejects zsh syntax that still runs, and some
 		// of it splits a word into a subcommand and refspecs (`git -C "${=R}"
-		// push ...`). The guard cannot say what such a command's arguments
-		// are, so text naming git and a subcommand it judges asks, and so
-		// does any text naming gh.
+		// status` runs `git -C x push origin main status` when R holds `x
+		// push origin main`). The guard cannot say what such a command's
+		// arguments are, so text naming git and then a subcommand it judges
+		// or any expansion asks, and so does any text naming gh.
 		if req.Shell.Status() == shellast.Unparseable {
-			if m := gitGuardedText.FindStringSubmatch(req.Command); m != nil {
+			// The shell removes quoting before a word runs, so `git p\ush`
+			// and `git pu''sh` are pushes.
+			text := quoting.Replace(req.Command)
+			if m := gitGuardedText.FindStringSubmatch(text); m != nil {
 				return hook.Asked(fmt.Sprintf("git %s in a command the guard could not parse - allow?",
 					strings.TrimSuffix(m[1], ".")))
 			}
-			if ghText.MatchString(req.Command) {
+			if gitExpandedText.MatchString(text) {
+				return hook.Asked("git with an expansion in a command the guard could not parse, so its " +
+					"subcommand cannot be read - allow?")
+			}
+			if ghText.MatchString(text) {
 				return hook.Asked("gh in a command the guard could not parse - allow?")
 			}
 		}
@@ -109,10 +126,10 @@ func Check(req *hook.Request) hook.Verdict {
 	}
 	lossy := req.Origin == hook.NestedLossy
 	vars := shellast.TakeCensus(file)
-	scratch := newUnguarded(req, file, vars)
+	repos := newRepoWaiver(req, file, vars)
 	first := hook.Allowed()
 	if denied, hit := shellast.FirstCall(file, func(c *syntax.CallExpr) (hook.Verdict, bool) {
-		v, guarded := checkCall(c, vars, scratch, lossy, req.Granted)
+		v, guarded := checkCall(c, vars, lossy, req.Granted, repos)
 		if guarded && first.Decision == hook.Allow {
 			first = v
 		}
@@ -123,137 +140,19 @@ func Check(req *hook.Request) hook.Verdict {
 	return first
 }
 
-// discardsOnly are the subcommands whose every prompt is about work thrown
-// away in the repository git runs in: reset --hard, clean, and branch -D.
-// None of them publishes anything.
-var discardsOnly = map[string]bool{"reset": true, "clean": true, "branch": true}
-
-// gitQuietFlags are the top-level git flags that leave the repository git runs
-// in alone.
-var gitQuietFlags = map[string]bool{"--no-pager": true, "-P": true}
-
-// gitPlaceEnv are the environment variables that point git at a repository or
-// work tree other than the one it finds from its directory.
-var gitPlaceEnv = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"}
-
-// unguarded decides whether a git call runs inside a directory the
-// machine-local config hands over (config.UnguardedGitRoots): throwaway
-// repositories and worktrees, where discarding work needs no approval.
-//
-// The proof is that git itself runs at or below a root. It finds its
-// repository from the directory it runs in, so everything else that could
-// point it elsewhere has to be ruled out: the call's top-level words are only
-// `-C dir` and gitQuietFlags, no GIT_* variable is bound anywhere in the
-// command or set to a repository in the environment, the command defines no
-// git of its own, and it is the tool call itself and not a script handed to
-// another shell. Where the shell is, and what a variable in `-C "$W"` holds,
-// are read by dangerousrm's resolver, which fails closed on a cd that may not
-// have run and on anything it cannot pin to literals.
-//
-// What is left is what no command text shows, and listing a root means
-// accepting it: the repository's own configuration (a core.worktree that
-// points elsewhere); a symlink below the root, which is followed as the text
-// reads; and a linked worktree's branches, which live in its main repository
-// wherever that is, so `branch -D` in a worktree under the root deletes a
-// branch of a repository that may not be.
-//
-// A nil *unguarded covers nothing.
-type unguarded struct {
-	roots []string
-	where dangerousrm.Locator
-}
-
-// newUnguarded returns nil when no call in the command can be waived.
-func newUnguarded(req *hook.Request, file *syntax.File, vars shellast.Census) *unguarded {
-	roots := req.Config.UnguardedGitRoots
-	if len(roots) == 0 || req.Origin != hook.Direct || vars.Opaque {
-		return nil
-	}
-	for name := range vars.Sites {
-		if strings.HasPrefix(name, "GIT_") {
-			return nil
-		}
-	}
-	for _, name := range gitPlaceEnv {
-		// Claude Code runs the command with the environment the hook inherits.
-		if os.Getenv(name) != "" {
-			return nil
-		}
-	}
-	where := dangerousrm.Locate(req, file)
-	if where.Redefines("git") {
-		return nil
-	}
-	return &unguarded{roots: roots, where: where}
-}
-
-// covers reports whether the git call c runs at or below a root. prefix are
-// its words between `git` and the subcommand.
-func (u *unguarded) covers(c *syntax.CallExpr, prefix []*syntax.Word) bool {
-	if u == nil {
-		return false
-	}
-	dirs, known := u.where.Dirs(c)
-	for i := 0; i < len(prefix); i++ {
-		w := prefix[i]
-		if !shellast.IsLiteral(w) || !shellast.IsOneArgument(w) {
-			return false
-		}
-		switch flag := shellast.WordLit(w); {
-		case flag == "-C" && i+1 < len(prefix):
-			i++
-			targets, ok := u.where.Values(prefix[i], c)
-			if !ok {
-				return false
-			}
-			if dirs, known = gitChdir(dirs, known, targets); !known {
-				return false
-			}
-		case gitQuietFlags[flag]:
-		default:
-			return false
-		}
-	}
-	return known && !slices.ContainsFunc(dirs, func(d string) bool { return !u.holds(d) })
-}
-
-// holds reports whether dir, absolute and cleaned, is a root or below one.
-// Matching is by path segment, so /srv/wt does not also cover /srv/wt-old.
-func (u *unguarded) holds(dir string) bool {
-	return slices.ContainsFunc(u.roots, func(root string) bool {
-		return dir == root || strings.HasPrefix(dir, root+"/")
-	})
-}
-
-// gitChdir applies one `-C` to the directories git may be in: each target
-// replaces them when absolute and is joined onto them otherwise. known is
-// false for a target the shell may rewrite (a glob, a tilde, an expansion the
-// resolver passed through as text), for one with a `..`, which a symlink can
-// send anywhere, and for a relative one from an unknown directory.
-func gitChdir(from []string, fromKnown bool, targets []string) (dirs []string, known bool) {
-	for _, t := range targets {
-		if t == "" || strings.ContainsAny(t, "{}*?[]~^#$`\x00") || slices.Contains(strings.Split(t, "/"), "..") {
-			return nil, false
-		}
-		switch {
-		case filepath.IsAbs(t):
-			dirs = append(dirs, filepath.Clean(t))
-		case !fromKnown:
-			return nil, false
-		default:
-			for _, d := range from {
-				dirs = append(dirs, filepath.Join(d, t))
-			}
-		}
-	}
-	return dirs, len(dirs) > 0
-}
-
 // gitGuardedText matches text that names git and then, as a whole word, a
 // subcommand checkGit judges, or an inline alias, which can stand for any of
 // them. It has to list every subcommand checkGit has a case for.
 var gitGuardedText = regexp.MustCompile(
-	`\bgit\b[\s\S]*?\b(push|send-pack|http-push|subtree|rebase|reset|clean|branch|tag|alias\.)\b`)
+	`\bgit\b[\s\S]*?\b(push|send-pack|http-push|subtree|rebase|alias\.)\b`)
+
+// quoting deletes the characters that quote: what is left reads as the words
+// the shell runs, if not always split where it splits them.
+var quoting = strings.NewReplacer(`\`, "", `'`, "", `"`, "")
+
+// gitExpandedText matches text that names git and then an expansion, which
+// may split into words that put any subcommand where the guard reads one.
+var gitExpandedText = regexp.MustCompile(`\bgit\b[\s\S]*?\$`)
 
 // ghText matches text that names gh as a whole word.
 var ghText = regexp.MustCompile(`\bgh\b`)
@@ -262,15 +161,15 @@ var ghText = regexp.MustCompile(`\bgh\b`)
 var guardedCommandText = regexp.MustCompile(`\b(git|gh)\b`)
 
 // checkCall judges one call. vars are the whole command's variable bindings
-// (see ghAPIArgs), and scratch the directories where discarding work needs no
-// approval (see unguarded). lossy marks a nested script whose text had the
-// outer shell's expansions dropped from it (see checkPush). granted are the
-// prompts the session's grant waives (see checkGh and checkRefspec).
+// (see ghAPIArgs). lossy marks a nested script whose text had the outer
+// shell's expansions dropped from it. granted are the prompts the session's
+// grant waives (see checkGh and checkRefspec), to which repos adds those the
+// repository the call writes to has listed.
 //
 // Brace lists are written out first, since the checks read arguments by
 // position and `gh {pr,close} 3` runs `gh pr close 3`.
 func checkCall(
-	c *syntax.CallExpr, vars shellast.Census, scratch *unguarded, lossy bool, granted grant.Ops,
+	c *syntax.CallExpr, vars shellast.Census, lossy bool, granted grant.Ops, repos *repoWaiver,
 ) (hook.Verdict, bool) {
 	words, ok := shellast.ExpandBraces(c.Args)
 	if !ok {
@@ -306,13 +205,36 @@ func checkCall(
 		if at >= 0 && (!literals[at] || !shellast.IsOneArgument(operands[at])) {
 			return hook.Asked("git with a shell expansion where its subcommand goes - allow?"), true
 		}
-		if at >= 0 && discardsOnly[args[at]] && scratch.covers(c, operands[:at]) {
-			return hook.Verdict{}, false
+		// A lossy script hides where its expansions stood: `bash -c "git $X
+		// clean"` arrives as `git clean`, and X may have held `-C . push
+		// origin main --repo`. As for gh, no git call in one is read as safe.
+		if lossy {
+			return hook.Asked("git inside a nested script whose text lost the outer shell's expansions - allow?"), true
+		}
+		if name := commandEnv(vars); name != "" {
+			return hook.Asked(fmt.Sprintf("git with %s set, which names a command or config git runs - allow?",
+				name)), true
 		}
 		wrappers := words[:max(len(words)-len(operands)-1, 0)]
-		return checkGit(args, literals, params, noopSequenceEditor(c.Assigns, wrappers), lossy,
+		granted = slices.Concat(granted, repos.grants(c, "git", operands, args))
+		v, guarded := checkGit(args, literals, params, noopSequenceEditor(c.Assigns, wrappers),
 			granted.Has(grant.PushMain))
+		if guarded {
+			return v, true
+		}
+		prefix := operands
+		if at >= 0 {
+			prefix = operands[:at]
+		}
+		return checkGitOptionWords(prefix, vars)
 	case "gh":
+		// gh finds its command past flags -- `gh pr -R o/r merge 12` merges
+		// -- so a flag where a command word goes, with words after it, hides
+		// which command runs. Past `api`, the words are api's own.
+		if i := slices.IndexFunc(args[:min(len(args), 2)], isFlagWord); i >= 0 && (i == 0 || args[0] != "api") &&
+			slices.ContainsFunc(args[i+1:], func(a string) bool { return !isFlagWord(a) }) {
+			return hook.Asked(fmt.Sprintf("gh with %s before the words that name its command - allow?", args[i])), true
+		}
 		var v hook.Verdict
 		var guarded bool
 		if len(args) > 0 && literals[0] && args[0] == "api" {
@@ -333,7 +255,7 @@ func checkCall(
 			// named reports that those words are the text gh receives, which
 			// is all a grant needs to know (see checkGh).
 			named := !lossy && len(literals) > 1
-			v, guarded = checkGh(args, named, granted)
+			v, guarded = checkGh(args, named, slices.Concat(granted, repos.grants(c, "gh", operands, args)))
 		}
 		if guarded {
 			return v, true
@@ -345,6 +267,93 @@ func checkCall(
 			return hook.Asked("gh inside a nested script whose text lost the outer shell's expansions - allow?"), true
 		}
 		return hook.Verdict{}, false
+	}
+	return hook.Verdict{}, false
+}
+
+func isFlagWord(a string) bool { return strings.HasPrefix(a, "-") }
+
+// gitCommandEnv are the environment variables that hand git a command to run
+// or configuration that can name one (an alias, core.fsmonitor, core.pager),
+// which no rule reads.
+var gitCommandEnv = []string{
+	"GIT_ASKPASS", "GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_PARAMETERS",
+	"GIT_CONFIG_SYSTEM", "GIT_EXEC_PATH", "GIT_EXTERNAL_DIFF", "GIT_PAGER", "GIT_PROXY_COMMAND",
+	"GIT_SSH", "GIT_SSH_COMMAND",
+}
+
+// commandEnv returns a gitCommandEnv variable, or a GIT_CONFIG_KEY_n or
+// GIT_CONFIG_VALUE_n one, that the command binds anywhere, or "". A variable
+// the hook inherits is the user's own setting and is not counted.
+func commandEnv(vars shellast.Census) string {
+	for _, name := range slices.Sorted(maps.Keys(vars.Sites)) {
+		if slices.Contains(gitCommandEnv, name) ||
+			strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") {
+			return name
+		}
+	}
+	return ""
+}
+
+// checkGitOptionWords stops a git call whose words before the subcommand the
+// shell may split or glob: with X='. push origin main --repo', `git -C $X
+// clean` runs `git -C . push origin main --repo clean`. One that double quotes
+// would keep whole is denied with that rewrite; any other asks.
+func checkGitOptionWords(prefix []*syntax.Word, vars shellast.Census) (hook.Verdict, bool) {
+	var loose []string
+	for _, w := range prefix {
+		if vars.Arg(w).Kind >= shellast.ArgOne {
+			continue
+		}
+		if vars.ArgIfQuoted(w).Kind < shellast.ArgOne {
+			return hook.Asked("git with a top-level option the shell may split or glob into several words, " +
+				"one of which could be push - allow?"), true
+		}
+		loose = append(loose, wordSource(w))
+	}
+	if len(loose) == 0 {
+		return hook.Verdict{}, false
+	}
+	return hook.Denied(fmt.Sprintf(reasonQuoteGitOption, strings.Join(loose, "  "))), true
+}
+
+// reasonQuoteGitOption takes the unquoted words, as written.
+const reasonQuoteGitOption = "Blocked: this git call has an unquoted shell expansion before its subcommand: %s. " +
+	"The shell may turn such a word into several, and one of them could be push, so the guard cannot tell " +
+	"what the call does. Nothing ran. Put each of those words in double quotes, as in `git -C \"$dir\" " +
+	"status`, and the call is judged again."
+
+// gitDataConfig are the `-c` keys, lower-cased, that set data and never name a
+// command git runs; a key ending in a dot covers its whole section. Any other
+// key asks: core.fsmonitor, core.pager, core.sshCommand, core.hooksPath,
+// include.path and many more run or load something.
+var gitDataConfig = []string{
+	"advice.", "color.", "commit.gpgsign", "core.quotepath", "gc.auto", "init.defaultbranch",
+	"maintenance.auto", "rerere.enabled", "tag.gpgsign", "user.email", "user.name",
+}
+
+// checkGitConfig judges the configuration a git call sets on its command line.
+// prefix are its words before the subcommand, and literals[i] whether
+// prefix[i] was plain text.
+func checkGitConfig(prefix []string, literals []bool) (hook.Verdict, bool) {
+	for i, a := range prefix {
+		switch {
+		case a == "-c" && i+1 < len(prefix):
+			key, _, _ := strings.Cut(strings.ToLower(prefix[i+1]), "=")
+			if strings.HasPrefix(key, "alias.") {
+				return hook.Asked("git -c alias.* defines an ad-hoc alias - allow?"), true
+			}
+			if !literals[i+1] || !slices.ContainsFunc(gitDataConfig, func(k string) bool {
+				return key == k || (strings.HasSuffix(k, ".") && strings.HasPrefix(key, k))
+			}) {
+				return hook.Asked(fmt.Sprintf("git -c %s may name a command git runs - allow?", key)), true
+			}
+		case a == "--config-env" || strings.HasPrefix(a, "--config-env="):
+			return hook.Asked("git --config-env sets configuration from the environment, which can define " +
+				"an alias or a command git runs - allow?"), true
+		case strings.HasPrefix(a, "--exec-path="):
+			return hook.Asked("git --exec-path runs git's subcommands from another directory - allow?"), true
+		}
 	}
 	return hook.Verdict{}, false
 }
@@ -408,11 +417,12 @@ func isEnvAssignment(tok string) bool {
 // checkGit judges one git call. literals[i] reports whether args[i] was plain
 // text, with no expansion the guard cannot read, and params[i] whether it was
 // a lone variable (see shellast.IsParamWord). noopEditor reports a sequence
-// editor that leaves an interactive rebase's plan as it is; lossy marks a
-// nested script whose text lost the outer shell's expansions (see checkPush).
-// mainGranted waives the prompt for a push that names a protected branch (see
-// checkRefspec).
-func checkGit(args []string, literals, params []bool, noopEditor, lossy, mainGranted bool) (hook.Verdict, bool) {
+// editor that leaves an interactive rebase's plan as it is. mainGranted waives
+// the prompt for a push that names a protected branch (see checkRefspec).
+//
+// A call in a nested script that lost the outer shell's expansions never gets
+// here: checkCall asks for it.
+func checkGit(args []string, literals, params []bool, noopEditor, mainGranted bool) (hook.Verdict, bool) {
 	// A top-level flag with an expansion in its own word (`-C$R`) renders as
 	// the bare flag, so the guard would take the next word as its value and
 	// misread the subcommand.
@@ -429,26 +439,16 @@ func checkGit(args []string, literals, params []bool, noopEditor, lossy, mainGra
 	if sub != "" {
 		prefix = args[:len(args)-len(rest)-1]
 	}
-	// In a lossy script a dropped expansion may have been a top-level
-	// option's value (`bash -c "git -C $R push ..."` arrives as `git -C push
-	// ...`), so the subcommand read here may be the wrong word, or none
-	// (`git -C reset --hard`).
-	if lossy && len(args) > 0 && strings.HasPrefix(args[0], "-") {
-		return hook.Asked("git with top-level options inside a nested script whose text lost the outer " +
-			"shell's expansions - allow?"), true
-	}
-	for i, a := range prefix {
-		// An alias defined inline runs under a name no case below matches:
-		// `git -c alias.p='push origin main' p`.
-		if a == "-c" && i+1 < len(prefix) && strings.HasPrefix(strings.ToLower(prefix[i+1]), "alias.") {
-			return hook.Asked("git -c alias.* defines an ad-hoc alias - allow?"), true
-		}
+	// An alias defined inline runs under a name no case below matches (`git
+	// -c alias.p='push origin main' p`), and other keys name commands.
+	if v, stop := checkGitConfig(prefix, literals[:len(prefix)]); stop {
+		return v, true
 	}
 
 	switch sub {
 	case "push":
 		n := len(prefix)
-		return checkPush(prefix, rest, literals[:n], params[:n], allLiteral(literals[n:]), lossy, mainGranted)
+		return checkPush(prefix, rest, literals[:n], params[:n], allLiteral(literals[n:]), mainGranted)
 	case "send-pack", "http-push":
 		return hook.Asked(fmt.Sprintf("git %s pushes refs to a remote - allow?", sub)), true
 	case "subtree":
@@ -457,53 +457,6 @@ func checkGit(args []string, literals, params []bool, noopEditor, lossy, mainGra
 		}
 	case "rebase":
 		return checkRebase(rest, allLiteral(literals[len(args)-len(rest):]), noopEditor)
-	case "reset":
-		if hasFlag(rest, "--hard") {
-			return hook.Asked("git reset --hard discards uncommitted changes - allow?"), true
-		}
-	case "clean":
-		return hook.Asked("git clean removes untracked files - allow?"), true
-	case "branch":
-		return checkBranch(rest)
-	case "tag":
-		for _, a := range rest {
-			if a == "-d" || a == "--delete" {
-				return hook.Asked("git tag delete detected - allow?"), true
-			}
-		}
-	}
-	return hook.Verdict{}, false
-}
-
-// checkBranch lets `git branch -d` run unprompted: git refuses to delete a
-// branch that is not merged, and the reflog keeps its tip. Forcing past that
-// check (-D, or a delete flag with -f/--force, bundled or not) still asks.
-//
-// rest are the tokens following `branch`.
-func checkBranch(rest []string) (hook.Verdict, bool) {
-	var del, force bool
-	for _, a := range rest {
-		switch {
-		case a == "--delete":
-			del = true
-		case a == "--force":
-			force = true
-		case strings.HasPrefix(a, "--"):
-		case strings.HasPrefix(a, "-"):
-			for _, flag := range a[1:] {
-				switch flag {
-				case 'd':
-					del = true
-				case 'D':
-					del, force = true, true
-				case 'f':
-					force = true
-				}
-			}
-		}
-	}
-	if del && force {
-		return hook.Asked("git branch -D deletes a branch even if it is unmerged - allow?"), true
 	}
 	return hook.Verdict{}, false
 }
@@ -972,13 +925,4 @@ func allLiteral(literals []bool) bool {
 		}
 	}
 	return true
-}
-
-func hasFlag(args []string, want string) bool {
-	for _, a := range args {
-		if a == want || strings.HasPrefix(a, want+"=") {
-			return true
-		}
-	}
-	return false
 }

@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -97,9 +96,15 @@ func TestParseRejects(t *testing.T) {
 		{"grant skill with an unknown operation", grantSkillJSON("deploy", `["~/dev/app"]`, `["prMerge","push"]`, "Proceed"), `allow[1] is "push"`},
 		{"grant skill without a confirming answer", grantSkillJSON("deploy", `["~/dev/app"]`, `["prMerge"]`, " "), "confirm is empty"},
 		{"unknown grant skill field", `{"grants":{"skills":{"deploy":{"ops":[]}}}}`, "ops"},
-		{"relative unguarded git root", `{"dangerousGit":{"unguardedRoots":["wt"]}}`, "dangerousGit.unguardedRoots[0]"},
-		{"shallow unguarded git root", `{"dangerousGit":{"unguardedRoots":["/home"]}}`, "deep"},
-		{"unknown dangerousGit field", `{"dangerousGit":{"roots":[]}}`, "roots"},
+		// Local git discards no longer ask anywhere, so the setting that
+		// waived them is gone; a file that still has it is told so.
+		{"retired unguardedRoots", `{"dangerousGit":{"unguardedRoots":["~/.cache/wt"]}}`, "unguardedRoots"},
+		{"repo without an owner", `{"dangerousGit":{"repos":{"dotfiles":["pushMain"]}}}`, `dangerousGit.repos["dotfiles"]`},
+		{"repo with a host", `{"dangerousGit":{"repos":{"github.com/o/r":["pushMain"]}}}`, "owner/name"},
+		{"repo with a glob", `{"dangerousGit":{"repos":{"o/*":["pushMain"]}}}`, "owner/name"},
+		{"repo with no operations", `{"dangerousGit":{"repos":{"o/r":[]}}}`, "is empty"},
+		{"repo with an unknown operation", `{"dangerousGit":{"repos":{"o/r":["forcePush"]}}}`, `is "forcePush"`},
+		{"repo listed twice by case", `{"dangerousGit":{"repos":{"o/r":["pushMain"],"O/R":["prMerge"]}}}`, "twice"},
 	}
 
 	for _, tc := range cases {
@@ -116,115 +121,6 @@ func TestParseRejects(t *testing.T) {
 					got.AllowedRmRoots)
 			}
 		})
-	}
-}
-
-func TestParseUnguardedGitRoots(t *testing.T) {
-	got, err := parse([]byte(`{"dangerousGit":{"unguardedRoots":["~/.cache/wt/","/srv/scratch/repos"]}}`), testHome)
-	if err != nil {
-		t.Fatalf("parse() error = %v, want nil", err)
-	}
-	if want := []string{"/home/tester/.cache/wt", "/srv/scratch/repos"}; !slices.Equal(got.UnguardedGitRoots, want) {
-		t.Errorf("UnguardedGitRoots = %v, want %v", got.UnguardedGitRoots, want)
-	}
-}
-
-// TestEnclosingRepo pins the one thing an unguarded git root must not be: a
-// directory inside some other repository. From a directory below such a root
-// that is no repository itself, git climbs to the enclosing one and would
-// reset or clean that.
-func TestEnclosingRepo(t *testing.T) {
-	cases := []struct {
-		name string
-		root string
-		dirs []string
-		want string
-	}{
-		{"no repository above", "/home/tester/.cache/wt", nil, ""},
-		{"the root is a repository itself", "/home/tester/.cache/wt", []string{"/home/tester/.cache/wt"}, ""},
-		{"a repository below the root", "/home/tester/.cache/wt", []string{"/home/tester/.cache/wt/a"}, ""},
-		{"the parent is a repository", "/home/tester/dev/app/tmp", []string{"/home/tester/dev/app"}, "/home/tester/dev/app"},
-		{"the home directory is a repository", "/home/tester/.cache/wt", []string{"/home/tester"}, "/home/tester"},
-		{"the nearest of two", "/home/tester/dev/app/tmp", []string{"/home/tester", "/home/tester/dev/app"}, "/home/tester/dev/app"},
-		{"a repository at the filesystem root", "/srv/scratch", []string{"/"}, "/"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			isRepo := func(dir string) bool { return slices.Contains(tc.dirs, dir) }
-			if got := enclosingRepo(tc.root, isRepo); got != tc.want {
-				t.Errorf("enclosingRepo(%q) = %q, want %q", tc.root, got, tc.want)
-			}
-		})
-	}
-}
-
-// TestLoadDropsAGitRootInsideARepository builds real directories, since what
-// makes a directory a repository to git is read from the filesystem. The
-// fixture stands in a temporary directory, which no repository encloses.
-func TestLoadDropsAGitRootInsideARepository(t *testing.T) {
-	base, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatalf("resolving the temporary directory: %v", err)
-	}
-	mkdir := func(parts ...string) string {
-		t.Helper()
-		dir := filepath.Join(append([]string{base}, parts...)...)
-		if mkErr := os.MkdirAll(dir, 0o700); mkErr != nil {
-			t.Fatalf("making %s: %v", dir, mkErr)
-		}
-		return dir
-	}
-	touch := func(path string) {
-		t.Helper()
-		if writeErr := os.WriteFile(path, nil, 0o600); writeErr != nil {
-			t.Fatalf("writing %s: %v", path, writeErr)
-		}
-	}
-
-	repo := mkdir("repo")
-	touch(filepath.Join(mkdir("repo", ".git"), "HEAD"))
-	inRepo := mkdir("repo", "scratch", "wt")
-
-	// A `.git` directory with no HEAD is not a repository; git climbs past it.
-	mkdir("stray", ".git", "leftover")
-	underStray := mkdir("stray", "wt")
-
-	// A worktree's `.git` is a file.
-	touch(filepath.Join(mkdir("worktree"), ".git"))
-	inWorktree := mkdir("worktree", "tmp")
-
-	// A bare repository has no `.git`: its HEAD and refs sit in the directory.
-	touch(filepath.Join(mkdir("bare"), "HEAD"))
-	mkdir("bare", "refs")
-	inBare := mkdir("bare", "tmp")
-
-	linked := filepath.Join(base, "linked")
-	if linkErr := os.Symlink(inRepo, linked); linkErr != nil {
-		t.Fatalf("linking %s: %v", linked, linkErr)
-	}
-
-	path := filepath.Join(base, "config.json")
-	body := fmt.Sprintf(`{"dangerousRm":{"allowedRoots":[%q]},"dangerousGit":{"unguardedRoots":[%q,%q,%q,%q,%q]}}`,
-		underStray, inRepo, underStray, inWorktree, linked, inBare)
-	if writeErr := os.WriteFile(path, []byte(body), 0o600); writeErr != nil {
-		t.Fatalf("writing the fixture: %v", writeErr)
-	}
-	t.Setenv(EnvPath, path)
-
-	got, err := Load()
-	if !errors.Is(err, ErrPartial) {
-		t.Fatalf("Load() error = %v, want an ErrPartial", err)
-	}
-	for _, want := range []string{"unguardedRoots[0]", "unguardedRoots[2]", "unguardedRoots[3]", "unguardedRoots[4]", repo} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("Load() error = %q, want it to name %q", err, want)
-		}
-	}
-	if want := []string{underStray}; !slices.Equal(got.UnguardedGitRoots, want) {
-		t.Errorf("UnguardedGitRoots = %v, want %v", got.UnguardedGitRoots, want)
-	}
-	if want := []string{underStray}; !slices.Equal(got.AllowedRmRoots, want) {
-		t.Errorf("AllowedRmRoots = %v, want %v: the rest of the file still applies", got.AllowedRmRoots, want)
 	}
 }
 
@@ -254,6 +150,19 @@ func TestParseGrantSkills(t *testing.T) {
 	}
 	if policy.Confirm != "Proceed" {
 		t.Errorf("Confirm = %q, want it trimmed to %q", policy.Confirm, "Proceed")
+	}
+}
+
+// TestParseRepoOps pins that repository names are matched without case, as
+// GitHub matches them.
+func TestParseRepoOps(t *testing.T) {
+	got, err := parse([]byte(`{"dangerousGit":{"repos":{"Sustin/.dotfiles":["pushMain","prMerge"]}}}`), testHome)
+	if err != nil {
+		t.Fatalf("parse() error = %v, want nil", err)
+	}
+	want := map[string]grant.Ops{"sustin/.dotfiles": {grant.PushMain, grant.PRMerge}}
+	if !maps.EqualFunc(got.RepoOps, want, slices.Equal) {
+		t.Errorf("RepoOps = %v, want %v", got.RepoOps, want)
 	}
 }
 

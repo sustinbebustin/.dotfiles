@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"agent-hooks/internal/config"
 	"agent-hooks/internal/grant"
 	"agent-hooks/internal/hook"
 )
@@ -13,131 +12,61 @@ func decide(cmd string) hook.Verdict {
 	return Check(hook.NewRequest("Bash", "", "", cmd))
 }
 
-// TestUnguardedRoots covers the config opt-in for throwaway repositories: a
-// git command that only discards work runs unprompted when git provably runs
-// at or below a configured root, and every way of pointing git somewhere else
-// keeps asking.
-func TestUnguardedRoots(t *testing.T) {
-	const (
-		root    = "/home/tester/.cache/wt"
-		outside = "/home/tester/dev/app"
-	)
-	for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"} {
-		t.Setenv(name, "")
-	}
+// TestLocalDiscards pins that discarding local work runs unprompted wherever
+// git runs, and that the same shapes still ask once they could publish.
+func TestLocalDiscards(t *testing.T) {
 	cases := []struct {
 		name     string
-		cwd      string
 		cmd      string
 		decision string
 	}{
-		{"reset after a cd into a worktree", outside, `cd /home/tester/.cache/wt/a && git reset -q --hard HEAD~1`, "allow"},
-		{"reset with a literal -C", outside, `git -C /home/tester/.cache/wt/scm reset -q --hard main`, "allow"},
-		{"clean with -C in an unquoted variable", outside, `W=/home/tester/.cache/wt/a; git -C $W clean -fdq packages docs`, "allow"},
-		{"branch -D with -C in a quoted variable", outside, `LD=/home/tester/.cache/wt/ld; git -C "$LD" branch -D gate/p85 2>/dev/null`, "allow"},
-		{"reset to a commit the guard cannot read", outside, `LD=/home/tester/.cache/wt/ld; git -C "$LD" reset -q --hard "$T"`, "allow"},
-		{"reset with the cwd under the root", root + "/a/packages", `git reset --hard`, "allow"},
-		{"relative -C from under the root", root, `git -C a/b clean -fd`, "allow"},
-		{"the root itself", outside, `git -C /home/tester/.cache/wt reset --hard`, "allow"},
-		{"behind timeout", outside, `timeout 30 git -C /home/tester/.cache/wt/a reset --hard`, "allow"},
-		{"behind --no-pager", outside, `git --no-pager -C /home/tester/.cache/wt/a branch -D x`, "allow"},
-		{"subshell with a cd", outside, `(cd /home/tester/.cache/wt/a && git checkout -q . && git clean -fdq)`, "allow"},
+		{"reset --hard", `git reset -q --hard HEAD~1`, "allow"},
+		{"reset --hard behind -C in a variable", `LD=/srv/wt/ld; git -C "$LD" reset -q --hard "$T"`, "allow"},
+		{"clean", `git clean -fdq packages docs`, "allow"},
+		{"branch -D", `git branch -D feat/x`, "allow"},
+		{"branch -D in a loop over -C", `for r in backend frontend; do git -C $r branch -D wt/agent-a1; done`, "allow"},
+		{"branch --delete --force", `git branch --delete --force feat/x`, "allow"},
+		{"tag -d", `git tag -d v1`, "allow"},
 
-		{"reset outside every root", outside, `git reset --hard`, "ask"},
-		{"a sibling that shares the root's prefix", outside, `git -C /home/tester/.cache/wt-old reset --hard`, "ask"},
-		{"-C that climbs out of the root", outside, `git -C /home/tester/.cache/wt/a/../../.. reset --hard`, "ask"},
-		{"relative -C that climbs", root + "/a", `git -C ../../../dev/app reset --hard`, "ask"},
-		{"second -C that leaves the root", outside, `git -C /home/tester/.cache/wt/a -C /home/tester/dev/app reset --hard`, "ask"},
-		{"cd that may have failed", outside, `cd /home/tester/.cache/wt/a; git reset --hard`, "ask"},
-		{"cd through a variable the guard cannot read", outside, `cd "$W" && git reset --hard`, "ask"},
-		{"-C in a variable the guard cannot read", outside, `git -C "$X" reset --hard`, "ask"},
-		{"-C in a variable with a zsh modifier", outside, `W=/home/tester/.cache/wt/a; git -C "$W:h:h:h:h" reset --hard`, "ask"},
-		{"-C with a glob", outside, `git -C /home/tester/.cache/wt/* reset --hard`, "ask"},
-		{"-C with a tilde", outside, `git -C ~/.cache/wt/a reset --hard`, "ask"},
-		{"--git-dir", outside, `cd /home/tester/.cache/wt/a && git --git-dir=/home/tester/dev/app/.git reset --hard`, "ask"},
-		{"--work-tree", outside, `cd /home/tester/.cache/wt/a && git --work-tree /home/tester reset --hard`, "ask"},
-		{"-c core.worktree", outside, `cd /home/tester/.cache/wt/a && git -c core.worktree=/home/tester reset --hard`, "ask"},
-		{"GIT_DIR on the call", outside, `cd /home/tester/.cache/wt/a && GIT_DIR=/home/tester/dev/app/.git git reset --hard`, "ask"},
-		{"GIT_WORK_TREE exported", outside, `export GIT_WORK_TREE=/home/tester; cd /home/tester/.cache/wt/a && git clean -fd`, "ask"},
-		{"GIT_DIR through env", outside, `cd /home/tester/.cache/wt/a && env GIT_DIR=/home/tester/dev/app/.git git reset --hard`, "ask"},
-		{"env -C elsewhere", outside, `cd /home/tester/.cache/wt/a && env -C /home/tester/dev/app git reset --hard`, "ask"},
-		{"git redefined as a function", outside, `git() { command git -C /home/tester/dev/app "$@"; }; cd /home/tester/.cache/wt/a && git reset --hard`, "ask"},
-		{"cd behind a function named like a wrapper", root + "/a", `env() { "$@"; }; env cd /home/tester/dev/app; git reset --hard`, "ask"},
-		{"after an eval", outside, `eval "$X"; cd /home/tester/.cache/wt/a && git reset --hard`, "ask"},
-		{"subcommand in a variable", root + "/a", `git $X --hard`, "ask"},
-		{"-C spelled with ANSI-C quoting", root + "/a", `git -C $'\x2f'home/tester/dev/app reset --hard`, "ask"},
-		{"-C in a variable assigned with ANSI-C quoting", root + "/a", `D=$'\x2f'home/tester/dev/app; git -C "$D" reset --hard`, "ask"},
-		{"cd spelled with ANSI-C quoting", root + "/a", `cd ./$'\x2e\x2e'/$'\x2e\x2e'/elsewhere && git reset --hard`, "ask"},
-		{"cd behind repeat", root + "/a", `repeat 1 cd /home/tester/dev/app; git reset --hard`, "ask"},
-		{"cd redefined after the reset in a repeated list", outside, `repeat 2 true && cd /home/tester/.cache/wt/a && git reset -q --hard HEAD~1 && cd() { builtin cd /home/tester/dev/app; }`, "ask"},
-		{"cd in a DEBUG trap", root + "/a", `trap 'cd /home/tester/dev/app' DEBUG; git reset --hard`, "ask"},
-		{"cd in an ERR trap", root + "/a", `trap 'cd /home/tester/dev/app' ERR; false; git clean -fdx`, "ask"},
-		{"cd in a stored function", root + "/a", `functions[f]='cd /home/tester/dev/app'; f; git reset --hard`, "ask"},
-		{"cd in a variable", root + "/a", `X=cd; $X /home/tester/dev/app; git reset --hard`, "ask"},
-		{"env -S that changes directory", root + "/a", `env -S '-C /home/tester/dev/app' git reset --hard`, "ask"},
-		{"sudo login shell", root + "/a", `sudo -i git reset --hard`, "ask"},
-		{"an EXIT trap changes nothing before the call", root + "/a", `trap 'echo done' EXIT; git reset --hard`, "allow"},
-		{"a program run by path cannot move the shell", root + "/a", `"$BIN/tool" build; git clean -fdq`, "allow"},
-		// A retry helper is trusted only while every call hands it a program
-		// (see shellast.PureRelays).
-		{
-			"after a retry helper handed git", outside,
-			`LD=/home/tester/.cache/wt/ld; M=/home/tester/dev/app` + "\n" +
-				`try() { local n=0; until "$@"; do n=$((n+1)); [ $n -ge 5 ] && return 1; perl -e 'select(undef,undef,undef,2)'; done; }` + "\n" +
-				`try git -C "$M" merge --ff-only "$H" 2>&1 | tail -1 | cut -c1-100` + "\n" +
-				`git -C "$LD" branch -D gate/p85 2>&1 | cut -c1-50`,
-			"allow",
-		},
-		// Past `--`, set binds only the positional parameters, whatever its
-		// words expand to; before it, an expansion may be an option.
-		{"beside a set of the arguments", root + "/a", `git clean -fdq; for h in "a b"; do set -- $h; echo "$1"; done`, "allow"},
-		{"beside a set that may take options", root + "/a", `git clean -fdq; for h in "a b"; do set $h; echo "$1"; done`, "ask"},
-		{"in a directory taken from the arguments", outside, `set -- $h; git -C "$1" clean -fdq`, "ask"},
-		{"after a relay handed cd", root + "/a", `try() { "$@"; }; try cd /home/tester/dev/app; git reset --hard`, "ask"},
-		{"after a relay handed a command in a variable", root + "/a", `try() { "$@"; }; try $X /home/tester/dev/app; git reset --hard`, "ask"},
+		{"push to main", `git branch -D wt/x && git push origin main`, "ask"},
+		{"push deleting a remote tag", `git tag -d v1 && git push origin :refs/tags/v1`, "ask"},
+		{"push deleting a remote branch", `git branch -D feat/x && git push origin --delete feat/x`, "ask"},
+		{"an inline alias that pushes", `git -c alias.d='push origin main' d`, "ask"},
+		{"subcommand in a variable", `X="push --force origin main"; git $X --hard`, "ask"},
+		{"interactive rebase, whose editor runs commands", `git rebase -i HEAD~3`, "ask"},
 
-		{"push to main is never waived", root + "/a", `git push origin main`, "ask"},
-		{"force push is never waived", outside, `git -C /home/tester/.cache/wt/a push --force origin feat/x`, "ask"},
-		{"tag delete is never waived", root + "/a", `git tag -d v1`, "ask"},
-		{"interactive rebase is never waived", root + "/a", `git rebase -i HEAD~3`, "ask"},
+		// What used to hide behind the discard prompt: words before the
+		// subcommand that become a push. X='. push origin main --repo' makes
+		// `git -C $X clean` run `git -C . push origin main --repo clean`.
+		{"-C in an unquoted variable", `git -C $X clean -fd`, "deny"},
+		{"-C in an unquoted substitution", `git -C $(cat f) clean -fd`, "deny"},
+		{"-C with a glob", `git -C * clean -fd`, "deny"},
+		{"-C with a zsh split", `git -C $=X clean -fd`, "ask"},
+		{"-C in a quoted variable", `git -C "$X" clean -fd`, "allow"},
+		// A config value or environment variable that names a command git runs.
+		{"-c core.fsmonitor", `git -c core.fsmonitor='git push origin HEAD:refs/heads/x; :' reset --hard`, "ask"},
+		{"-c core.pager", `git -c core.pager='gh repo delete o/r' status`, "ask"},
+		{"-c core.sshCommand", `git -c core.sshCommand='sh -c x' fetch`, "ask"},
+		{"-c in a variable", `git -c "$K" status`, "ask"},
+		{"--config-env", `V=push; git --config-env=alias.x=V x origin main`, "ask"},
+		{"--config-env, separate", `git --config-env alias.x=V x origin main`, "ask"},
+		{"--exec-path", `git --exec-path=/tmp/bin status`, "ask"},
+		{"GIT_CONFIG_COUNT", `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=push git x origin main`, "ask"},
+		{"GIT_CONFIG_PARAMETERS", `GIT_CONFIG_PARAMETERS="'alias.x=push'" git x origin main`, "ask"},
+		{"GIT_PAGER exported", `export GIT_PAGER='git push origin main'; git log`, "ask"},
+		{"GIT_EXTERNAL_DIFF through env", `env GIT_EXTERNAL_DIFF='git push origin main' git diff`, "ask"},
+		// Plain data keys run unprompted.
+		{"-c user identity", `git -c user.name=t -c user.email=t@e.invalid commit -qm x`, "allow"},
+		{"-c advice", `git -c advice.detachedHead=false checkout v1`, "allow"},
+		{"-c rerere", `git -C backend -c rerere.enabled=false rebase --continue`, "allow"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			req := hook.NewRequest("Bash", "", "", tc.cmd)
-			req.Cwd = tc.cwd
-			req.Config = config.Config{UnguardedGitRoots: []string{root}}
-			if got := Check(req); got.Decision.String() != tc.decision {
+			if got := decide(tc.cmd); got.Decision.String() != tc.decision {
 				t.Errorf("decision = %q, want %q (reason: %s)", got.Decision, tc.decision, got.Reason)
 			}
 		})
 	}
-
-	const inRoot = `git -C /home/tester/.cache/wt/a reset --hard`
-	t.Run("no configured root", func(t *testing.T) {
-		req := hook.NewRequest("Bash", "", "", inRoot)
-		req.Cwd = outside
-		if got := Check(req); got.Decision != hook.Ask {
-			t.Errorf("decision = %q with no config, want ask", got.Decision)
-		}
-	})
-	t.Run("a script handed to a nested shell", func(t *testing.T) {
-		req := hook.NewRequest("Bash", "", "", inRoot)
-		req.Cwd = outside
-		req.Config = config.Config{UnguardedGitRoots: []string{root}}
-		req.Origin = hook.Nested
-		if got := Check(req); got.Decision != hook.Ask {
-			t.Errorf("decision = %q for a nested script, want ask", got.Decision)
-		}
-	})
-	t.Run("GIT_DIR in the environment", func(t *testing.T) {
-		t.Setenv("GIT_DIR", "/home/tester/dev/app/.git")
-		req := hook.NewRequest("Bash", "", "", inRoot)
-		req.Cwd = outside
-		req.Config = config.Config{UnguardedGitRoots: []string{root}}
-		if got := Check(req); got.Decision != hook.Ask {
-			t.Errorf("decision = %q with GIT_DIR set, want ask", got.Decision)
-		}
-	})
 }
 
 // TestGrants pins what a session's grant covers: the plain form of each
@@ -217,6 +146,15 @@ func TestDecide(t *testing.T) {
 		decision string
 	}{
 		// gh api: explicit method flag.
+		// gh finds its command past flags (`gh pr -R o/r merge 12` merges), so
+		// a flag before a later word hides which command runs.
+		{"flag between pr and merge", `gh pr -R o/r merge 12`, "ask"},
+		{"flag= between pr and merge", `gh pr --repo=o/r merge 12`, "ask"},
+		{"flag between release and create", `gh release -R o/r create v1`, "ask"},
+		{"flag before the command", `gh -R o/r pr merge 12`, "ask"},
+		{"flag before api", `gh -R o/r api -X DELETE /repos/o/r`, "ask"},
+		{"version flag alone", `gh --version`, "allow"},
+		{"help flag after a group", `gh pr --help`, "allow"},
 		{"api plain read", `gh api /repos/o/r`, "allow"},
 		{"api -X POST", `gh api /x -X POST`, "ask"},
 		{"api -XPOST attached", `gh api /x -XPOST`, "ask"},
@@ -372,7 +310,7 @@ func TestDecide(t *testing.T) {
 		// everything read after it.
 		{"git subcommand in a variable", `X="push --force origin main"; git $X`, "ask"},
 		{"git subcommand in a quoted variable", `git "$sub" origin main`, "ask"},
-		{"git subcommand from the caller", `g(){ git -C /x "$@"; }; g reset --hard`, "ask"},
+		{"git subcommand from the caller", `g(){ git -C /x "$@"; }; g push origin main`, "ask"},
 		{"git subcommand spelled with a glob", `git pus* --force origin main`, "ask"},
 		{"git subcommand written out after -C", `git -C /srv/x status --short`, "allow"},
 		// zsh reads a subscript or modifier written after an unbraced $NAME
@@ -501,6 +439,7 @@ func TestDecide(t *testing.T) {
 		{"push tag under a branch name", `git push origin v1.2.0:feat/x`, "ask"},
 		{"push branch onto a version name", `git push origin feat/x:v1.2.0`, "ask"},
 		{"push branch with a version-like word", `git push -u origin feat/v2-api`, "allow"},
+		{"push branch with a year", `git push -u origin fix/2024-cleanup`, "allow"},
 		{"push glob", `git push origin 'refs/heads/*:refs/heads/*'`, "ask"},
 		{"push brace expansion", `git push origin {feat/x,main}`, "ask"},
 		{"push brace in remote", `git push {origin,main} feat/x`, "ask"},
@@ -539,7 +478,8 @@ func TestDecide(t *testing.T) {
 		{"unparseable zsh split push", `git -C "${=R}" push origin feat/x`, "ask"},
 		{"unparseable zsh flag push", `git -C "${(s: :)R}" push origin feat/x`, "ask"},
 		{"unparseable without push", `echo "${=R}"`, "allow"},
-		{"unparseable git status", `git -C "${=R}" status`, "allow"},
+		// R="x push origin main" makes this `git -C x push origin main status`.
+		{"unparseable zsh split before status", `git -C "${=R}" status`, "ask"},
 		{"push -C unquoted var to main", `git -C $R push origin main`, "ask"},
 		{"push -C unquoted var and variable branch", `git -C $R push origin $B`, "ask"},
 
@@ -551,8 +491,8 @@ func TestDecide(t *testing.T) {
 		{"subtree push", `git subtree push --prefix=d origin main`, "ask"},
 		{"gh repo sync", `gh repo sync o/fork --force`, "ask"},
 
-		// Regressions: git guards unchanged.
-		{"git reset --hard", `git reset --hard origin/main`, "ask"},
+		// Discarding local work runs unprompted (see TestLocalDiscards).
+		{"git reset --hard", `git reset --hard origin/main`, "allow"},
 		{"git reset --soft", `git reset --soft HEAD~1`, "allow"},
 		{"git checkout branch", `git checkout main`, "allow"},
 
@@ -594,13 +534,14 @@ func TestDecide(t *testing.T) {
 		{"rebase -i where env -u drops the editor", `GIT_SEQUENCE_EDITOR=true env -u GIT_SEQUENCE_EDITOR git rebase -i main`, "ask"},
 		{"rebase -i where env -i drops the editor", `GIT_SEQUENCE_EDITOR=true env -i PATH=/usr/bin git rebase -i main`, "ask"},
 		{"rebase -i where sudo resets the environment", `GIT_SEQUENCE_EDITOR=true sudo git rebase -i main`, "ask"},
-		{"rebase variable -C path", `git -C $F -c rerere.enabled=false rebase --continue`, "allow"},
+		{"rebase variable -C path", `git -C "$F" -c rerere.enabled=false rebase --continue`, "allow"},
 
 		// git merge: local and undone by `git reset --hard ORIG_HEAD`, so it
 		// runs unprompted. Publishing the result is a push, still guarded.
 		{"merge branch", `git merge --no-ff feat/x -m "feat(x): add y"`, "allow"},
 		{"merge --no-commit", `git merge --no-ff --no-commit worktree-agent-ab12`, "allow"},
-		{"merge -C variable", `git -C $B merge --no-ff fix/y -m "fix: z" && git -C $B log --oneline -1`, "allow"},
+		{"merge -C variable", `git -C "$B" merge --no-ff fix/y -m "fix: z" && git -C "$B" log --oneline -1`, "allow"},
+		{"merge -C unquoted variable", `git -C $B merge --no-ff fix/y`, "deny"},
 		{"merge --abort", `git merge --abort`, "allow"},
 		{"merge then push main", `git merge feat/x && git push origin main`, "ask"},
 
@@ -613,19 +554,12 @@ func TestDecide(t *testing.T) {
 		{"git -C restore", `git -C frontend restore a.php`, "allow"},
 		{"git status", `git status`, "allow"},
 
-		// git branch delete: -d runs unprompted, since git itself refuses to
-		// delete an unmerged branch. Forcing past that check still asks.
+		// git branch delete, forced or not, changes only local refs.
 		{"git branch -d", `git branch -d feat/x`, "allow"},
-		{"git branch --delete", `git branch --delete feat/x`, "allow"},
 		{"git branch -d several", `git -C backend branch -d feat/a feat/b`, "allow"},
-		{"git branch -d variable", `wt=.claude/worktrees/a && b=$(git -C $wt branch --show-current) && git worktree remove $wt && git branch -d $b`, "allow"},
-		{"git branch -D", `git branch -D feat`, "ask"},
-		{"git branch -d -f", `git branch -d -f feat`, "ask"},
-		{"git branch -df", `git branch -df feat`, "ask"},
-		{"git branch --delete --force", `git branch --delete --force feat`, "ask"},
-		{"git branch -D after --", `git branch -D -- feat`, "ask"},
-		{"git branch -d then -D", `git branch -d a && git branch -D b`, "ask"},
-		{"git branch -f without delete", `git branch -f feat main`, "allow"},
+		{"git branch -d variable", `wt=.claude/worktrees/a && b=$(git -C "$wt" branch --show-current) && git worktree remove $wt && git branch -d $b`, "allow"},
+		{"git branch -df", `git branch -df feat`, "allow"},
+		{"git branch -d then -D", `git branch -d a && git branch -D b`, "allow"},
 
 		// Spellings of the command name that are still git.
 		{"absolute path", `/usr/bin/git push`, "ask"},
@@ -636,7 +570,7 @@ func TestDecide(t *testing.T) {
 		{"gh behind sudo", `sudo gh repo delete o/r`, "deny"},
 		{"gh behind timeout", `timeout 20 gh repo delete o/r`, "deny"},
 		{"force push behind timeout", `timeout 30 git push --force origin main`, "ask"},
-		{"reset behind gtimeout with flags", `gtimeout -k 5 30 git reset --hard`, "ask"},
+		{"push behind gtimeout with flags", `gtimeout -k 5 30 git push origin main`, "ask"},
 		{"feature push behind timeout", `timeout 30 git push -u origin feat/x`, "allow"},
 		{"sudo of something else", `sudo ls -la`, "allow"},
 
@@ -683,18 +617,21 @@ func TestDecide(t *testing.T) {
 		{"gh read in an unparseable command", `gh pr view 3; : =(true)`, "ask"},
 		{"unparseable command without gh", `ls high; : =(true)`, "allow"},
 
-		// The same goes for git with a subcommand the guard would have judged.
-		{"unparseable git reset --hard", `git reset --hard; : =(true)`, "ask"},
-		{"unparseable git clean", `git clean -fd; : =(true)`, "ask"},
-		{"unparseable git branch -D", `git branch -D feat/x; : =(true)`, "ask"},
-		{"unparseable git tag -d", `git tag -d v1; : =(true)`, "ask"},
+		// The same goes for git with a subcommand the guard would have judged,
+		// or with an expansion that zsh may split into one.
+		{"unparseable git reset --hard", `git reset --hard; : =(true)`, "allow"},
+		{"unparseable git branch -D", `git branch -D feat/x; : =(true)`, "allow"},
 		{"unparseable git rebase", `git rebase -i main; : =(true)`, "ask"},
 		{"unparseable git send-pack", `git send-pack origin main; : =(true)`, "ask"},
 		{"unparseable git alias", `git -c alias.p='reflog expire --all' p; : =(true)`, "ask"},
 		{"unparseable git split subcommand", `git -C "${=R}" reset --hard`, "ask"},
 		{"unparseable git log", `git log --oneline; : =(true)`, "allow"},
 		{"unparseable git beside a longer word", `git status && cleanup --tags pushed; : =(true)`, "allow"},
-		{"unparseable git diff naming a guarded word", `git diff main -- docs/reset.md; : =(true)`, "ask"},
+		{"unparseable git diff naming a guarded word", `git diff main -- docs/push.md; : =(true)`, "ask"},
+		// zsh strips the quoting before git sees the word.
+		{"unparseable push spelled with a backslash", `git p\ush origin main; : =(true)`, "ask"},
+		{"unparseable push spelled with empty quotes", `git pu''sh origin main; : =(true)`, "ask"},
+		{"unparseable git spelled with a backslash", `gi\t push origin main; : =(true)`, "ask"},
 		{"graphql unquoted glob in another argument", `gh api graphql -f query='{ viewer { login } }' --jq .data[]`, "ask"},
 		{"in an if body", `if true; then git push; fi`, "ask"},
 		{"in a for body", `for r in a b; do git push $r; done`, "ask"},
@@ -713,9 +650,6 @@ func TestDecide(t *testing.T) {
 	}
 }
 
-// TestLossyNestedGit pins that a nested script which lost the outer shell's
-// expansions gets no benefit of the doubt: `bash -c "git -C $R push ..."`
-// arrives as `git -C push ...`, where push reads as -C's value.
 // TestGhAPIQuoteHint covers the `gh api` calls that stop only because a word
 // is unquoted: they are denied with the rewrite, since quoting is something
 // the agent can do without a human. A call that would still stop once quoted
@@ -762,6 +696,9 @@ func TestGhAPIQuoteHint(t *testing.T) {
 	}
 }
 
+// TestLossyNestedGit pins that a nested script which lost the outer shell's
+// expansions gets no benefit of the doubt: `bash -c "git -C $R push ..."`
+// arrives as `git -C push ...`, where push reads as -C's value.
 func TestLossyNestedGit(t *testing.T) {
 	cases := []struct {
 		cmd      string
@@ -770,8 +707,11 @@ func TestLossyNestedGit(t *testing.T) {
 		{`git -C push origin feat/x`, "ask"},
 		{`git -C reset --hard`, "ask"},
 		{`git push -u origin feat/`, "ask"},
-		{`git status`, "allow"},
-		{`git log --oneline`, "allow"},
+		// `bash -c "git $X clean"` arrives as `git clean`, and X may have
+		// held `-C . push origin main --repo`. As for gh, any git call asks.
+		{`git clean -fd`, "ask"},
+		{`git status`, "ask"},
+		{`git`, "ask"},
 		// `bash -c "gh api graphql -f query='$Q'"` arrives with the query gone.
 		{`gh api graphql -f query=''`, "ask"},
 		{`gh api graphql -f query='{ viewer { login } }'`, "ask"},

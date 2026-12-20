@@ -177,16 +177,18 @@ since the binary reads it from `~/.agents/hooks/`. Today it holds
 a recursive `rm` runs without prompting -- strictly under, so the root itself
 still asks. Roots must be at least two directories deep, and one bad entry
 rejects the whole file: a half-applied allowlist would be worse than none.
-`dangerousGit.unguardedRoots` names directories of throwaway repositories and
-worktrees: there `git reset --hard`, `git clean` and `git branch -D` run
-unprompted when git provably runs at or below a root (nothing that publishes is
-waived). A root inside another repository is ignored with a note on stderr,
-since git would climb to that one from a plain directory below the root; a
-linked worktree under a root still shares its branches with its main
-repository, so `branch -D` there reaches it.
 `awsCli.profiles` maps an AWS CLI profile to `allow`, `readOnly`, `ask` or
 `deny`; a profile it does not name, or one `block-aws-cli` cannot determine,
-asks. A broken file is reported on stderr and the guards run with no exemptions
+asks. `dangerousGit.repos` maps a GitHub repository (`owner/name`) to the grant
+operations (`pushMain`, `prMerge`, `releaseCreate`, `workflowRun`) that run
+unprompted against it, with only their plain form waived as for a grant. The
+repository is read from the call (`gh -R`) or from the remotes of the repository
+the call runs in, via `git remote get-url` so `insteadOf` and `pushurl` apply;
+a push to a URL or path, a gh call with a pull request URL, a call behind a
+wrapper, and any command with another call off a short allowlist (`cd`, git
+`add`/`commit`/`status`, read-only gh) or with output to a file get no waiver,
+since the remotes are read before the command runs.
+A broken file is reported on stderr and the guards run with no exemptions
 rather than blocking the session -- which also drops any `deny`, so those calls
 fall back to asking.
 `$AGENT_HOOKS_CONFIG` overrides the location.
@@ -247,7 +249,7 @@ the `gofumpt`/`gci` formatters `make fmt` applies.
 | `block-credential-files` | Read, Edit, Write, Bash, Grep | Deny access to credential files |
 | `block-aws-cli` | Bash | Ask before an `aws` call that could reach real AWS, unless the config's per-profile policy allows it (all calls, or reads only) or denies it |
 | `block-supabase-remote` | Bash | Deny Supabase CLI commands that wipe a remote database or delete a project; ask before other remote writes |
-| `block-dangerous-git` | Bash | Ask before history- or worktree-destroying git commands and outward-facing gh operations (`pr merge`, `pr close`, writing `gh api`); deny `gh repo delete` and `gh api` DELETE. A session grant waives `pr merge`, `workflow run`, `release create` or a push naming main; `dangerousGit.unguardedRoots` waives `reset --hard`, `clean` and `branch -D` inside the listed directories |
+| `block-dangerous-git` | Bash | Ask before git pushes that could reach main, push a version-named ref (which may be a tag), or rewrite remote history, git calls whose config or environment names a command, an interactive rebase, and outward-facing gh operations (`pr merge`, `pr close`, writing `gh api`); deny `gh repo delete` and `gh api` DELETE. Local discards (`reset --hard`, `clean`, `branch -D`, `tag -d`) run unprompted. A session grant waives `pr merge`, `workflow run`, `release create` or a push naming main |
 | `protect-grants` | Edit, Write, Bash | Ask before a call that names the session grant store or runs `agent-guard-bin grant` |
 | `block-dangerous-rm` | Bash | Ask before a recursive `rm` |
 | `enforce-root` | Bash | Deny a top-level `cd`, which silently desyncs later commands |

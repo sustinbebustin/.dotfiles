@@ -43,9 +43,9 @@ const pushQuietShorthands = "uvqn"
 // literally. A literal -C value holding a `$` asks, since zsh expands `$=R`,
 // which the bash-mode parser reads as plain text.
 //
-// lossy marks a nested script whose text had the outer shell's expansions
-// dropped from it (hook.NestedLossy): `bash -c "git push origin feat/$B"` reads
-// as feat/ while B may hold `x:main`, so every push there asks.
+// A push in a nested script whose text lost the outer shell's expansions
+// (`bash -c "git push origin feat/$B"` reads as feat/ while B may hold
+// `x:main`) never gets here: checkCall asks for every git call in one.
 //
 // prefix is the git top-level flags before `push`, with prefixLiterals and
 // prefixParams describing each word (see checkGit); args are the tokens after
@@ -55,12 +55,9 @@ const pushQuietShorthands = "uvqn"
 // mainGranted waives one prompt only: the push that names a protected branch
 // (see checkRefspec). Every other reason to ask here still asks.
 func checkPush(
-	prefix, args []string, prefixLiterals, prefixParams []bool, argsLiteral, lossy, mainGranted bool,
+	prefix, args []string, prefixLiterals, prefixParams []bool, argsLiteral, mainGranted bool,
 ) (hook.Verdict, bool) {
 	const expansionReason = "git push with a shell expansion in its arguments - allow?"
-	if lossy {
-		return hook.Asked("git push inside a nested script whose text lost the outer shell's expansions - allow?"), true
-	}
 	if !argsLiteral {
 		return hook.Asked(expansionReason), true
 	}

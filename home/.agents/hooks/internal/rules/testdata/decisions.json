@@ -41,13 +41,13 @@
     "name": "git-push-nested-lossy-refspec",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c \\\"git push origin feat/$B\\\"\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push inside a nested script whose text lost the outer shell's expansions - allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git inside a nested script whose text lost the outer shell's expansions - allow?"
   },
   {
     "name": "git-push-nested-lossy-dir",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c \\\"git -C $R push origin feat/x\\\"\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git with top-level options inside a nested script whose text lost the outer shell's expansions - allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git inside a nested script whose text lost the outer shell's expansions - allow?"
   },
   {
     "name": "git-push-nested-literal-feature",
@@ -352,8 +352,7 @@
   {
     "name": "git-reset-hard",
     "stdin": "{\"tool_input\":{\"command\":\"git reset --hard\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "git reset --hard discards uncommitted changes - allow?"
+    "decision": "allow"
   },
   {
     "name": "git-reset-soft",
@@ -363,14 +362,25 @@
   {
     "name": "git-clean",
     "stdin": "{\"tool_input\":{\"command\":\"git clean -fd\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "git clean removes untracked files - allow?"
+    "decision": "allow"
   },
   {
     "name": "push-behind-env-assignment-after-dashes",
     "stdin": "{\"tool_input\":{\"command\":\"env -- X=1 git push origin main\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
     "reason": "git push to main detected - allow?"
+  },
+  {
+    "name": "git-clean-in-lossy-script",
+    "stdin": "{\"tool_input\":{\"command\":\"bash -c \\\"git $X clean -fd\\\"\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git inside a nested script whose text lost the outer shell's expansions - allow?"
+  },
+  {
+    "name": "git-operands-from-xargs",
+    "stdin": "{\"tool_input\":{\"command\":\"echo push origin main | xargs git\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git inside a nested script whose text lost the outer shell's expansions - allow?"
   },
   {
     "name": "held-script-with-trimmed-loop-items",
@@ -386,8 +396,7 @@
   {
     "name": "git-branch-delete",
     "stdin": "{\"tool_input\":{\"command\":\"git branch -D feature\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "git branch -D deletes a branch even if it is unmerged - allow?"
+    "decision": "allow"
   },
   {
     "name": "git-branch-list",
@@ -432,8 +441,7 @@
   {
     "name": "git-tag-delete",
     "stdin": "{\"tool_input\":{\"command\":\"git tag -d v1\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "git tag delete detected - allow?"
+    "decision": "allow"
   },
   {
     "name": "gh-pr-close",
@@ -1237,7 +1245,7 @@
     "name": "xargs-placeholder-is-an-operand",
     "stdin": "{\"tool_input\":{\"command\":\"echo x | xargs -E -I git push --force origin\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push inside a nested script whose text lost the outer shell's expansions - allow?"
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git inside a nested script whose text lost the outer shell's expansions - allow?"
   },
   {
     "name": "find-delete-after-exec-ended-by-longer-word",
@@ -1665,8 +1673,7 @@
   {
     "name": "git-reset-hard-in-unparseable-command",
     "stdin": "{\"tool_input\":{\"command\":\"git reset --hard; : =(true)\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "git reset in a command the guard could not parse - allow?"
+    "decision": "allow"
   },
   {
     "name": "gh-repo-delete-in-unparseable-command",

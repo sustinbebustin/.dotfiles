@@ -20,7 +20,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -101,8 +100,7 @@ func granted(session string) grant.Ops {
 }
 
 // loadConfig reads the machine-local configuration, reporting a broken one on
-// stderr and carrying on with none, or with the part that still stands (see
-// config.ErrPartial).
+// stderr and carrying on with none.
 //
 // This does not block. The configuration only ever widens what runs unprompted,
 // so running without it costs extra approvals and never fewer -- whereas
@@ -110,10 +108,7 @@ func granted(session string) grant.Ops {
 // misplaced comma.
 func loadConfig() config.Config {
 	cfg, err := config.Load()
-	switch {
-	case errors.Is(err, config.ErrPartial):
-		fmt.Fprintf(os.Stderr, "%s: %v.\nThe guards are still running.\n", progName, err)
-	case err != nil:
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v.\nThe guards are still running, with no configured "+
 			"exemptions, so affected commands prompt as they did before.\n", progName, err)
 	}
