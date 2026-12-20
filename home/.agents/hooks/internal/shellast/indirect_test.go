@@ -39,6 +39,15 @@ func TestIndirectCommands(t *testing.T) {
 		},
 		{"behind a wrapper", `G=git; sudo $G push origin main`, []string{"git push origin main"}},
 		{"a function's argument as the command", `r() { $1 push --force origin main; }; r git`, []string{"git push --force origin main"}},
+		// A trimmed value is the text the shell leaves.
+		{
+			"a command trimmed out of a loop item", `for p in "echo:hi" "rm:-rf"; do ${p%%:*} ${p#*:} /srv/x; done`,
+			[]string{"rm -rf /srv/x"},
+		},
+		{"the shortest and longest suffix", `p=git:push:main; ${p%:*} ${p%%:*}`, []string{"git:push git"}},
+		{"the shortest and longest prefix", `p=a/b/rm; ${p##*/} ${p#*/}`, []string{"rm b/rm"}},
+		{"a ? pattern", `p=xrm; ${p#?}`, []string{"rm"}},
+		{"a pattern that does not match", `p=rm; ${p%.sh}`, []string{"rm"}},
 		// So does code built from one.
 		{"eval of a variable", `cmd="git push --force origin main"; eval "$cmd"`, []string{"git push --force origin main"}},
 		{"a shell given a variable as its script", `cmd="rm -rf /srv/x"; bash -c "$cmd"`, []string{"rm -rf /srv/x"}},
@@ -469,6 +478,26 @@ func TestReadNestedSaysWhatItLeftUnread(t *testing.T) {
 		{"a command name read through another name", `x=G; G=git; ${!x} push --force origin main`, false},
 		{"a changed value that is not run", `f=a.txt; mv "$f" "${f%.txt}.md"`, true},
 		{"a changed value inside a script", `f=a.txt; bash -c "wc -l ${f%.txt}.md"`, true},
+		// A trimmed value is worked out when its pattern is plain text and the
+		// shell's two glob characters.
+		{
+			"trimmed loop items handed to a command in a variable",
+			`S=/srv/shot.sh; for p in "a:/today" "b:/history"; do $S ${p%%:*} ${p#*:}; done`, true,
+		},
+		{"a trim whose pattern is quoted", `S=/srv/x; for p in "a:b"; do $S ${p#"*"}; done`, false},
+		{"a trim whose pattern is a zsh glob", `S=/srv/x; for p in "a:b"; do $S ${p#(#i)A}; done`, false},
+		{"a trim whose pattern is a bracket", `S=/srv/x; for p in "a:b"; do $S ${p#[a]}; done`, false},
+		// The shell trims each element of an array, not the joined text.
+		{"a trim of every element", `a=(xgit xpush); ${a[@]#x} --force origin main`, false},
+		{"a trim of every element, quoted", `a=(xgit xpush); "${a[@]#x}" --force origin main`, false},
+		{"a trim of every element, joined", `a=(gitX pushX); ${a[*]%%X*} --force origin main`, false},
+		{"a trim of a bare array in zsh", `a=(xgit xpush); ${a#x} --force origin main`, false},
+		// A value kept as it is written is not the text the shell trims.
+		{"a trim of a substitution", `p="$(echo rm)"; ${p#??????????} -rf /srv/x`, false},
+		{"a trim of an unknown variable", `p=$Q; ${p#?} -rf /srv/x`, false},
+		{"a trim of a glob loop item", `for p in /usr/bin/r?; do ${p##*/} -rf /srv/x; done`, false},
+		{"a trim of a bracket loop item", `for p in /usr/bin/r[m]; do ${p##*/} -rf /srv/x; done`, false},
+		{"a trim of a brace loop item", `for p in X{a,rm}; do ${p#X} -rf /srv/x; done`, false},
 		// A value built on itself where it can run again, or out of the
 		// order it is written in, is not worked out.
 		{"a value built on itself in a function", `f() { CMD="$CMD -rf /srv/x"; }; CMD=rm; f; $CMD`, false},

@@ -373,6 +373,17 @@
     "reason": "git push to main detected - allow?"
   },
   {
+    "name": "held-script-with-trimmed-loop-items",
+    "stdin": "{\"tool_input\":{\"command\":\"S=/srv/shot.sh; for p in \\\"a:/today\\\" \\\"b:/history\\\"; do $S ${p%%:*} ${p#*:}; done\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "trimmed-loop-item-runs-rm",
+    "stdin": "{\"tool_input\":{\"command\":\"for p in \\\"echo:hi\\\" \\\"rm:-rf\\\"; do ${p%%:*} ${p#*:} /srv/x; done\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+  },
+  {
     "name": "git-branch-delete",
     "stdin": "{\"tool_input\":{\"command\":\"git branch -D feature\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",

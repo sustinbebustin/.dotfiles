@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
@@ -435,6 +436,16 @@ func (v values) param(pe *syntax.ParamExp) (texts []string, long, ok bool) {
 	if pe.Exp == nil {
 		return texts, long, true
 	}
+	if trim, isTrim := trimOps[pe.Exp.Op]; isTrim {
+		// The shell trims each element of an array or argument list, not the
+		// joined text kept for it, so only a plain variable is worked out.
+		elems := pe.Param.Value + elemKey
+		if pe.Index != nil || !validName(pe.Param.Value) || len(v.texts[elems]) > 0 || v.long[elems] {
+			return nil, false, false
+		}
+		trimmed, ok := trimAll(texts, pe.Exp.Word, trim)
+		return trimmed, long, ok
+	}
 	supplied := []reading{{}}
 	if pe.Exp.Word != nil {
 		var over bool
@@ -453,6 +464,108 @@ func (v values) param(pe *syntax.ParamExp) (texts []string, long, ok bool) {
 		texts = append(texts, s.text)
 	}
 	return texts, long, true
+}
+
+// trim is one of the four expansions that remove a match of a pattern from
+// the start or end of a value: `${p#pat}`, `${p##pat}`, `${p%pat}`, `${p%%pat}`.
+type trim struct {
+	suffix  bool
+	longest bool
+}
+
+var trimOps = map[syntax.ParExpOperator]trim{
+	syntax.RemSmallPrefix: {},
+	syntax.RemLargePrefix: {longest: true},
+	syntax.RemSmallSuffix: {suffix: true},
+	syntax.RemLargeSuffix: {suffix: true, longest: true},
+}
+
+// maxTrimmedLen caps the value a trim is worked out on: every cut point is
+// tried against the pattern, which is quadratic in the value's length.
+const maxTrimmedLen = 256
+
+// unexpandedChars mark a kept value that is not the text the shell holds: an
+// expansion with no known value stays as it is written (`$Q`, `$(cmd)`), and
+// a loop item's glob or brace list is expanded only when the loop runs.
+const unexpandedChars = "$`*?[]{}~\\"
+
+// trimAll applies t with the pattern word pat to each of texts. ok is false
+// when the result is not certain: see trimPattern for the patterns read, a
+// value that holds unexpandedChars, and a value past maxTrimmedLen or outside
+// ASCII, where a cut could fall inside a character the shell's locale reads
+// differently.
+func trimAll(texts []string, pat *syntax.Word, t trim) (out []string, ok bool) {
+	re, ok := trimPattern(pat)
+	if !ok {
+		return nil, false
+	}
+	out = make([]string, 0, len(texts))
+	for _, text := range texts {
+		if len(text) > maxTrimmedLen || !isASCII(text) || strings.ContainsAny(text, unexpandedChars) {
+			return nil, false
+		}
+		out = append(out, t.apply(text, re))
+	}
+	return out, true
+}
+
+// apply removes from text the shortest or longest match of re at its start or
+// end, or nothing when none matches, as the shell does.
+func (t trim) apply(text string, re *regexp.Regexp) string {
+	cuts := make([]int, len(text)+1)
+	for i := range cuts {
+		cuts[i] = i
+	}
+	// The shortest prefix and the longest suffix are found from the start,
+	// the others from the end.
+	if t.longest != t.suffix {
+		slices.Reverse(cuts)
+	}
+	for _, i := range cuts {
+		if t.suffix && re.MatchString(text[i:]) {
+			return text[:i]
+		}
+		if !t.suffix && re.MatchString(text[:i]) {
+			return text[i:]
+		}
+	}
+	return text
+}
+
+// trimPattern compiles a trim's pattern word into a regexp that matches the
+// whole of what the pattern matches. Only a word of plain unquoted ASCII text
+// is read, with `*` and `?` as its sole glob characters: quoting changes which
+// characters are glob characters, a bracket expression and zsh's extended
+// glob read differently in each shell, a leading ~ is the home directory, and
+// an expansion has no text here. A missing word is the empty pattern.
+func trimPattern(w *syntax.Word) (*regexp.Regexp, bool) {
+	var sb strings.Builder
+	sb.WriteString(`^(?s:`)
+	if w != nil {
+		for _, p := range w.Parts {
+			lit, isLit := p.(*syntax.Lit)
+			if !isLit || !isASCII(lit.Value) || strings.ContainsAny(lit.Value, "\\[]()|<>^~#!@+'\"`${}") {
+				return nil, false
+			}
+			for _, r := range lit.Value {
+				switch r {
+				case '*':
+					sb.WriteString(`.*`)
+				case '?':
+					sb.WriteString(`.`)
+				default:
+					sb.WriteString(regexp.QuoteMeta(string(r)))
+				}
+			}
+		}
+	}
+	sb.WriteString(`)$`)
+	re, err := regexp.Compile(sb.String())
+	return re, err == nil
+}
+
+func isASCII(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool { return r > unicode.MaxASCII })
 }
 
 // reading is one text a word may come to once its variables are filled in.
