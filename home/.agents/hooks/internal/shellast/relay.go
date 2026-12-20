@@ -553,7 +553,16 @@ func FindPureRelays(file *syntax.File, src string, c Census) PureRelays {
 }
 
 // wordSource returns w as it is written in the command.
+//
+// A lone literal is its own source, and most words are one, so they skip the
+// printer: it allocates a buffer per call, which dominated reading a command
+// written out many times over (every -exec of a long find).
 func wordSource(w *syntax.Word) string {
+	if len(w.Parts) == 1 {
+		if lit, ok := w.Parts[0].(*syntax.Lit); ok && !strings.Contains(lit.Value, "\t") {
+			return lit.Value
+		}
+	}
 	var sb strings.Builder
 	if err := syntax.NewPrinter().Print(&sb, w); err != nil {
 		return WordLit(w)

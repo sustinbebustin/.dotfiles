@@ -804,6 +804,29 @@ func TestRelayedCommands(t *testing.T) {
 	})
 }
 
+// TestWordSourceMatchesPrinter pins wordSource's shortcut for a lone literal
+// to what the shell printer writes for the same word.
+func TestWordSourceMatchesPrinter(t *testing.T) {
+	cmd := "echo plain -exec a\\ b \\$x 'q' \"d $v\" *.go ~/x {a,b} k=v \\\n cont $'\\t' \"$(id)\" ${p#*:} a\"b\"c '{}' {} + ';'"
+	file, ok := Parse(cmd).File()
+	if !ok {
+		t.Fatalf("Parse(%q) did not produce an AST", cmd)
+	}
+	call, isCall := file.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !isCall {
+		t.Fatalf("Parse(%q) is not a single call", cmd)
+	}
+	for _, w := range call.Args {
+		var sb strings.Builder
+		if err := syntax.NewPrinter().Print(&sb, w); err != nil {
+			t.Fatalf("printing %q: %v", WordLit(w), err)
+		}
+		if got := wordSource(w); got != sb.String() {
+			t.Errorf("wordSource() = %q, want the printer's %q", got, sb.String())
+		}
+	}
+}
+
 // TestEmbeddedScriptsIgnoresNonScripts pins what must not be read as a shell
 // script: a command that is not a shell, a shell running a file rather than a
 // -c string, a -c argument that is pure expansion, and a -c with nothing after
