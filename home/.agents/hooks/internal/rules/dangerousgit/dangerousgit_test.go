@@ -43,6 +43,28 @@ func TestLocalDiscards(t *testing.T) {
 		{"-C with a glob", `git -C * clean -fd`, "deny"},
 		{"-C with a zsh split", `git -C $=X clean -fd`, "ask"},
 		{"-C in a quoted variable", `git -C "$X" clean -fd`, "allow"},
+		// Arithmetic can rebind IFS where the census does not look, and the
+		// loop item then splits into a push.
+		{"IFS rebound by an integer variable", `declare -i N; N=IFS=1; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
+		{"IFS rebound by a zsh integer", `integer N; N=IFS=1; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
+		{"IFS rebound in a test comparison", `[[ 1 -eq IFS=1 ]]; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
+		{"IFS rebound by test -eq", `[ 1 -eq IFS=1 ]; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
+		{"IFS rebound in a subscript", `: ${a[IFS=1]}; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
+		{"IFS rebound in an assigned subscript", `a[IFS=1]=z; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
+		{"IFS rebound in a slice", `: ${x:IFS=1}; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
+		{"IFS rebound in a C-style loop", `for ((IFS=1; 0; )); do :; done; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
+		{"IFS rebound through a value arithmetic evaluates", `a=IF; b=S=1; c=$a$b; (( c )); for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
+		{"IFS rebound in an unset subscript", `unset 'a[IFS=1]'; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
+		{"IFS rebound in a zsh subscript", `: $a[IFS=1]; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
+		{"IFS rebound in a -v subscript", `[[ -v a[IFS=1] ]]; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
+		{"IFS rebound through an indirect subscript", `n='a[IFS=1]'; : ${!n}; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
+		{"pure arithmetic leaves the loop readable", `: $((1+2)); for r in backend frontend; do git -C $r status; done`, "allow"},
+		{"arithmetic on a counter leaves the loop readable", `n=0; for r in backend frontend; do n=$((n+1)); [ $n -ge 5 ] && break; git -C $r status; done`, "allow"},
+		{"arithmetic on a name holding text", `n=IFS=1; (( n )); for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
+		{"arithmetic on a name read from input", `read n; [ $n -ge 1 ]; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
+		{"arithmetic on an inherited name", `(( n )); for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
+		// zsh's numeric glob, under globsubst and nullglob, can drop the word.
+		{"loop item holding a zsh numeric glob", `for X in 'q<->'; do git -C $X status push; done`, "deny"},
 		// A config value or environment variable that names a command git runs.
 		{"-c core.fsmonitor", `git -c core.fsmonitor='git push origin HEAD:refs/heads/x; :' reset --hard`, "ask"},
 		{"-c core.pager", `git -c core.pager='gh repo delete o/r' status`, "ask"},

@@ -43,6 +43,12 @@ type Site struct {
 	// Single marks a value meant as one word: an arithmetic result, or a
 	// for-loop item list of plain words.
 	Single bool
+	// Numeric marks a binding that stores a number: a decimal literal, an
+	// arithmetic result, or a for-loop over decimal items.
+	Numeric bool
+	// arith marks a name arithmetic reads, and may assign a number to (see
+	// Census.arithmetic).
+	arith bool
 	// Loop is set on a for-loop variable whose items are all literal text.
 	Loop *LiteralLoop
 }
@@ -103,9 +109,10 @@ var bindingCommands = map[string]bool{
 // opaqueCommands run shell code the census cannot see, or bind names it cannot
 // read off their arguments: zparseopts takes them from `spec=name` words, and
 // the other zsh builtins and bash's compgen -V each have their own argument
-// order for the variable they fill.
+// order for the variable they fill. zsh's integer and float declare variables
+// whose later values are evaluated as arithmetic (see arithmetic).
 var opaqueCommands = map[string]bool{
-	"eval": true, "source": true, ".": true, "zparseopts": true,
+	"eval": true, "source": true, ".": true, "zparseopts": true, "integer": true, "float": true,
 	"zstyle": true, "zformat": true, "zregexparse": true, "pcre_match": true, "zgetattr": true,
 	"zlistattr": true, "zpty": true, "zselect": true, "zsocket": true, "ztcp": true, "sysopen": true,
 	"zsystem": true, "compgen": true,
@@ -264,26 +271,51 @@ func TakeCensus(file *syntax.File) Census {
 		case *syntax.CallExpr:
 			c.addCall(x, counted)
 		case *syntax.DeclClause:
-			if isNameref(x) {
+			if isNameref(x) || transformsValues(x) {
 				c.Opaque = true
 			}
 		case *syntax.Assign:
+			if x.Index != nil {
+				c.arithmetic(x.Index)
+			}
 			switch {
 			case counted[x]:
 			case x.Name != nil:
-				c.add(x.Name.Value, Site{Kind: BindOther})
+				plain := !x.Append && x.Index == nil && x.Array == nil
+				c.add(x.Name.Value, Site{Kind: BindOther, Numeric: plain && numericValue(x.Value)})
 			case x.Naked:
 				c.addNaked(x)
 			}
+		case *syntax.ArrayElem:
+			if x.Index != nil {
+				c.arithmetic(x.Index)
+			}
+		case *syntax.Word:
+			c.zshSubscripts(x.Parts)
+		case *syntax.TestClause:
+			c.testArithmetic(x.X)
 		case *syntax.ForClause:
 			if it, ok := x.Loop.(*syntax.WordIter); ok && it.Name != nil {
-				c.add(it.Name.Value, Site{Kind: BindOther, Single: plainItems(it.Items), Loop: literalLoopOf(x, it)})
+				loop := literalLoopOf(x, it)
+				numeric := loop != nil && !slices.ContainsFunc(loop.Values, func(v string) bool { return !isDecimal(v) })
+				c.add(it.Name.Value, Site{Kind: BindOther, Single: plainItems(it.Items), Loop: loop, Numeric: numeric})
 			}
 		case *syntax.ParamExp:
+			if x.Index != nil && !isAllIndex(x.Index) {
+				c.arithmetic(x.Index)
+			}
+			if x.Slice != nil {
+				c.arithmetic(x.Slice.Offset)
+				c.arithmetic(x.Slice.Length)
+			}
 			assigns := x.Exp != nil && (x.Exp.Op == syntax.AssignUnset || x.Exp.Op == syntax.AssignUnsetOrNull)
 			switch {
-			case assigns && (x.Excl || x.Param == nil || x.NestedParam != nil || x.Flags != nil):
-				// `${!n:=x}` and zsh's `${(P)n:=x}` assign to whatever n names.
+			case x.Excl:
+				// `${!n:=x}` assigns to whatever n names, and `${!n}` with
+				// n='a[IFS=1]' evaluates that subscript.
+				c.Opaque = true
+			case assigns && (x.Param == nil || x.NestedParam != nil || x.Flags != nil):
+				// zsh's `${(P)n:=x}` assigns to whatever n names.
 				c.Opaque = true
 			case assigns:
 				c.add(x.Param.Value, Site{Kind: BindOther})
@@ -291,19 +323,200 @@ func TakeCensus(file *syntax.File) Census {
 				// zsh's unconditional `${c::=x}` parses as a slice with no offset.
 				c.add(x.Param.Value, Site{Kind: BindOther})
 			}
-		case *syntax.ArithmCmd, *syntax.ArithmExp, *syntax.LetClause:
-			// Any name inside arithmetic may be assigned there (`(( E = 1 ))`,
-			// `$(( E++ ))`); treat every one as bound.
-			syntax.Walk(x, func(m syntax.Node) bool {
-				if w, ok := m.(*syntax.Word); ok && IsLiteral(w) {
-					c.add(WordLit(w), Site{Kind: BindOther})
-				}
-				return true
-			})
+		case *syntax.ArithmCmd, *syntax.ArithmExp, *syntax.LetClause, *syntax.CStyleLoop:
+			c.arithmetic(x)
 		}
 		return true
 	})
+	c.settleArithmetic()
 	return c
+}
+
+// arithmetic records an arithmetic evaluation. The shell evaluates the value
+// of each name in it as an expression in turn, so `c='IFS=1'; (( c ))`
+// assigns IFS though the text never names it. Each name is checked once the
+// census is complete (see settleArithmetic); anything else but a decimal
+// number, such as an expansion, can spell any assignment, and makes the
+// census opaque.
+func (c *Census) arithmetic(n syntax.Node) {
+	if n == nil {
+		return
+	}
+	syntax.Walk(n, func(m syntax.Node) bool {
+		if w, ok := m.(*syntax.Word); ok {
+			c.arithmeticText(w)
+			return false
+		}
+		return !c.Opaque
+	})
+}
+
+// arithmeticText records one operand of arithmetic, including one the shell
+// evaluates from a word's text: an operand of `[[ a -eq b ]]` or `test a -eq
+// b`. A decimal number is safe; a name, or a plain $NAME whose value becomes
+// the text, is checked by settleArithmetic; anything else makes the census
+// opaque.
+func (c *Census) arithmeticText(w *syntax.Word) {
+	if w == nil {
+		c.Opaque = true
+		return
+	}
+	if IsLiteral(w) {
+		switch text := WordLit(w); {
+		case isDecimal(text):
+		case validName(text):
+			c.add(text, Site{Kind: BindOther, Numeric: true, arith: true})
+		default:
+			c.Opaque = true
+		}
+		return
+	}
+	if len(w.Parts) == 1 {
+		if pe, ok := w.Parts[0].(*syntax.ParamExp); ok && pe.Short {
+			if name, plain := PlainParamName(pe); plain && validName(name) {
+				c.add(name, Site{Kind: BindOther, Numeric: true, arith: true})
+				return
+			}
+		}
+	}
+	c.Opaque = true
+}
+
+// settleArithmetic checks the names arithmetic read: each must have a binding
+// of its own in the command, and every binding must store a number, or its
+// value could be an expression that assigns anything.
+func (c *Census) settleArithmetic() {
+	for name, ss := range c.Sites {
+		if !slices.ContainsFunc(ss, func(s Site) bool { return s.arith }) {
+			continue
+		}
+		own := slices.ContainsFunc(ss, func(s Site) bool { return !s.arith })
+		if !own || shellSpecials[name] || slices.ContainsFunc(ss, func(s Site) bool { return !s.Numeric }) {
+			c.Opaque = true
+			return
+		}
+	}
+}
+
+// numericValue reports an assigned value that is a number: a decimal literal
+// or one arithmetic expansion.
+func numericValue(w *syntax.Word) bool {
+	return w != nil && (IsLiteral(w) && isDecimal(WordLit(w)) || isArithmetic(w))
+}
+
+// subscriptOperand records the operand of `-v` or `-R`, whose subscript the
+// shell evaluates as arithmetic (`[[ -v a[IFS=1] ]]`).
+func (c *Census) subscriptOperand(w *syntax.Word) {
+	if w == nil || !IsLiteral(w) || evaluatesSubscript(WordLit(w)) {
+		c.Opaque = true
+	}
+}
+
+// testArithmetic records the arithmetic in a `[[ ]]` expression.
+func (c *Census) testArithmetic(x syntax.TestExpr) {
+	syntax.Walk(x, func(m syntax.Node) bool {
+		switch t := m.(type) {
+		case *syntax.BinaryTest:
+			if arithmeticTests[t.Op.String()] {
+				for _, operand := range []syntax.TestExpr{t.X, t.Y} {
+					w, _ := operand.(*syntax.Word)
+					c.arithmeticText(w)
+				}
+			}
+		case *syntax.UnaryTest:
+			if t.Op == syntax.TsVarSet || t.Op == syntax.TsRefVar {
+				w, _ := t.X.(*syntax.Word)
+				c.subscriptOperand(w)
+			}
+		}
+		return true
+	})
+}
+
+// arithmeticTests are the test operators that compare their operands as
+// arithmetic expressions.
+var arithmeticTests = map[string]bool{"-eq": true, "-ne": true, "-lt": true, "-le": true, "-gt": true, "-ge": true}
+
+// testCallArithmetic records the arithmetic in the arguments of `test` or `[`.
+func (c *Census) testCallArithmetic(args []*syntax.Word) {
+	for i, w := range args {
+		if !IsLiteral(w) {
+			continue
+		}
+		switch text := WordLit(w); {
+		case arithmeticTests[text]:
+			if i == 0 || i+1 >= len(args) {
+				c.Opaque = true
+				return
+			}
+			c.arithmeticText(args[i-1])
+			c.arithmeticText(args[i+1])
+		case text == "-v" || text == "-R":
+			if i+1 < len(args) {
+				c.subscriptOperand(args[i+1])
+			}
+		}
+	}
+}
+
+// zshSubscripts records the subscripts zsh reads after an unbraced name
+// (`$a[IFS=1]`), which it evaluates as arithmetic.
+func (c *Census) zshSubscripts(parts []syntax.WordPart) {
+	for i, p := range parts {
+		switch x := p.(type) {
+		case *syntax.DblQuoted:
+			c.zshSubscripts(x.Parts)
+		case *syntax.ParamExp:
+			if subscript, _ := zshSuffix(x, partAfter(parts, i)); subscript {
+				if lit, ok := parts[i+1].(*syntax.Lit); ok && evaluatesSubscript("a"+lit.Value) {
+					c.Opaque = true
+				}
+			}
+		}
+	}
+}
+
+// evaluatesSubscript reports a name with a subscript the shell evaluates as
+// arithmetic: anything but decimal numbers, `@` or `*`, and the `,` and `-`
+// of a zsh range.
+func evaluatesSubscript(text string) bool {
+	_, sub, ok := strings.Cut(text, "[")
+	if !ok {
+		return false
+	}
+	sub, _, _ = strings.Cut(sub, "]")
+	return strings.Trim(sub, "0123456789,-@*") != ""
+}
+
+// isAllIndex reports the `@` or `*` subscript of `${a[@]}`, which is no
+// arithmetic.
+func isAllIndex(x syntax.ArithmExpr) bool {
+	w, ok := x.(*syntax.Word)
+	return ok && IsLiteral(w) && (WordLit(w) == "@" || WordLit(w) == "*")
+}
+
+func isDecimal(s string) bool {
+	return s != "" && strings.Trim(s, "0123456789") == ""
+}
+
+// valueTransforms are the declare and typeset flags that make the shell
+// rewrite what a variable is later assigned: integers and floats evaluate it
+// as arithmetic, and the case, justify and zero-fill flags change its text.
+// -T ties a scalar to an array, as for CDPATH and cdpath.
+const valueTransforms = "iEFluLRZT"
+
+// transformsValues reports a declaration whose flags rewrite later values.
+func transformsValues(x *syntax.DeclClause) bool {
+	for _, a := range x.Args {
+		if !a.Naked || a.Value == nil {
+			continue
+		}
+		flag := WordLit(a.Value)
+		if (strings.HasPrefix(flag, "-") || strings.HasPrefix(flag, "+")) && strings.ContainsAny(flag[1:], valueTransforms) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Census) add(name string, s Site) {
@@ -323,6 +536,10 @@ func (c *Census) addNaked(a *syntax.Assign) {
 	}
 	text := WordLit(a.Value)
 	if strings.HasPrefix(text, "-") || strings.HasPrefix(text, "+") {
+		return
+	}
+	if evaluatesSubscript(text) {
+		c.Opaque = true
 		return
 	}
 	name, _, _ := strings.Cut(text, "=")
@@ -351,6 +568,7 @@ func (c *Census) addAssign(a *syntax.Assign, kind BindKind, end syntax.Pos, step
 		step:    step,
 		Call:    call,
 		Single:  isArithmetic(a.Value),
+		Numeric: numericValue(a.Value),
 	})
 }
 
@@ -407,6 +625,8 @@ func (c *Census) addCall(x *syntax.CallExpr, counted map[*syntax.Assign]bool) {
 		c.Opaque = true
 	case bindingCommands[cmd]:
 		c.addBound(cmd, rest)
+	case cmd == "test" || cmd == "[":
+		c.testCallArithmetic(rest)
 	case cmd == "set":
 		// zsh's `set -A name ...` assigns an array; bash's `set -a` exports
 		// every later assignment. Past `--` every word is a positional
@@ -435,7 +655,14 @@ func (c *Census) addBound(cmd string, args []*syntax.Word) {
 	for i, w := range args {
 		text := WordLit(w)
 		if IsLiteral(w) {
-			for _, n := range boundNames(text) {
+			names := boundNames(text)
+			// The shell evaluates the subscript of a name it binds
+			// (`unset 'a[IFS=1]'`).
+			if len(names) > 0 && evaluatesSubscript(text) {
+				c.Opaque = true
+				return
+			}
+			for _, n := range names {
 				c.add(n, Site{Kind: BindOther})
 			}
 			continue
@@ -575,8 +802,9 @@ func (c Census) pinned(pe *syntax.ParamExp, next syntax.WordPart, pos syntax.Pos
 
 // loopItem reports a plain $NAME or ${NAME} that is one word even unquoted,
 // though which word is not known: pos stands in the body of the for loop that
-// is NAME's only binding, and every item of that loop is plain text the shell
-// neither splits nor globs. next is the part that follows pe in its word.
+// is NAME's only binding, and every item of that loop is one the shell
+// neither drops, splits nor globs (see oneWordValue). next is the part that
+// follows pe in its word.
 func (c Census) loopItem(pe *syntax.ParamExp, next syntax.WordPart, pos syntax.Pos) bool {
 	name, plain := PlainParamName(pe)
 	if !plain || !c.Tracked(name) || c.Bound("IFS") {
@@ -595,12 +823,16 @@ func (c Census) loopItem(pe *syntax.ParamExp, next syntax.WordPart, pos syntax.P
 	if !pos.After(loop.Do) || !loop.Done.After(pos) {
 		return false
 	}
-	for _, item := range loop.Values {
-		if item == "" || strings.HasPrefix(item, "=") || strings.ContainsAny(item, " \t\n$`\\"+globChars) {
-			return false
-		}
-	}
-	return true
+	return !slices.ContainsFunc(loop.Values, func(v string) bool { return !oneWordValue(v) })
+}
+
+// oneWordValue reports a value an unquoted expansion passes on as exactly one
+// word, whatever globbing options are set: not empty, which the shell drops;
+// no whitespace for the default IFS to split at; nothing bash or zsh may glob,
+// bash's extglob `@(a|b)` and zsh's numeric `<->` included; no leading `=`;
+// and no `$`, backquote or backslash for a later pass to read.
+func oneWordValue(v string) bool {
+	return v != "" && !strings.HasPrefix(v, "=") && !strings.ContainsAny(v, " \t\n$`\\()|<>"+globChars)
 }
 
 // ArgKind says how much of a command word the guard can still read once the

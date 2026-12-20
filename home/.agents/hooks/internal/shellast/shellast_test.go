@@ -297,6 +297,8 @@ func TestArg(t *testing.T) {
 		{`for v in a/b c; do x repos/$v/tags; done`, ArgOne, "repos//tags", "repos/"},
 		{`for v in a/b c; do x $v; done`, ArgOne, "", ""},
 		{`for v in 'a b'; do x repos/$v; done`, ArgUnknown, "repos/", ""},
+		// bash with extglob globs an unquoted `@(a|b)`.
+		{`for v in '@(a|-b)'; do x repos/$v; done`, ArgUnknown, "repos/", ""},
 		{`for v in a; do x repos/$v:s/a/b\ c/; done`, ArgUnknown, "repos/:s/a/b c/", ""},
 		{`for v in $'a\0-b'; do x repos/$v; done`, ArgUnknown, "repos/", ""},
 		{`trap 'v="a b"' DEBUG; for v in a; do x repos/$v; done`, ArgUnknown, "repos/", ""},
