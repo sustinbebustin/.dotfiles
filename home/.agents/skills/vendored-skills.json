@@ -344,13 +344,15 @@
       "sync": {
         "commit": "9e88dad267e8991d26a6debc0db0d943d437104b",
         "tree": "b6ce4dcdc378492f9acd55a4e56ae111204b4f11",
-        "at": "2026-10-26"
+        "at": "2026-12-21"
       },
       "status": {
         "state": "tracked"
       },
       "localChanges": [
-        "Mapped Cursor names to Claude Code per pstack docs/harness/claude-code.md: .cursor/skills/ -> .claude/skills/; read-only subagent spelled out as Agent with subagent_type Explore plus a no-edit brief and git status check, since Explore keeps Bash."
+        "Mapped Cursor names to Claude Code per pstack docs/harness/claude-code.md: .cursor/skills/ -> .claude/skills/; read-only subagent spelled out as Agent with subagent_type Explore plus a no-edit brief and git status check, since Explore keeps Bash.",
+        "Added a Scoped pass (argument: scoped), with a pointer to it near the top, a matching description and an argument-hint: /vet dispatches it in the background so the verify skill stays current without the user being asked, and the full pass is too heavy to run per diff (user decision).",
+        "Removed disable-model-invocation so /vet's agent can invoke it; skillOverrides lists it \"name-only\" in settings instead (user decision)."
       ]
     },
     "migrate-oxlint-config": {
