@@ -371,27 +371,6 @@
         "Explore step dispatches the scoutmaster agent per rules/codebase-exploration.md instead of a generic fresh-context sub-agent; the main session judges friction from the spans it reports (user decision)."
       ]
     },
-    "install-anti-slop": {
-      "author": "dmmulroy",
-      "source": {
-        "repo": "dmmulroy/anti-slop",
-        "ref": "main",
-        "path": "skills/install-anti-slop"
-      },
-      "localPath": "tools/install-anti-slop",
-      "sync": {
-        "commit": "13909c9e07590f5a85d93c62712259fe14a883f7",
-        "tree": "97962dc9fad565ca7695bf57805d9d0138ce1def",
-        "at": "2026-10-14"
-      },
-      "status": {
-        "state": "tracked"
-      },
-      "localChanges": [
-        "Added disable-model-invocation: true; the skill runs only when invoked by hand as /install-anti-slop.",
-        "Rewrote npm view commands to pnpm view: npm and npx are not installed here."
-      ]
-    },
     "librarian": {
       "author": "mitsuhiko",
       "source": {
