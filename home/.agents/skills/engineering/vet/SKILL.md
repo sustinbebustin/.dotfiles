@@ -1,6 +1,6 @@
 ---
 name: vet
-description: Review a diff, branch, PR, or commit through one pipeline -- scope, verify gate, lens-picked reviewers, adversarial verification, routed findings. Fixes by default, then reviews the fixes; `report` only reports.
+description: Review a diff, branch, PR, or commit through one pipeline -- scope, verify gate, parallel reviewers, adversarial verification, routed findings. Fixes by default, then reviews the fixes; `report` only reports.
 argument-hint: "[report|fix] [unstaged|branch|pr <n>|commit <ref>] [--base <ref>] [--repo <name>]... [-- note]"
 disable-model-invocation: true
 allowed-tools: Bash(bash ${CLAUDE_SKILL_DIR}/scope.sh *), Bash(git stash create), Bash(git -C * stash create), Bash(bash ~/.claude/scripts/context-usage.sh)
@@ -73,11 +73,15 @@ Reviewer set per tier (`slots` and `inline_max` are the workflow's `verify` args
 
 | Tier | Reviewers | Verify |
 |---|---|---|
-| small | one `vet-reviewer` on `core` with the top stack lens attached; `doc-comment-reviewer` when `comments` is detected | `slots: 1, inline_max: 3` |
-| standard | `core`; `quality`; up to two stack lenses, one instance each; comments; design when judged in. At most 5 | `slots: 4, inline_max: 0, batched: true` |
-| deep | `core` twice, split by the block's areas (`files`); `quality`; up to two stack lenses; `boundaries`; comments. At most 7 | `slots: 2, inline_max: 0, batched: true` |
+| small | one `core`; comments | `slots: 1, inline_max: 3, batched: false` |
+| standard | one `core` over the whole diff; up to two area `core`; `quality`; comments; design when judged in. At most 5 | `slots: 4, inline_max: 0, batched: true` |
+| deep | four `core`: two groups of areas, two reviewers each; `quality`; `boundaries`; comments; design when judged in. At most 7 | `slots: 2, inline_max: 0, batched: true` |
 
-Stack lenses are `go`, `react-next`, `typescript`, `supabase`, and `shell`. When there are more lenses than instances, attach the extras to an existing instance's `lenses` list (core first) rather than dropping them, and say so in the report. The workflow refuses more than nine agents counting verifier slots: fold the two core instances into one, then attach lenses, until the set fits.
+A lens is a question asked of the code (`core`, `quality`, `boundaries`), run by a `vet-reviewer`; comments is the `doc-comment-reviewer`, sent when the block detects `comments`. Which part of the diff a reviewer reads is its `files`, never its lens.
+
+**Two independent reads.** From standard up, every file gets two `core` reviewers, because separate reads of the same code catch different defects. Group the block's areas along the seams of the change (backend, frontend, migrations), of similar size, and label each instance for its group (`core-backend`; `core-backend-2` for a second read). A diff with one area gets a second `core` over all of it.
+
+The workflow refuses more than nine agents counting verifier slots. When the set is over its tier's maximum, give up second reads, smallest group first, and name in the report the files read once.
 
 ## 3. Briefing
 
@@ -104,11 +108,13 @@ Workflow({
     briefing: "<absolute briefing path>",
     lens_dir: "${CLAUDE_SKILL_DIR}/lenses",
     reviewers: [
-      { label: "core", agent: "vet-reviewer", lenses: ["core", "go"] },
+      { label: "core", agent: "vet-reviewer", lenses: ["core"] },
+      { label: "core-backend", agent: "vet-reviewer", lenses: ["core"], files: ["<path>"] },
+      { label: "quality", agent: "vet-reviewer", lenses: ["quality"] },
       { label: "comments", agent: "doc-comment-reviewer" },
       { label: "design", agent: "design-consultant", files: ["<path>"], note: "Surface: <app, user>" }
     ],
-    verify: { slots: 1, inline_max: 3, batched: false }
+    verify: { slots: 4, inline_max: 0, batched: true }
   }
 })
 ```
@@ -136,12 +142,12 @@ Print before any question. Omit empty sections; one line per finding, the eviden
 ## Vet report
 
 Scope: <scope line, auto-selection, repo filter, staged files not reviewed, base warnings>
-Tier: <tier> -- <reviewers and their lenses; lenses attached to another instance>; <n> agents
+Tier: <tier> -- <reviewers and their areas; files read once>; <n> agents
 Verify: `<command>` PASS | FAIL, proceeded (environment) | none
 Verdict: <verdict>
 
 ### Blocking (<n>)
-- [CONFIRMED] path:line -- summary (core, go) -> auto
+- [CONFIRMED] path:line -- summary (core, core-backend) -> auto
 ### Notes (<n>)
 - [CONFIRMED] path:line -- summary (quality) -> ask
 ### Open questions (<n>)

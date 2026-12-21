@@ -1,6 +1,6 @@
 export const meta = {
   name: 'vet',
-  description: 'Review a scoped diff through lens-picked reviewers, then adversarially verify their findings',
+  description: 'Review a scoped diff through parallel reviewers, then adversarially verify their findings',
   whenToUse: 'Dispatched by the /vet skill with args built from its scope block; not for direct use.',
   phases: [
     { title: 'Review', detail: 'one agent per reviewer instance, each on its lens files' },
@@ -144,7 +144,7 @@ for (const r of A.reviewers) {
 }
 const V = A.verify || { slots: 1, inline_max: 0, batched: false }
 if (A.reviewers.length + V.slots > MAX_AGENTS) {
-  bad(`${A.reviewers.length} reviewers + ${V.slots} verifier slots exceeds the ${MAX_AGENTS}-agent cap; attach lenses to fewer instances or chunk the run`)
+  bad(`${A.reviewers.length} reviewers + ${V.slots} verifier slots exceeds the ${MAX_AGENTS}-agent cap; drop an area reviewer or chunk the run`)
 }
 
 // --- prompts --------------------------------------------------------------------

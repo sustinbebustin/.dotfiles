@@ -126,7 +126,7 @@ One JSON file per run at `<synthesis dir>/synthesis-<run stamp>.json` (both from
   "scope": { "kind": "all | unstaged | branch | commit | pr | stack", "base_ref": "<--base or trunk>", "bases": { "<repo>": "<sha>" },
              "repos": ["<repo>"], "files": ["<path>"], "excluded_staged": 0, "note": "<-- note>",
              "layers": [ { "branch": "<name>", "pr": "<#n or empty>", "range": "<base sha>..<head sha>" } ] },
-  "tier": "small", "lenses": ["core", "go"],
+  "tier": "small", "lenses": ["core", "comments"],
   "verify": { "command": "<cmd>", "result": "pass | fail | env-failure-proceeded | none" },
   "reviewers": [ "<workflow reviewers[] as returned>" ],
   "findings": [ { "...finding": "", "sources": [], "corroborated_by": [], "verdict": "", "verify_note": "", "variants": [],

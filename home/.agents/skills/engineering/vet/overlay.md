@@ -13,7 +13,7 @@ Flat `key: value` lines between `---` markers -- no nesting, no lists. A repeate
 | `verify.fallback` | Run instead when `verify` dies of resources (exit 137, OOM). |
 | `env_failure` | A regex; verify output matching it is an environment failure (missing service, stale container), so the user is asked whether to proceed instead of the run stopping. Repeatable. |
 | `repos.alias.<name>` | `--repo <name>` resolves to this repo directory (`repos.alias.fe: frontend`). |
-| `lens.add` | Lenses to always run, comma-separated. |
+| `lens.add` | Lenses to always run (`quality`, `boundaries`, `comments`), comma-separated. |
 | `lens.suppress` | Lenses never to run, comma-separated. |
 | `deploy` | One deploy fact per line, applied by the core and boundaries lenses: `frontend and backend deploy together`, `migrations ship only with a changeset`, `no rollback support`. Rollback scenarios are reviewed only when a `deploy` line enables them. |
 
@@ -22,7 +22,7 @@ Flat `key: value` lines between `---` markers -- no nesting, no lists. A repeate
 Markdown every reviewer and verifier reads as project knowledge. Put here what no lens can know and no config file confesses:
 
 - **Baseline.** The architecture in a few lines: repos, apps, packages, where reads and writes go, the authorization authority, frozen contracts.
-- **Project rules.** Conventions a reviewer should enforce, each with its reason, and the business-risk triggers (partner integrations, regulated math).
+- **Project rules.** Conventions a reviewer should enforce, each with its reason, language and framework rules included (no lens carries any), and the business-risk triggers (partner integrations, regulated math).
 - **Surfaces.** Which app is product UI and which is brand or customer-facing, so a design review picks the right register.
 - **Data probes.** Ways the verifier can settle a reachability question: a database MCP server, a live-API GET. Name each and its limits. A source is read only unless this section marks it writable, as a local mock database can be.
 - **Docs sources.** A pinned docs source that should win over context7, when one exists.

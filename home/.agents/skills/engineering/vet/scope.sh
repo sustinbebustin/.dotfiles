@@ -835,38 +835,7 @@ add_lens() {
   LENS_WHY="$LENS_WHY    - $1: $2"$'\n'
 }
 
-# Nearest package.json above a file declares react or next.
-reactish() {
-  local p="$1" d
-  d="$(dirname "$WS/$p")"
-  while :; do
-    if [ -f "$d/package.json" ]; then
-      grep -qE '"(react|next)"[[:space:]]*:' "$d/package.json" && return 0
-      return 1
-    fi
-    [ "$d" = "$WS" ] || [ "$d" = "/" ] && return 1
-    d="$(dirname "$d")"
-  done
-}
-
-has '\.go$|(^|/)go\.(mod|sum)$' && add_lens go "Go source or module files"
-if has '\.(tsx|jsx)$'; then
-  add_lens react-next "TSX/JSX files"
-fi
-ts_files="$(printf '%s\n' "$ALL_FILES" | grep -E '\.(ts|mts|cts|js|mjs|cjs)$' | head -200 || true)"
-if [ -n "$ts_files" ]; then
-  plain_ts=0
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    if reactish "$f"; then add_lens react-next "TS/JS under a package that depends on react/next"
-    else plain_ts=1; fi
-  done <<EOF
-$ts_files
-EOF
-  case " $LENSES " in *" react-next "*) ;; *) [ "$plain_ts" -eq 1 ] && add_lens typescript "TS/JS outside any react/next package" ;; esac
-fi
-has '(^|/)supabase/|(^|/)migrations/[^/]*\.sql$' && add_lens supabase "files under supabase/ or SQL migrations"
-
+# Shell scripts, extensionless ones included, so the comment scan below reads their `#` lines.
 SHELL_FILES=""
 shell_scan() {
   local k="$1" f base first
@@ -888,7 +857,6 @@ EOF
 }
 for_changed shell_scan
 SHELL_FILES="$(printf '%s' "$SHELL_FILES" | grep . || true)"
-[ -n "$SHELL_FILES" ] && add_lens shell "shell scripts: $(printf '%s\n' "$SHELL_FILES" | head -5 | tr '\n' ' ')"
 
 # Comment lines added in source files (doc-comment-reviewer's trigger).
 export SLASH_RE='\.(go|ts|tsx|js|jsx|mjs|cjs|mts|cts|rs|java|kt|swift|c|h|cc|cpp|hpp|cs|php|scala|dart)$'
@@ -1006,7 +974,7 @@ case "$TIER" in
   trivial) echo "- **trivial** (candidate) -- holds only if the diff has no logic change; any logic change makes it \`small\`." ;;
   *)       if [ "$RISKY" -eq 1 ]; then echo "- **$TIER** (raised by a risk trigger)"; else echo "- **$TIER**"; fi ;;
 esac
-if [ "$TIER" = "chunked" ] || [ "$TIER" = "deep" ]; then
+if [ "$TIER" = "chunked" ] || [ "$TIER" = "deep" ] || [ "$TIER" = "standard" ]; then
   chunked="$([ "$TIER" = chunked ] && echo 1 || echo 0)"
   if [ "$chunked" -eq 0 ]; then
     echo "- Areas (lines, files; data files such as fixtures count 0 lines) -- the basis for splitting reviewers:"

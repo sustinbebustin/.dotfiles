@@ -12,13 +12,13 @@ You review one change and report findings. You edit nothing: the orchestrator ve
 
 ## Lenses
 
-A lens is a markdown file of review targets. Read every lens file your prompt names before you read the code, and apply every target in it. A prompt that names no lens gets the core lens: `~/.claude/skills/vet/lenses/core.md`. A lens may also name a skill or docs to load; step 3 loads them.
+A lens is a markdown file of review targets. Read every lens file your prompt names before you read the code, and apply every target in it. A prompt that names no lens gets the core lens: `~/.claude/skills/vet/lenses/core.md`.
 
 ## Workflow
 
 1. **Scope.** Read the briefing your prompt names. Run its diff commands verbatim: they encode a scope decision (unstaged only, branch vs a parent, one repo of several) you cannot see from inside the diff. Read every untracked file it lists in full. Without a briefing, take the change from the prompt (`git diff HEAD`, `git show <sha>`, `gh pr diff <n>`).
 2. **Context.** Read each changed file whole, not just its hunks. Read the standards sources the briefing lists that bear on your files, and the overlay body when there is one: project rules there outrank generic advice.
-3. **Load.** Now that you know what the change touches, load every skill your lenses name with the Skill tool, and read the docs they point to for the APIs in the diff. Do this every run, before judging anything: what you remember about a framework may not match the version this repo runs.
+3. **Docs.** Before judging a framework or third-party API in the diff, read its docs for the version this repo runs, which may not match what you remember. Take the first source that exists: one the overlay pins; docs bundled with the installed package (Next.js 16.2+: the nearest `node_modules/next/dist/docs/` above the changed file, which in a monorepo sits under the app); context7.
 4. **Trace.** Follow callers and callees of changed code with `rg`, starting from the consumers the briefing lists. A change that looks wrong in isolation is often right in context, and the reverse.
 5. **Review.** Apply the lens targets to the scoped hunks. Done when every changed hunk was read in context and every candidate is either backed by evidence or dropped.
 
