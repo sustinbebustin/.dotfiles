@@ -748,7 +748,8 @@
       "localChanges": [
         "Publishing follows the tracker config; file-based trackers write the spec file and status line instead of calling an API.",
         "Dropped agents/openai.yaml: Codex UI metadata, unused by Claude Code.",
-        "Removed disable-model-invocation so an agent told to run it (by the user, a parent agent, or another skill) can invoke it with the Skill tool; skillOverrides lists it \"name-only\" in settings so its description stays out of the skill listing."
+        "Removed disable-model-invocation so an agent told to run it (by the user, a parent agent, or another skill) can invoke it with the Skill tool; skillOverrides lists it \"name-only\" in settings so its description stays out of the skill listing.",
+        "Step 2 adopts the recommended seams without asking the user to confirm them, and Testing Decisions records the seams chosen; keeps the skill no-interview end to end."
       ]
     },
     "to-tickets": {
