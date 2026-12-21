@@ -330,28 +330,6 @@
         "Explore step dispatches the scoutmaster agent per rules/codebase-exploration.md instead of a generic fresh-context sub-agent; the main session judges friction from the spans it reports (user decision)."
       ]
     },
-    "librarian": {
-      "author": "mitsuhiko",
-      "source": {
-        "repo": "mitsuhiko/agent-stuff",
-        "ref": "main",
-        "path": "skills/librarian"
-      },
-      "localPath": "tools/librarian",
-      "sync": {
-        "commit": "122e2994adddb113c04764c5697217dae120fcc6",
-        "tree": "d9c9e4f484d7aed8b71f0e9dda7b0abddbdf6b13",
-        "at": "2026-09-21"
-      },
-      "status": {
-        "state": "tracked"
-      },
-      "localChanges": [
-        "checkout.sh quotes the inner expansions in trim_repo_input (shellcheck SC2295) so glob characters in the input match literally.",
-        "checkout.sh rejects '.', '..', empty and leading-'-' segments in host/org/repo, keeping checkouts inside the cache root and out of git's option parser (upstream let 'github.com/../../x/y' escape and ff-merge an existing repo).",
-        "checkout.sh exits when parse_repo fails; upstream runs it in a process substitution, so set -e never fired and the script went on with an empty path."
-      ]
-    },
     "maintain-verification-skill": {
       "author": "cursor",
       "source": {
