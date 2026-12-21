@@ -798,7 +798,8 @@
         "state": "tracked"
       },
       "localChanges": [
-        "Dropped agents/openai.yaml: Codex UI metadata, unused by Claude Code."
+        "Dropped agents/openai.yaml: Codex UI metadata, unused by Claude Code.",
+        "Added disable-model-invocation: true; the skill runs only when invoked by hand as /wizard (user decision)."
       ]
     },
     "writing-for-agents": {
