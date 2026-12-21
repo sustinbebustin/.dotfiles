@@ -84,6 +84,10 @@ Never leave broken windows -- bad designs, sloppy formatting, commented-out junk
 - `fast-check` arbitraries as source for mock data utils when practical
 - Standard Schema-compatible validation for input/boundary parsing
 - Schema is the parser: boundary functions take the raw transport type (`string`, `Request`, env) and delegate to the schema; no `unknown` params outside type predicates/`cause`, no runtime `typeof`, `// SAFETY:` comment on every non-`const` cast
+- Brand primitives that must not be mixed up: `string & { readonly __brand: "UserId" }`, cast only in the brand's one constructor; use the schema library's own branding where it has one
+- Object args over positional, typed with a named or inline contract, never bare `object`; skip on hot paths
+- Replace dependencies in tests through injected interfaces, never module mocking (`vi.mock`, `jest.mock`)
+- No `console.log` diagnostics in shipped code; use the structured logger, with enough context to debug from an id
 
 ## Tooling
 - Never hand-edit file *contents* through Bash -- no `sed -i`, `tee`, heredoc redirects, or inline `python`/`node` scripts that rewrite repo files. Use Edit or Write; bash edits are invisible to checkpointing and bypass Edit deny rules. This holds in auto mode
