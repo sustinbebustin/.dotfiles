@@ -413,6 +413,27 @@
         "Mapped Cursor names to Claude Code per pstack docs/harness/claude-code.md: .cursor/skills/ -> .claude/skills/; read-only subagent spelled out as Agent with subagent_type Explore plus a no-edit brief and git status check, since Explore keeps Bash."
       ]
     },
+    "migrate-oxlint-config": {
+      "author": "cloudflare",
+      "source": {
+        "repo": "cloudflare/oxlint-config",
+        "ref": "main",
+        "path": "skills/migrate-oxlint-config"
+      },
+      "localPath": "tools/migrate-oxlint-config",
+      "sync": {
+        "commit": "92d195fe9fbfe2e6297ba75a54b09c30646edd06",
+        "tree": "eefcc0ca6727a2d6f5bcb19c8adb4935bbe87765",
+        "at": "2026-12-21"
+      },
+      "status": {
+        "state": "tracked"
+      },
+      "localChanges": [
+        "Added disable-model-invocation: true; the skill runs only when invoked by hand as /migrate-oxlint-config (user decision).",
+        "Commits go through /commit, and invoking the skill is the explicit request for them; pushing and opening the PR wait for the user's confirmation and use /commit-push-pr, and the agent never merges (whoever merges squashes). Upstream lets the agent commit, open the PR and squash freely, which conflicts with our never-commit-or-push-unless-asked rule (user decision)."
+      ]
+    },
     "pr": {
       "author": "mattpocock",
       "source": {
