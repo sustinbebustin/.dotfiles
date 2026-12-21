@@ -434,27 +434,6 @@
         "Mapped Cursor names to Claude Code per pstack docs/harness/claude-code.md: .cursor/skills/ -> .claude/skills/; read-only subagent spelled out as Agent with subagent_type Explore plus a no-edit brief and git status check, since Explore keeps Bash."
       ]
     },
-    "opentui": {
-      "author": "anomalyco",
-      "source": {
-        "repo": "anomalyco/opentui",
-        "ref": "main",
-        "path": "packages/web/src/content"
-      },
-      "localPath": "tools/opentui",
-      "sync": {
-        "commit": "3dc895b5be6a0878d3f8db7be51ac417dfdd5306",
-        "tree": "4a56888e9d795e12c6f5ede04e30811ddb8acc2d",
-        "at": "2026-11-19"
-      },
-      "status": {
-        "state": "tracked"
-      },
-      "localChanges": [
-        "Folder named opentui instead of upstream's content; the upstream path is the docs site's content dir, not a skill name.",
-        "Rewrote npx/npm commands to pnpm (dlx/exec/add): npm and npx are not installed here."
-      ]
-    },
     "pr": {
       "author": "mattpocock",
       "source": {
