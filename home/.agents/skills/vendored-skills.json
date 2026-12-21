@@ -282,26 +282,6 @@
         "Dropped agents/openai.yaml: Codex UI metadata, unused by Claude Code."
       ]
     },
-    "herdr": {
-      "author": "herdrdev",
-      "source": {
-        "repo": "herdrdev/herdr",
-        "ref": "master",
-        "path": "skills/herdr"
-      },
-      "localPath": "tools/herdr",
-      "sync": {
-        "commit": "ee731a221e12d6d2e3358dfd487b2d87171640de",
-        "tree": "2be0d86d481d1bb29c62e11ef37b78d27d01b478",
-        "at": "2026-10-13"
-      },
-      "status": {
-        "state": "tracked"
-      },
-      "localChanges": [
-        "Added a CLAUDE_CONFIG_DIR passthrough (pane split --env) before agent start: we run several Claude accounts via CLAUDE_CONFIG_DIR, and Herdr panes inherit the server's env, so a started Claude agent otherwise falls back to the default account instead of the caller's (user decision)."
-      ]
-    },
     "implement": {
       "author": "mattpocock",
       "source": {
@@ -496,24 +476,6 @@
         "Kept the illegal-states, constructions, don't-lie, exhaustive-matching and strengthen-only-where-partial bullets, plus the fuller brand/parse/derive wording, which upstream deleted or condensed while its description still promises them; they are core to how we type (user decision)."
       ]
     },
-    "prune-tests": {
-      "author": "caldoai",
-      "source": {
-        "repo": "caldoai/skills",
-        "ref": "main",
-        "path": "skills/prune-tests"
-      },
-      "localPath": "engineering/prune-tests",
-      "sync": {
-        "commit": "d5b68dace378219890d821adb3685538e2c69b04",
-        "tree": "ce146c99c6d45423256d855fc17a5ec48126862a",
-        "at": "2026-11-18"
-      },
-      "status": {
-        "state": "tracked"
-      },
-      "localChanges": []
-    },
     "react-best-practices": {
       "author": "vercel-labs",
       "source": {
@@ -536,26 +498,6 @@
         "Condensed the intro and dropped 'When to Apply' (the description covers it).",
         "Dropped README.md, metadata.json, rules/_sections.md and rules/_template.md: upstream build/authoring files, not agent content.",
         "Rewrote npx/npm commands to pnpm (dlx/exec/add): npm and npx are not installed here."
-      ]
-    },
-    "research": {
-      "author": "mattpocock",
-      "source": {
-        "repo": "mattpocock/skills",
-        "ref": "main",
-        "path": "skills/engineering/research"
-      },
-      "localPath": "engineering/research",
-      "sync": {
-        "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa",
-        "tree": "2f8f36af48796faed5c687c75bb650071631a984",
-        "at": "2026-11-19"
-      },
-      "status": {
-        "state": "tracked"
-      },
-      "localChanges": [
-        "Dropped agents/openai.yaml: Codex UI metadata, unused by Claude Code."
       ]
     },
     "retro": {
