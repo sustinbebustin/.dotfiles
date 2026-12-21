@@ -31,7 +31,8 @@
         "state": "tracked"
       },
       "localChanges": [
-        "Removed the 'npm i -g agent-browser && agent-browser install' line: installing the CLI is the user's call, not the agent's (user decision)."
+        "Removed the 'npm i -g agent-browser && agent-browser install' line: installing the CLI is the user's call, not the agent's (user decision).",
+        "Removed hidden: true: Claude Code has no such frontmatter field, and skillOverrides lists the skill \"name-only\" in settings instead (user decision)."
       ]
     },
     "cli-for-agents": {

@@ -75,6 +75,7 @@
     ]
   },
   "skillOverrides": {
+    "agent-browser": "name-only",
     "better-error-messages": "name-only",
     "claude-docs": "name-only",
     "code-review": "name-only",
