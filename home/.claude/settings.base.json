@@ -92,18 +92,15 @@
     "handoff": "name-only",
     "implement": "name-only",
     "librarian": "name-only",
-    "opentui": "name-only",
     "pr": "name-only",
     "principle-boundary-discipline": "name-only",
     "principle-type-system-discipline": "name-only",
     "rebase": "name-only",
-    "sentry-cli": "name-only",
     "summarize": "name-only",
     "test-audit": "name-only",
     "to-spec": "name-only",
     "to-tickets": "name-only",
     "watch-ci": "name-only",
-    "wizard": "name-only",
     "writing-for-agents": "name-only"
   },
   "hooks": {
