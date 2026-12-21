@@ -1,6 +1,6 @@
 # Lens: go
 
-Go correctness and idiom. Load: the `go-best-practices` skill. Use context7 for third-party libraries (chi, pgx, aws-sdk-go-v2); trust the standard library and the code. Discover the project's layering from neighbouring packages before calling a structure wrong. The verify gate ran before you: leave to it what its build, vet, or lint step catches.
+Go correctness and idiom. Use context7 for third-party libraries (chi, pgx, aws-sdk-go-v2); trust the standard library and the code. Discover the project's layering from neighbouring packages before calling a structure wrong. The verify gate ran before you: leave to it what its build, vet, or lint step catches.
 
 ## Targets
 

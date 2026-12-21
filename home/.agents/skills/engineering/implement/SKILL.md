@@ -11,8 +11,6 @@ If the user passes a ticket reference, fetch it (and its spec, if any) from the 
 
 Call the Skill tool with "tdd" where possible, at pre-agreed seams.
 
-Optional, where their descriptions fit the work: /go-best-practices, /react-best-practices, /typescript-best-practices, /supabase, /ddd.
-
 Run typechecking regularly, single test files regularly, and the full test suite once at the end.
 
 Once done, invoke /commit to commit your work to the current branch. Invoking this skill is the explicit request for that commit and for the fix commits below.

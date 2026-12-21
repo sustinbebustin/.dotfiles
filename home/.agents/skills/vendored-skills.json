@@ -200,26 +200,6 @@
       },
       "localChanges": []
     },
-    "go-best-practices": {
-      "author": "poteto",
-      "source": {
-        "repo": "poteto/noodle",
-        "ref": "main",
-        "path": ".agents/skills/go-best-practices"
-      },
-      "localPath": "engineering/go-best-practices",
-      "sync": {
-        "commit": "82d2921c52370f23f29086de81ccfb600939c037",
-        "tree": "be3d912dfc730499d12097d66ca40d80ee1ffbda",
-        "at": "2026-10-02"
-      },
-      "status": {
-        "state": "tracked"
-      },
-      "localChanges": [
-        "Added paths: [\"**/*.go\"] to the frontmatter so the skill auto-loads only when Go files are in play, as our previous go-best-practices did."
-      ]
-    },
     "grill-with-docs": {
       "author": "mattpocock",
       "source": {
@@ -300,7 +280,6 @@
       },
       "localChanges": [
         "Removed disable-model-invocation so other skills and the model can hand off to it.",
-        "Lists optional best-practice skills (go, react, typescript, supabase, ddd) to load when relevant.",
         "Commits via /commit so our commit conventions apply, for both the work commit and the code-review fix commits upstream now makes after it; states that invoking the skill is the explicit request for those commits, so it does not conflict with the never-commit-unless-asked rule (user decision).",
         "Dropped agents/openai.yaml: Codex UI metadata, unused by Claude Code."
       ]
@@ -432,48 +411,6 @@
       },
       "localChanges": [
         "Added an --artifact flag (argument-hint, description, and a one-line pointer above Sections) and artifact.md, which writes a review-guide pull request artifact and publishes it with the gh-pr-artifact extension; commit-push-pr --artifact routes through it."
-      ]
-    },
-    "principle-boundary-discipline": {
-      "author": "cursor",
-      "source": {
-        "repo": "cursor/plugins",
-        "ref": "main",
-        "path": "pstack/skills/principle-boundary-discipline"
-      },
-      "localPath": "engineering/principle-boundary-discipline",
-      "sync": {
-        "commit": "35a90942a7f02e1ebbc2443643179815f2147954",
-        "tree": "d7c9f885052de6177eb888c51c22285f4d225278",
-        "at": "2026-11-19"
-      },
-      "status": {
-        "state": "tracked"
-      },
-      "localChanges": [
-        "Removed disable-model-invocation so typescript-best-practices and the other principle skill can invoke it with the Skill tool; skillOverrides lists it \"name-only\" in settings so its description stays out of the skill listing."
-      ]
-    },
-    "principle-type-system-discipline": {
-      "author": "cursor",
-      "source": {
-        "repo": "cursor/plugins",
-        "ref": "main",
-        "path": "pstack/skills/principle-type-system-discipline"
-      },
-      "localPath": "engineering/principle-type-system-discipline",
-      "sync": {
-        "commit": "35a90942a7f02e1ebbc2443643179815f2147954",
-        "tree": "5847636501d4a92dc1173a30fc09475fe22fbbca",
-        "at": "2026-11-19"
-      },
-      "status": {
-        "state": "tracked"
-      },
-      "localChanges": [
-        "Pointer to principle-boundary-discipline says to call the Skill tool for it by its installed name; upstream dropped the pointer, but the two principles are used together here.",
-        "Removed disable-model-invocation so typescript-best-practices and the other principle skill can invoke it with the Skill tool; skillOverrides lists it \"name-only\" in settings so its description stays out of the skill listing.",
-        "Kept the illegal-states, constructions, don't-lie, exhaustive-matching and strengthen-only-where-partial bullets, plus the fuller brand/parse/derive wording, which upstream deleted or condensed while its description still promises them; they are core to how we type (user decision)."
       ]
     },
     "react-best-practices": {
@@ -738,29 +675,6 @@
       },
       "localChanges": [
         "disable-model-invocation (user-invoked only)."
-      ]
-    },
-    "typescript-best-practices": {
-      "author": "cursor",
-      "source": {
-        "repo": "cursor/plugins",
-        "ref": "main",
-        "path": "pstack/skills/typescript-best-practices"
-      },
-      "localPath": "engineering/typescript-best-practices",
-      "sync": {
-        "commit": "8b3326d99fd4b993cb33a24dad8af03175c642c5",
-        "tree": "1ccca3c7c0d358c0cd5edd313cd03a31fc75ee5f",
-        "at": "2026-10-23"
-      },
-      "status": {
-        "state": "tracked"
-      },
-      "localChanges": [
-        "Removed disable-model-invocation so paths auto-loads it on .ts/.tsx files and other skills and agents can load it; upstream's flag blocks both.",
-        "Principle-skill pointers (SKILL.md and references/patterns.md) say to call the Skill tool for principle-type-system-discipline / principle-boundary-discipline, by their exact installed names, instead of upstream's loose 'the type-system-discipline principle skill'.",
-        "Wrote the non-null assertion as words instead of a backticked ! (SKILL.md Simplest total type row, references/patterns.md strengthen paragraph); ! before a backtick span is load-time command syntax and the vendor scanner blocks it.",
-        "Aligned with the install-anti-slop Oxlint rules (user decision): boundary parsers take the raw transport type and delegate to the schema instead of taking unknown; no runtime typeof in the narrowing hierarchy or guards; SAFETY comment on casts (incl. the branded-type constructor); Record<string, unknown> never written; no bare object params or module mocking; Shape examples renamed Figure (SKILL.md table rows and references/patterns.md)."
       ]
     },
     "uv": {

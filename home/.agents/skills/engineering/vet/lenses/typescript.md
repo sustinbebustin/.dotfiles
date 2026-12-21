@@ -1,6 +1,6 @@
 # Lens: typescript
 
-TypeScript and JavaScript outside React: CLIs, servers, workers, scripts, infrastructure code. Load: the `typescript-best-practices` skill.
+TypeScript and JavaScript outside React: CLIs, servers, workers, scripts, infrastructure code.
 
 ## Targets
 

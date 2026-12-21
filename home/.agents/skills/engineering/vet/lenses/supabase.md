@@ -1,6 +1,6 @@
 # Lens: supabase
 
-Postgres under Supabase: policies, migrations, functions, grants, Realtime, Edge Functions. Load: the `supabase` skill. Where RLS is the authorization authority (the app forwards the caller's JWT), a permissive policy is a real hole: grade it that way. Confirm applied state with a database MCP tool when the session has one; read only.
+Postgres under Supabase: policies, migrations, functions, grants, Realtime, Edge Functions. Where RLS is the authorization authority (the app forwards the caller's JWT), a permissive policy is a real hole: grade it that way. Confirm applied state with a database MCP tool when the session has one; read only.
 
 ## Targets
 
