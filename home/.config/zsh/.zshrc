@@ -169,7 +169,7 @@ alias reload="exec zsh"
 
 if [[ "$OSTYPE" == "darwin"* ]]; then
   alias o="open ."
-  alias code="open -a Cursor"
+  alias code="open -a 'Grok Build'"
 fi
 
 # Claude Code
