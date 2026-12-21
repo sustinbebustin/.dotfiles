@@ -13,7 +13,7 @@ Actively build and sharpen the project's domain model as you design. This is the
 
 Some projects split domain docs into two tiers -- a canonical shared one and a provisional one scoped to the current working copy. They declare this in a domain doc config -- typically `docs/agents/domain.md`, pointed at from the `Agent skills` section of `CLAUDE.md` / `AGENTS.md` -- which names each tier's root, where ADRs live, and the promotion step. Read it before creating or editing a single file. Each tier uses the layout below, so its glossary is always a `GLOSSARY.md` (or `GLOSSARY-MAP.md`). Read both tiers (provisional wins on conflict, since it reflects work in progress), write only to the provisional one, and leave promotion to the moment the work ships. Never write to the canonical tier mid-flight. Projects with no config have one tier at the repo root.
 
-Most repos have a single context:
+Most repos have a single [bounded context](https://martinfowler.com/bliki/BoundedContext.html), in the DDD sense:
 
 ```
 /

@@ -5,7 +5,7 @@ metadata:
   author: mattpocock
 ---
 
-Three-axis review of the diff between `HEAD` and a fixed point the user supplies:
+Three-axis review of the changes since a fixed point the user supplies:
 
 - **Standards**: does the code conform to this repo's documented coding standards?
 - **Spec**: does the code faithfully implement the originating issue / spec?
@@ -21,7 +21,7 @@ The issue tracker should have been provided to you. If not, tell the user to run
 
 Whatever the user said is the fixed point (a commit SHA, branch name, tag, `main`, `HEAD~5`, etc.). If they didn't specify one, ask for it.
 
-Capture the diff command once: `git diff <fixed-point>...HEAD` (three-dot, so the comparison is against the merge-base). Also note the list of commits via `git log <fixed-point>..HEAD --oneline`.
+The diff is `git diff --merge-base <fixed-point>` plus the untracked files (`git ls-files --others --exclude-standard`). List the commits with `git log <fixed-point>..HEAD --oneline`.
 
 Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`) and the diff is non-empty. A bad ref or empty diff should fail here, not inside three parallel sub-agents.
 
@@ -44,11 +44,11 @@ The Fowler smell baseline that the Standards axis always carries on top of the r
 
 Three Agent tool calls in one message. The agents pin their own model and effort; pass neither.
 
-**`standards-reviewer`**: send the diff command, the commit list, and the paths of the standards sources you found in step 3.
+**`standards-reviewer`**: send both diff commands, the commit list, and the paths of the standards sources you found in step 3.
 
-**`spec-reviewer`**: send the diff command, the commit list, and the path or fetched contents of the spec.
+**`spec-reviewer`**: send both diff commands, the commit list, and the path or fetched contents of the spec.
 
-**`doc-comment-reviewer`**: send the diff command and the commit list.
+**`doc-comment-reviewer`**: send both diff commands and the commit list.
 
 Send nothing else. Each agent carries its own brief and report format.
 

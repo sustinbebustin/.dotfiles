@@ -23,9 +23,9 @@
       },
       "localPath": "tools/agent-browser",
       "sync": {
-        "commit": "a897b24d7e6624ed7e5d6ef1eed836f7200f4b40",
-        "tree": "d75a393c9a371295c6d6be46c34938e76ef21184",
-        "at": "2026-11-19"
+        "commit": "04a1760c08d130cb8d2da1073d1f9cb5a7b6503d",
+        "tree": "e1c4aba8ccbebe60881bd234b1bd11dce01e4cc2",
+        "at": "2026-12-21"
       },
       "status": {
         "state": "tracked"
@@ -61,9 +61,9 @@
       },
       "localPath": "engineering/code-review",
       "sync": {
-        "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa",
-        "tree": "a8ef561571acbb611de8ff19ba6da75b197c63a8",
-        "at": "2026-11-19"
+        "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+        "tree": "a9a6c457e738cf5761263878fb5a85c80b464b62",
+        "at": "2026-12-21"
       },
       "status": {
         "state": "tracked"
@@ -145,16 +145,16 @@
       },
       "localPath": "engineering/domain-modeling",
       "sync": {
-        "commit": "49dd158d1076134a641b33efb035946536778336",
-        "tree": "ea30ee454ba264543dbe40737973b1a5afb9f0e6",
-        "at": "2026-10-09"
+        "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+        "tree": "6e2e1a485c9806f700102f7da1a5b0fa8a851dda",
+        "at": "2026-12-21"
       },
       "status": {
         "state": "tracked"
       },
       "localChanges": [
         "Supports two-tier domain docs (canonical + provisional) declared in a project domain doc config (typically docs/agents/domain.md): read both, write provisional, promote on ship. Each tier uses the upstream GLOSSARY.md layout; CONTEXT.md overrides dropped (user decision).",
-        "ADR location can come from that config; ADR numbers are claimed at promotion, not draft time, so concurrent working copies cannot collide.",
+        "ADR location can come from that config; ADR numbers are claimed at promotion, not draft time, so concurrent working copies cannot collide. Deleting a superseded canonical ADR (upstream's 'When a decision changes') is likewise recorded provisionally and carried out at promotion, since the canonical tier is never written mid-flight.",
         "Dropped agents/openai.yaml: Codex UI metadata, unused by Claude Code."
       ]
     },
@@ -249,9 +249,9 @@
       },
       "localPath": "productivity/grilling",
       "sync": {
-        "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa",
-        "tree": "f551b6e0d219fdda0b6abf277f8f915b3127d1e9",
-        "at": "2026-11-19"
+        "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+        "tree": "0c1baffd5df8c711b6cb2c68948d671fbfa745fb",
+        "at": "2026-12-21"
       },
       "status": {
         "state": "tracked"
@@ -270,9 +270,9 @@
       },
       "localPath": "productivity/handoff",
       "sync": {
-        "commit": "49dd158d1076134a641b33efb035946536778336",
-        "tree": "ce24892bd2d4b9e7fd5ac9b95c03175e18bef388",
-        "at": "2026-10-09"
+        "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+        "tree": "44fecd2acde867438e5373f50921487af6313a83",
+        "at": "2026-12-21"
       },
       "status": {
         "state": "tracked"
@@ -311,9 +311,9 @@
       },
       "localPath": "engineering/implement",
       "sync": {
-        "commit": "49dd158d1076134a641b33efb035946536778336",
-        "tree": "4804b466ab26c9b9d8d42917547db133d1f20a9f",
-        "at": "2026-10-09"
+        "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+        "tree": "13f634ff0bde6f39cc7dc02bd775e9b685b70178",
+        "at": "2026-12-21"
       },
       "status": {
         "state": "tracked"
@@ -321,7 +321,7 @@
       "localChanges": [
         "Removed disable-model-invocation so other skills and the model can hand off to it.",
         "Lists optional best-practice skills (go, react, typescript, supabase, ddd) to load when relevant.",
-        "Commits via /commit so our commit conventions apply; states that invoking the skill is the explicit request to commit, so it does not conflict with the never-commit-unless-asked rule (user decision).",
+        "Commits via /commit so our commit conventions apply, for both the work commit and the code-review fix commits upstream now makes after it; states that invoking the skill is the explicit request for those commits, so it does not conflict with the never-commit-unless-asked rule (user decision).",
         "Dropped agents/openai.yaml: Codex UI metadata, unused by Claude Code."
       ]
     },
@@ -334,9 +334,9 @@
       },
       "localPath": "workflows/implement-spec",
       "sync": {
-        "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa",
-        "tree": "407c196f5c88af53c71efc8f31ee37c02dbb12e7",
-        "at": "2026-11-19"
+        "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+        "tree": "6f66ee87766755135eb224aa763bfdd1ab8d6474",
+        "at": "2026-12-21"
       },
       "status": {
         "state": "tracked"
@@ -358,9 +358,9 @@
       },
       "localPath": "workflows/improve-codebase-architecture",
       "sync": {
-        "commit": "5863806dd4e15c63174bee4e7515a4256792ecfa",
-        "tree": "587147dd230da299cc5e84971cb0a33f6676f8a6",
-        "at": "2026-11-19"
+        "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+        "tree": "613f044467ff738b3478f4bf1cdd876f34db7f74",
+        "at": "2026-12-21"
       },
       "status": {
         "state": "tracked"
@@ -544,9 +544,9 @@
       },
       "localPath": "engineering/react-best-practices",
       "sync": {
-        "commit": "063bee94c3f4df8453406c830b0a7df0f2860278",
-        "tree": "343db72180d05814949fef7d46be96b5c6ee86b3",
-        "at": "2026-09-21"
+        "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+        "tree": "a77b7afc12ff3069c9742c7e821e03657c1ebd39",
+        "at": "2026-12-21"
       },
       "status": {
         "state": "tracked"
@@ -588,9 +588,9 @@
       },
       "localPath": "productivity/retro",
       "sync": {
-        "commit": "d81f3a183412e71a5b1e84ca21bc1a35eea03a60",
-        "tree": "335c1862a43da9d629abafdb79ca0c0de118be08",
-        "at": "2026-10-02"
+        "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+        "tree": "b7bdff12ff1cf78179978ea0d316cff643b0cbc7",
+        "at": "2026-12-21"
       },
       "status": {
         "state": "tracked"
@@ -606,9 +606,9 @@
       },
       "localPath": "workflows/setup-matt-pocock-skills",
       "sync": {
-        "commit": "59db609eb1e18aaf59b63284d0e52255aff0c63c",
-        "tree": "b644b684781fd5baae57f6be000a180a4d4448d7",
-        "at": "2026-12-14"
+        "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+        "tree": "6127a96e3b4cb8bdb3a5f088d3a549c20863c3e0",
+        "at": "2026-12-21"
       },
       "status": {
         "state": "tracked"
@@ -628,16 +628,17 @@
       },
       "localPath": "engineering/setup-ts-deep-modules",
       "sync": {
-        "commit": "c55ee46073ed923f86ce59a5eb3b6d895095d1b7",
-        "tree": "b32508a8a7d62c07d32d7c5cff84d357719def7f",
-        "at": "2026-10-13"
+        "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+        "tree": "cf5989f7012ee8a0157a46f11062c79bd5b83f65",
+        "at": "2026-12-21"
       },
       "status": {
         "state": "tracked"
       },
       "localChanges": [
         "Deleted agents/openai.yaml; it is OpenAI Codex agent metadata that Claude Code never reads.",
-        "Reworded the Notes line about dependency-cruiser's `$`-numbered back-references to 'capture-group back-references': Claude Code replaces `$` plus a digit in a skill body with an argument when one is passed."
+        "Reworded the Notes line about dependency-cruiser's `$`-numbered back-references to 'capture-group back-references': Claude Code replaces `$` plus a digit in a skill body with an argument when one is passed.",
+        "Rewrote npx/npm commands to pnpm (dlx/exec/add): npm and npx are not installed here."
       ]
     },
     "shadcn": {
@@ -649,15 +650,15 @@
       },
       "localPath": "tools/shadcn",
       "sync": {
-        "commit": "4233ed1caded8c38f4bc14b14afe1f93ebcaf966",
-        "tree": "900e3dff4bc1b341db90a147bee6dbed4c2add3c",
-        "at": "2026-10-14"
+        "commit": "b37b8de86abf8da35698ac8a0249118959330ed6",
+        "tree": "b43c780b77afe0c72eb7579295d52f388be29b88",
+        "at": "2026-12-21"
       },
       "status": {
         "state": "tracked"
       },
       "localChanges": [
-        "Short description plus disable-model-invocation (user-invoked only); removed user-invocable: false. The description keeps upstream's design-system/DESIGN.md scope.",
+        "Short description plus disable-model-invocation (user-invoked only); removed user-invocable: false. The description keeps upstream's design-system/DESIGN.md and UI SDK (--base ui-sdk) scope.",
         "Workflow step 9 Overwrite/Merge options say when each fits (uncustomized vs customized components).",
         "cli.md preset-switching text defers to SKILL.md Workflow step 9 to avoid duplicated guidance.",
         "Dropped agents/openai.yml, assets/shadcn*.png and evals/evals.json: Codex UI metadata, logos and eval fixtures, unused at runtime. assets/showcase/ stays; design-system.md uses it.",
@@ -694,9 +695,9 @@
       },
       "localPath": "engineering/tdd",
       "sync": {
-        "commit": "49dd158d1076134a641b33efb035946536778336",
-        "tree": "667dbdd00c09d0e2189e082986e6a4d61a67c2a6",
-        "at": "2026-10-09"
+        "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+        "tree": "c1721392e602fd19c205036c1e79a375ffca7690",
+        "at": "2026-12-21"
       },
       "status": {
         "state": "tracked"
@@ -715,15 +716,15 @@
       },
       "localPath": "engineering/test-audit",
       "sync": {
-        "commit": "c3b57f74833d979f826e30ba3904d32662abc6d5",
-        "tree": "82367863dec20b463d0c361d0c754c728bed5827",
-        "at": "2026-10-23"
+        "commit": "12f5034462ac1c32fcf858b9b599b94a955cf482",
+        "tree": "590f1af033a774ab358b843b575d5aa902c58965",
+        "at": "2026-12-21"
       },
       "status": {
         "state": "tracked"
       },
       "localChanges": [
-        "Replaced openclaw validation tooling ($openclaw-testing proof policy, $crabbox, scripts/run-vitest.mjs, scripts/check-changed.mjs, pnpm deadcode:* scripts, $autoreview) and the docs/help/testing/writing-tests.md link with the repo's own test/typecheck/lint/dead-code gates, its CLAUDE.md/AGENTS.md testing guide, and /code-review: we run it in Claude Code across arbitrary repos, not the openclaw checkout.",
+        "Replaced openclaw validation tooling ($openclaw-testing proof policy, $crabbox, scripts/run-vitest.mjs, scripts/check-changed.mjs, pnpm deadcode:* scripts, $autoreview and its successor, the contributing/reference/pull-request-review-flow.md local review route) and the writing-tests.md guide link (docs/help/, now contributing/help/) with the repo's own test/typecheck/lint/dead-code gates, its CLAUDE.md/AGENTS.md testing guide, and /code-review: we run it in Claude Code across arbitrary repos, not the openclaw checkout.",
         "Generalized openclaw layout wording (provider-local, receipts, plugin-SDK, prompt-byte, root AGENTS.md only) to repo-neutral terms, reading CLAUDE.md alongside AGENTS.md: same reason, repo-agnostic use.",
         "Moved orchestration out to our workflows/test-audit-stack skill: dropped CAMPAIGN.md and links to it (rewritten there as stacked-PR campaign mode), parallel discovery lanes, landing/maintainer workflow, and PR state in the handoff. This skill keeps only the rules each batch subagent applies.",
         "Split upstream's 'Validation and handoff' in references/audit.md into Edit shape, Validation and Handoff sections: test-audit-stack's batch prompt cites those section names."
@@ -761,9 +762,9 @@
       },
       "localPath": "workflows/to-tickets",
       "sync": {
-        "commit": "49dd158d1076134a641b33efb035946536778336",
-        "tree": "2dee20ad722a31c04ededf9f2d83842473573045",
-        "at": "2026-10-09"
+        "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+        "tree": "bf9012dd0781987ec693a52e3820f0dffc954824",
+        "at": "2026-12-21"
       },
       "status": {
         "state": "tracked"
@@ -868,9 +869,9 @@
       },
       "localPath": "engineering/wizard",
       "sync": {
-        "commit": "49dd158d1076134a641b33efb035946536778336",
-        "tree": "e396d3ba97c723a78ffd350fb14a3c409137b306",
-        "at": "2026-10-09"
+        "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+        "tree": "911dd23e736b0e9446790281d29c69e4413c7113",
+        "at": "2026-12-21"
       },
       "status": {
         "state": "tracked"
