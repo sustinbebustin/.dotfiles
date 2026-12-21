@@ -97,7 +97,6 @@
     "pr": "name-only",
     "rebase": "name-only",
     "release": "name-only",
-    "summarize": "name-only",
     "tdd": "name-only",
     "test-audit": "name-only",
     "to-spec": "name-only",
