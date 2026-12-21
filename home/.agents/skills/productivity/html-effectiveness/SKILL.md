@@ -1,6 +1,7 @@
 ---
 name: html-effectiveness
 description: Produce polished standalone single-file HTML artifacts in the warm-paper Anthropic editorial visual language, optionally with spoken audio narration.
+disable-model-invocation: true
 metadata:
   author: sustinbebustin
 ---
