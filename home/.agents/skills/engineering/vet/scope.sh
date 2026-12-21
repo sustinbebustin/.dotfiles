@@ -1125,6 +1125,43 @@ if [ -n "$std" ]; then
 fi
 echo ""
 
+# --- verify skill ------------------------------------------------------------
+# A project-local `verify-*` skill with a feature map, looked up like the overlay and in each
+# changed repo. Its folder may be a symlink into another repo, so the owner is resolved physically.
+vskills=""
+add_vskill() {
+  local r real top k
+  for r in "$1"/.claude/skills/verify-*/features/README.md; do
+    [ -f "$r" ] || continue
+    k=0
+    real="$(cd -P "${r%/features/README.md}" && pwd -P)" || continue
+    case "$vskills" in *"\`$real\`"*) continue ;; esac
+    top="$(git -C "$real" rev-parse --show-toplevel 2>/dev/null)"
+    if [ -z "$top" ] || git -C "$top" check-ignore -q "$real/SKILL.md"; then
+      vskills="$vskills- \`$real\` -- not tracked by git: leave edits in place"$'\n'; continue
+    fi
+    while [ "$k" -lt "${#REPO_DIR[@]}" ]; do
+      if [ "$(cd -P "${REPO_DIR[$k]}" && pwd -P)" = "$top" ]; then
+        vskills="$vskills- \`$real\` -- in a repo of this workspace: leave edits uncommitted"$'\n'; continue 2
+      fi
+      k=$(( k + 1 ))
+    done
+    vskills="$vskills- \`$real\` -- in the separate repo \`$top\`: commit edits there"$'\n'
+  done
+}
+d="$PWD"
+while :; do
+  add_vskill "$d"
+  [ "$d" = "$WS" ] || [ "$d" = "/" ] && break
+  d="$(dirname "$d")"
+done
+vskill_repo() { add_vskill "${REPO_DIR[$1]}"; }
+for_changed vskill_repo
+echo "### Verify skill"
+echo ""
+if [ -n "$vskills" ]; then printf '%s' "$vskills"; else echo "- none"; fi
+echo ""
+
 # --- verify gate -------------------------------------------------------------
 # Auto-detected command for one repo, run from that repo's root. Empty when nothing fits.
 detect_verify() {

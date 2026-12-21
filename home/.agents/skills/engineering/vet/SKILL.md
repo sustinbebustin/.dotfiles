@@ -161,7 +161,7 @@ Verdict: <verdict>
 
 Under `stack`, group Blocking and Notes by layer, bottom first, each group under a `#### <n>. <branch> <PR>` heading; omit layers with no findings, and append `(layer judged)` to a finding whose layer was judged. The verdict covers the whole stack; add one `Layer verdicts:` line after it (`l1 #12 APPROVED, l2 #13 NEEDS_CHANGES`).
 
-Show at most 10 notes and 10 open questions, most severe first; the rest stay in the log with a count here. Then write the synthesis log, and in report mode call `ReportFindings`, both per [contract.md](contract.md). Report mode then runs only [overlay upkeep](#8-overlay-upkeep): it edits no code.
+Show at most 10 notes and 10 open questions, most severe first; the rest stay in the log with a count here. Then write the synthesis log, and in report mode call `ReportFindings`, both per [contract.md](contract.md). Report mode then runs only [overlay upkeep](#9-overlay-upkeep): it edits no code. Fix mode with nothing routed `auto` or `ask` goes straight to section 8.
 
 ## 7. Fix mode
 
@@ -170,7 +170,7 @@ Only when the block's mode is `fix` (the default; never ask whether to fix), and
 1. **Context check.** Run `bash ~/.claude/scripts/context-usage.sh`. Under 200k used, print the line and continue. Otherwise ask, with that line at the top of the question: continue here (recommended) or hand off, per [handoff.md](handoff.md).
 2. **Snapshot.** Per changed repo, `git -C <repo> stash create`: it records the tree without touching it; empty output means the tree is clean and the snapshot is `HEAD`. A stash commit leaves out untracked files, so copy each untracked in-scope file into the scratchpad before editing it.
 3. **Apply** every `auto` finding with Edit, fallout included. Excluded files stay as they are; never amend, rebase, or commit (scope `stack` commits per layer; see below).
-4. **Ask** about every `ask` finding and open question per [contract.md](contract.md), up to four questions per `AskUserQuestion` call, in contract order, each carrying your recommendation. Apply the approved fixes. An answer that settles an intent question either resolves its finding (apply or skip) or is project knowledge for [overlay upkeep](#8-overlay-upkeep).
+4. **Ask** about every `ask` finding and open question per [contract.md](contract.md), up to four questions per `AskUserQuestion` call, in contract order, each carrying your recommendation. Apply the approved fixes. An answer that settles an intent question either resolves its finding (apply or skip) or is project knowledge for [overlay upkeep](#9-overlay-upkeep).
 5. **Verify once** over all fixes with the gate's command. Skip it when every fix is a comment or docs edit, and say so. When it fails on a fix you cannot repair minimally, revert that fix and report it as reverted; if it is still red after that, stop and report. When the gate proceeded past an environment failure and this verify fails the same way, verify is blocked, not failed: keep the fixes, report verify as blocked by the environment, and go on to the delta review.
 6. **Delta review.** Write a delta briefing: scope is `git -C <repo> diff <snapshot>` per repo plus `git diff --no-index <copy> <file>` for edited untracked files; fix context is the finding each edit addressed. Dispatch the workflow once with `reviewers: [{ label: "delta", agent: "vet-reviewer", lenses: ["core"] }]` and `verify: { slots: 1, inline_max: 0 }`. Route what it finds as above (apply, ask, verify), but never start a second delta review.
 7. **Close.** Call `ReportFindings` with each finding's `outcome`, update the synthesis log (outcomes, `delta_run_id`), and print:
@@ -187,7 +187,7 @@ Not reviewed: <n staged files | filtered-out repos>
 Verify (`<command>`): PASS
 ```
 
-Then run overlay upkeep and stop. The user decides what to commit.
+Then run [verify skill upkeep](#8-verify-skill-upkeep) and overlay upkeep, and stop. The user decides what to commit.
 
 ### Fix mode on a stack
 
@@ -206,7 +206,25 @@ Scope `stack` in `fix` mode: the block already checked that the tree is clean an
 - **Delta review.** Scope is the fix commits, `git show <sha>` each, plus `git diff --no-index` for edited untracked files. The briefing gives each fix's layer and its finding, and says the layers above now carry it: read them at the top layer's head and look for breakage there. Dispatch once as step 6. Route its findings to **present**, with their layer: applying one means another commit and rebase cycle, so the user decides.
 - **Close** as step 7, adding a `Commits:` line per layer (`<n>. <branch> <sha> -- <k> fix(es)`), and end with: the commits are local; `gh stack push` (or `submit`) publishes them.
 
-## 8. Overlay upkeep
+## 8. Verify skill upkeep
+
+A repo's `verify-*` skill documents how to drive the app, feature by feature, and goes stale when a change alters what a user meets. Its upkeep is automatic: the user has asked never to be consulted about it, so dispatch without asking.
+
+In fix mode, for each skill listed under the block's **Verify skill**, once the fixes are final, dispatch one `general-purpose` agent in the background:
+
+```
+Call the Skill tool with skill "maintain-verification-skill" and args "scoped", and follow its Scoped pass.
+Target skill: <folder from the block>
+Diff: <the briefing's diff commands, verbatim, and its untracked files>; fixes made since are in the working tree<, or stack: the fix commits>
+What the change is for: <the briefing's Intent>
+Commit: <"yes, in <repo>" when the block says to commit edits there, else "no">
+```
+
+It decides for itself whether the change needs any upkeep. Go on to overlay upkeep without waiting. When it returns, print one line, `Verify skill: <its return line>`, and list any app defect it found; fix none of them in this run.
+
+Skip the dispatch, with that reason on the `Verify skill:` line, when the run stopped early (a red verify, a rebase conflict) or a stack's top layer is not the one checked out: the working tree is then not the change being documented.
+
+## 9. Overlay upkeep
 
 The overlay steers every later run, so a run that proves it wrong or incomplete fixes it. Through the run, collect overlay drift: each item a fact this run established, with its evidence, never a guess.
 
