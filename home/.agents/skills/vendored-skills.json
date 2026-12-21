@@ -418,24 +418,6 @@
         "Rewrote npx/npm commands to pnpm (dlx/exec/add): npm and npx are not installed here."
       ]
     },
-    "retro": {
-      "author": "mattpocock",
-      "source": {
-        "repo": "mattpocock/skills",
-        "ref": "main",
-        "path": "skills/engineering/retro"
-      },
-      "localPath": "productivity/retro",
-      "sync": {
-        "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
-        "tree": "b7bdff12ff1cf78179978ea0d316cff643b0cbc7",
-        "at": "2026-12-21"
-      },
-      "status": {
-        "state": "tracked"
-      },
-      "localChanges": []
-    },
     "setup-matt-pocock-skills": {
       "author": "mattpocock",
       "source": {
