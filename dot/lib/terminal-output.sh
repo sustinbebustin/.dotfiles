@@ -53,7 +53,10 @@ __list_contains() {
 
 # Print a path with $HOME shortened to ~.
 __tilde() {
-    printf '%s\n' "${1/#$HOME/\~}"
+    # A variable, since bash 3.2 keeps the backslash of a quoted \~ and newer
+    # bash expands a bare ~.
+    local tilde="~"
+    printf '%s\n' "${1/#$HOME/$tilde}"
 }
 
 # Yes/no prompt. --headless runs and non-tty stdin take the default.

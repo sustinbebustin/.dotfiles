@@ -116,5 +116,7 @@ EOF
 # Escape a completion description for a single-quoted _describe entry.
 __zsh_completion_escape() {
     local text="${1//:/\\:}"
-    printf '%s\n' "${text//\'/\'\\\'\'}"
+    # Variables, since bash 3.2 keeps the backslashes of an inline replacement.
+    local quote="'" escaped_quote="'\\''"
+    printf '%s\n' "${text//$quote/$escaped_quote}"
 }
