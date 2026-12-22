@@ -1,7 +1,0 @@
-{
-  "name": "ask-dont-tell",
-  "displayName": "Ask, Don't Tell",
-  "version": "0.1.0",
-  "description": "When a turn ends on a reply that leaves questions, offers or actionable work in prose, sends Claude back to do it or ask with AskUserQuestion. Ships /ask-dont-tell:heal to tune its reviewer from transcripts.",
-  "author": { "name": "sustinbebustin" }
-}
