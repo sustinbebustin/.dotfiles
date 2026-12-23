@@ -27,22 +27,22 @@ func TestParseRoots(t *testing.T) {
 		},
 		{
 			name: "absolute roots pass through",
-			json: `{"dangerousRm":{"allowedRoots":["/home/tester/dev/app"]}}`,
+			json: `{"credentialFiles":{"relaxedRoots":["/home/tester/dev/app"]}}`,
 			want: []string{"/home/tester/dev/app"},
 		},
 		{
 			name: "tilde expands to home",
-			json: `{"dangerousRm":{"allowedRoots":["~/dev/app","~"]}}`,
+			json: `{"credentialFiles":{"relaxedRoots":["~/dev/app","~"]}}`,
 			want: []string{"/home/tester/dev/app", "/home/tester"},
 		},
 		{
 			name: "roots are cleaned",
-			json: `{"dangerousRm":{"allowedRoots":["/home/tester//dev/./app/"]}}`,
+			json: `{"credentialFiles":{"relaxedRoots":["/home/tester//dev/./app/"]}}`,
 			want: []string{"/home/tester/dev/app"},
 		},
 		{
 			name: "surrounding whitespace is trimmed",
-			json: `{"dangerousRm":{"allowedRoots":["  /home/tester/dev/app  "]}}`,
+			json: `{"credentialFiles":{"relaxedRoots":["  /home/tester/dev/app  "]}}`,
 			want: []string{"/home/tester/dev/app"},
 		},
 	}
@@ -53,8 +53,8 @@ func TestParseRoots(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parse() error = %v, want nil", err)
 			}
-			if !slices.Equal(got.AllowedRmRoots, tc.want) {
-				t.Errorf("AllowedRmRoots = %v, want %v", got.AllowedRmRoots, tc.want)
+			if !slices.Equal(got.RelaxedCredRoots, tc.want) {
+				t.Errorf("RelaxedCredRoots = %v, want %v", got.RelaxedCredRoots, tc.want)
 			}
 		})
 	}
@@ -62,7 +62,7 @@ func TestParseRoots(t *testing.T) {
 
 // TestParseRejects covers the inputs that must fail the whole file. Each one
 // would otherwise leave a configuration that looks applied and is not, or one
-// broad enough to wave through recursive rm where it matters.
+// broad enough to relax a guard where it matters.
 func TestParseRejects(t *testing.T) {
 	cases := []struct {
 		name string
@@ -73,14 +73,14 @@ func TestParseRejects(t *testing.T) {
 	}{
 		{"not JSON", `not json`, "decoding JSON"},
 		{"unknown top-level field", `{"dangerousRn":{}}`, "dangerousRn"},
-		{"unknown nested field", `{"dangerousRm":{"allowedPaths":[]}}`, "allowedPaths"},
-		{"relative root", `{"dangerousRm":{"allowedRoots":["dev/app"]}}`, "relative"},
-		{"empty root", `{"dangerousRm":{"allowedRoots":[""]}}`, "is empty"},
-		{"filesystem root", `{"dangerousRm":{"allowedRoots":["/"]}}`, "deep"},
-		{"one directory deep", `{"dangerousRm":{"allowedRoots":["/home"]}}`, "deep"},
-		{"climbs to one directory deep", `{"dangerousRm":{"allowedRoots":["/home/tester/.."]}}`, "deep"},
-		{"relative relaxed credential root", `{"credentialFiles":{"relaxedRoots":["dev/app"]}}`, "credentialFiles.relaxedRoots[0]"},
-		{"shallow relaxed credential root", `{"credentialFiles":{"relaxedRoots":["/home"]}}`, "deep"},
+		// The rm guard is a fixed floor now, so the setting that widened it is
+		// gone; a file that still has it is told so.
+		{"retired dangerousRm", `{"dangerousRm":{"allowedRoots":["~/dev/app"]}}`, "dangerousRm"},
+		{"relative root", `{"credentialFiles":{"relaxedRoots":["dev/app"]}}`, "credentialFiles.relaxedRoots[0]"},
+		{"empty root", `{"credentialFiles":{"relaxedRoots":[""]}}`, "is empty"},
+		{"filesystem root", `{"credentialFiles":{"relaxedRoots":["/"]}}`, "deep"},
+		{"one directory deep", `{"credentialFiles":{"relaxedRoots":["/home"]}}`, "deep"},
+		{"climbs to one directory deep", `{"credentialFiles":{"relaxedRoots":["/home/tester/.."]}}`, "deep"},
 		{"unknown credentialFiles field", `{"credentialFiles":{"roots":[]}}`, "roots"},
 		{"unknown aws policy", `{"awsCli":{"profiles":{"dev":"readonly"}}}`, `awsCli.profiles["dev"]`},
 		{"empty aws profile name", `{"awsCli":{"profiles":{"":"allow"}}}`, "empty profile name"},
@@ -116,9 +116,9 @@ func TestParseRejects(t *testing.T) {
 			if !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("parse() error = %q, want it to name %q", err, tc.want)
 			}
-			if len(got.AllowedRmRoots) != 0 {
+			if len(got.RelaxedCredRoots) != 0 {
 				t.Errorf("a rejected file yielded %v; a failed parse must configure nothing",
-					got.AllowedRmRoots)
+					got.RelaxedCredRoots)
 			}
 		})
 	}
@@ -169,12 +169,12 @@ func TestParseRepoOps(t *testing.T) {
 // TestParseRejectsWholeFile pins that one unusable root discards the valid ones
 // beside it, rather than half-applying the allowlist.
 func TestParseRejectsWholeFile(t *testing.T) {
-	got, err := parse([]byte(`{"dangerousRm":{"allowedRoots":["/home/tester/dev/app","/var"]}}`), testHome)
+	got, err := parse([]byte(`{"credentialFiles":{"relaxedRoots":["/home/tester/dev/app","/var"]}}`), testHome)
 	if err == nil {
 		t.Fatalf("parse() error = nil, want one")
 	}
-	if len(got.AllowedRmRoots) != 0 {
-		t.Errorf("AllowedRmRoots = %v, want none", got.AllowedRmRoots)
+	if len(got.RelaxedCredRoots) != 0 {
+		t.Errorf("RelaxedCredRoots = %v, want none", got.RelaxedCredRoots)
 	}
 }
 
@@ -186,8 +186,8 @@ func TestParseRelaxedCredRoots(t *testing.T) {
 	if want := []string{"/home/tester/dev/emu", "/tmp/x/y"}; !slices.Equal(got.RelaxedCredRoots, want) {
 		t.Errorf("RelaxedCredRoots = %v, want %v", got.RelaxedCredRoots, want)
 	}
-	if len(got.AllowedRmRoots) != 0 {
-		t.Errorf("AllowedRmRoots = %v, want none: the settings are independent", got.AllowedRmRoots)
+	if len(got.RepoOps) != 0 || len(got.AWSProfiles) != 0 {
+		t.Errorf("RepoOps = %v, AWSProfiles = %v, want none: the settings are independent", got.RepoOps, got.AWSProfiles)
 	}
 }
 
@@ -218,8 +218,8 @@ func TestLoadMissingFileIsNotAnError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() error = %v, want nil -- having no config file is the normal state", err)
 	}
-	if len(got.AllowedRmRoots) != 0 {
-		t.Errorf("AllowedRmRoots = %v, want none", got.AllowedRmRoots)
+	if len(got.RelaxedCredRoots) != 0 {
+		t.Errorf("RelaxedCredRoots = %v, want none", got.RelaxedCredRoots)
 	}
 }
 
@@ -229,7 +229,7 @@ func TestLoadReadsEnvPath(t *testing.T) {
 		t.Skipf("no home directory to expand roots against: %v", err)
 	}
 	path := filepath.Join(t.TempDir(), "config.json")
-	body := `{"dangerousRm":{"allowedRoots":["~/dev/app"]}}`
+	body := `{"credentialFiles":{"relaxedRoots":["~/dev/app"]}}`
 	if writeErr := os.WriteFile(path, []byte(body), 0o600); writeErr != nil {
 		t.Fatalf("writing the fixture: %v", writeErr)
 	}
@@ -240,14 +240,14 @@ func TestLoadReadsEnvPath(t *testing.T) {
 		t.Fatalf("Load() error = %v, want nil", err)
 	}
 	want := []string{filepath.Join(home, "dev", "app")}
-	if !slices.Equal(got.AllowedRmRoots, want) {
-		t.Errorf("AllowedRmRoots = %v, want %v", got.AllowedRmRoots, want)
+	if !slices.Equal(got.RelaxedCredRoots, want) {
+		t.Errorf("RelaxedCredRoots = %v, want %v", got.RelaxedCredRoots, want)
 	}
 }
 
 func TestLoadReportsABrokenFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte(`{"dangerousRm":{`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"credentialFiles":{`), 0o600); err != nil {
 		t.Fatalf("writing the fixture: %v", err)
 	}
 	t.Setenv(EnvPath, path)
@@ -259,7 +259,7 @@ func TestLoadReportsABrokenFile(t *testing.T) {
 	if !strings.Contains(err.Error(), path) {
 		t.Errorf("Load() error = %q, want it to name the file at %s", err, path)
 	}
-	if len(got.AllowedRmRoots) != 0 {
-		t.Errorf("AllowedRmRoots = %v, want none", got.AllowedRmRoots)
+	if len(got.RelaxedCredRoots) != 0 {
+		t.Errorf("RelaxedCredRoots = %v, want none", got.RelaxedCredRoots)
 	}
 }

@@ -4,6 +4,14 @@
 // all stated here. settings.json only names the binary and the matcher that
 // covers every rule (see Matcher), so adding a guard is a change to this file
 // and nothing else.
+//
+// Every guard is a tripwire: it asks or denies when it recognises a guarded
+// operation written out in the tool call, and otherwise has nothing to say.
+// None of them approves a call. When no guard fires the binary stays silent
+// and the harness decides as it would with no hook -- its permission rules, and
+// in Claude Code's auto mode the classifier, which reads the call in context
+// and through any interpreter. A guard therefore never asks because it could
+// not read a command: that question belongs to the layer that can.
 package rules
 
 import (
@@ -17,38 +25,30 @@ import (
 	"agent-hooks/internal/rules/dangerousgit"
 	"agent-hooks/internal/rules/dangerousrm"
 	"agent-hooks/internal/rules/protectgrant"
-	"agent-hooks/internal/rules/rootcd"
 	"agent-hooks/internal/rules/supabaseremote"
 )
 
-// Rule is one guard. Check is pure: it reads the Request, returns a Verdict,
-// and does no I/O and no exiting.
+// Rule is one guard. Check reads the Request and returns a Verdict; it never
+// exits. A Bash rule reads the command through Request.Calls, which already
+// holds the calls of any script handed to a nested shell.
 type Rule struct {
 	// Name identifies the rule on the command line and in `list` output.
 	Name string
 	// Tools are the tool names this rule inspects. A rule is skipped for any
 	// other tool, so it contributes no verdict at all.
 	Tools []string
-	// Nested reports whether the rule also runs over the scripts the command
-	// hands to a nested shell (`bash -c '...'`; see hook.Request.Embedded).
-	// It belongs to the rule rather than the dispatcher because a nested shell
-	// changes what some guards mean: enforce-root opts out, since a `cd` in a
-	// child shell is confined to it and is exactly the case that rule already
-	// allows in `( ... )` form.
-	Nested bool
-	Check  func(*hook.Request) hook.Verdict
+	Check func(*hook.Request) hook.Verdict
 }
 
 // all is the registered rule set, in run order. Order is not arbitrary: it
 // decides how reasons are joined when several rules land on the same decision.
 var all = []Rule{
-	{Name: credfiles.Name, Tools: []string{"Read", "Edit", "Write", "Bash", "Grep"}, Nested: true, Check: credfiles.Check},
-	{Name: awscli.Name, Tools: []string{"Bash"}, Nested: true, Check: awscli.Check},
-	{Name: supabaseremote.Name, Tools: []string{"Bash"}, Nested: true, Check: supabaseremote.Check},
-	{Name: dangerousgit.Name, Tools: []string{"Bash"}, Nested: true, Check: dangerousgit.Check},
-	{Name: protectgrant.Name, Tools: []string{"Edit", "Write", "Bash"}, Nested: true, Check: protectgrant.Check},
-	{Name: dangerousrm.Name, Tools: []string{"Bash"}, Nested: true, Check: dangerousrm.Check},
-	{Name: rootcd.Name, Tools: []string{"Bash"}, Check: rootcd.Check},
+	{Name: credfiles.Name, Tools: []string{"Read", "Edit", "Write", "Bash", "Grep"}, Check: credfiles.Check},
+	{Name: awscli.Name, Tools: []string{"Bash"}, Check: awscli.Check},
+	{Name: supabaseremote.Name, Tools: []string{"Bash"}, Check: supabaseremote.Check},
+	{Name: dangerousgit.Name, Tools: []string{"Bash"}, Check: dangerousgit.Check},
+	{Name: protectgrant.Name, Tools: []string{"Edit", "Write", "Bash"}, Check: protectgrant.Check},
+	{Name: dangerousrm.Name, Tools: []string{"Bash"}, Check: dangerousrm.Check},
 }
 
 // All returns the registered rules in run order.
@@ -108,86 +108,39 @@ func (r Rule) Applies(toolName string) bool {
 	return slices.Contains(r.Tools, toolName)
 }
 
+// maxCommandLen caps the command the guards read. Parsing is not linear in
+// every shape of command, and a hook that runs out of time is no better than
+// one that says nothing; this is several times the longest command an agent
+// writes. A longer one goes unread, to the harness's own checks.
+const maxCommandLen = 256 << 10
+
 // Apply runs every rule that applies to req and reduces the results to the one
-// verdict the binary emits. Rules marked Nested are run again over each script
-// the command runs without writing it where it runs (see
-// shellast.NestedScripts), so a guarded command is caught whether it is
-// written out, passed to `bash -c`, eval, xargs or a function that runs its
-// arguments, or held in a variable.
-//
-// A command longer than maxCommandLen is asked about unread.
+// verdict the binary emits.
 func Apply(rs []Rule, req *hook.Request) hook.Verdict {
 	if len(req.Command) > maxCommandLen {
-		return hook.Asked(fmt.Sprintf("this command is %d bytes long, more than the guards read (%d), so none "+
-			"of it was checked. Allow? (Put long text in a file with the Write tool, or split the command, and "+
-			"each part is checked in full.)", len(req.Command), maxCommandLen))
+		return hook.Allowed()
 	}
-	nested, complete := req.EmbeddedWithin()
-
 	var verdicts []hook.Verdict
-	if !complete {
-		// Answering on the scripts that were read would let the rest through.
-		verdicts = append(verdicts, hook.Asked("part of what this command runs is unchecked: it runs commands "+
-			"indirectly (through eval, a variable, a function, xargs or a shell's input) and there are more of "+
-			"them, nested deeper, or put together in more steps than the guards follow. Allow? (Written out "+
-			"directly, or split into smaller commands, each one is checked in full.)"))
-	}
 	for _, r := range rs {
-		if !r.Applies(req.ToolName) {
-			continue
-		}
-		verdicts = append(verdicts, checkSafely(r, req))
-		if !r.Nested {
-			continue
-		}
-		for _, sub := range nested {
-			verdicts = append(verdicts, markNested(checkSafely(r, sub)))
+		if r.Applies(req.ToolName) {
+			verdicts = append(verdicts, checkSafely(r, req))
 		}
 	}
 	return hook.Merge(verdicts)
 }
 
-// maxCommandLen caps the command the guards read. Their reading is not
-// linear in every shape of command, and a hook that runs out of time lets
-// its command through; this is several times the longest command an agent
-// writes, and far below the length where the slowest shape takes seconds.
-const maxCommandLen = 64 << 10
-
-// nestedPrefix opens the reason for a verdict a rule reached inside a command
-// this one runs without writing it where it runs (see shellast.NestedScripts).
-// Without it the reason describes a command the user cannot find in the tool
-// call: the prompt for `bash -c 'rm -rf ~'` would report a recursive rm
-// against a command whose visible words contain no rm at all.
-const nestedPrefix = "Inside a command this one runs indirectly (through bash -c, eval, a function or " +
-	"variable, xargs, find -exec, or a shell's input): "
-
-// A rewrite is of the inner script alone and cannot stand in for the whole
-// command, so inside a nested script it blocks instead.
-func markNested(v hook.Verdict) hook.Verdict {
-	switch v.Decision {
-	case hook.Allow:
-		return v
-	case hook.Rewrite:
-		return hook.Denied(nestedPrefix + "a guard asked to rewrite this script, which cannot be " +
-			"done from outside it, so the command is blocked unchanged. Run the script's commands " +
-			"directly rather than through `bash -c`, eval or trap.")
-	}
-	v.Reason = nestedPrefix + v.Reason
-	return v
-}
-
 // checkSafely runs one rule's Check and converts a panic into a Deny.
 //
 // Every rule shares this process, so an unrecovered panic would take the whole
-// binary down and emit no decision at all -- and a guard that says nothing lets
-// the action through unchecked. Containing the panic here means a rule that
-// crashes still blocks, and the rules that did not crash still get to speak.
+// binary down with the verdicts of the rules that did not crash. Containing it
+// here means a rule that crashes blocks, loudly enough to get fixed, and the
+// others still get to speak.
 func checkSafely(r Rule, req *hook.Request) (v hook.Verdict) {
 	defer func() {
 		if p := recover(); p != nil {
 			v = hook.Denied(fmt.Sprintf(
 				"The %s guard failed while checking this command (%v), so the command is blocked rather "+
-					"than allowed unchecked. The other guards ran normally. Re-run to retry; if it repeats, "+
+					"than let through unchecked. The other guards ran normally. Re-run to retry; if it repeats, "+
 					"the guard has a bug on this input.", r.Name, p,
 			))
 		}

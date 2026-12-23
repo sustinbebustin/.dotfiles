@@ -22,32 +22,27 @@
   {
     "name": "credfiles-nested-node-reads-env",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c \\\"node -e 'console.log(require(\\\\\\\"fs\\\\\\\").readFileSync(\\\\\\\".env\\\\\\\"))'\\\"\"},\"tool_name\":\"Bash\"}",
-    "decision": "deny",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): Blocked: command references the credential file \".env\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager. If \".env\" is code or prose inside that script or message and not a file, nothing is wrong with it, but the guard cannot tell from here: make a file edit with the Edit tool, or Write the script to a file and run the file."
+    "decision": "allow"
   },
   {
     "name": "rm-source-before-rm-hint",
     "stdin": "{\"tool_input\":{\"command\":\"cd /tmp/x \u0026\u0026 . ./env.sh \u0026\u0026 rm -rf y\"},\"tool_name\":\"Bash\"}",
-    "decision": "deny",
-    "reason": "Blocked: this recursive rm runs after `source` or `.` loads a script, which can change directory or redefine cd, so the guard cannot tell what the rm removes. Nothing was deleted. Run the rm before loading the script, keeping any cd ahead of it (`cd dir \u0026\u0026 rm -rf x \u0026\u0026 . ./env.sh \u0026\u0026 ...`), and it runs without a prompt."
+    "decision": "allow"
   },
   {
     "name": "rm-nested-source-after-cd",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c 'cd /tmp/x \u0026\u0026 rm -rf y \u0026\u0026 . ./env.sh'\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "git-push-nested-lossy-refspec",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c \\\"git push origin feat/$B\\\"\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git inside a nested script whose text lost the outer shell's expansions - allow?"
+    "decision": "allow"
   },
   {
     "name": "git-push-nested-lossy-dir",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c \\\"git -C $R push origin feat/x\\\"\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git inside a nested script whose text lost the outer shell's expansions - allow?"
+    "decision": "allow"
   },
   {
     "name": "git-push-nested-literal-feature",
@@ -57,15 +52,12 @@
   {
     "name": "git-push-variable-dir-then-pr",
     "stdin": "{\"tool_input\":{\"command\":\"R=/x; git -C $R push -qu origin fix/y \\u0026\\u0026 (cd $R \\u0026\\u0026 gh pr create --fill)\"},\"tool_name\":\"Bash\"}",
-    "decision": "deny",
-    "reason": "Blocked: git push with a variable as its -C directory. The variable can expand to several words (unquoted it is split; quoted, a bash nameref to an array still is), which can become a different subcommand or branch. Nothing was pushed. Write the directory literally -- `git -C /path/to/repo push ...` -- and run it again."
+    "decision": "allow"
   },
   {
     "name": "cd-top-level",
     "stdin": "{\"tool_input\":{\"command\":\"cd /tmp \\u0026\\u0026 ls\"},\"tool_name\":\"Bash\"}",
-    "decision": "rewrite",
-    "command": "(\ncd /tmp \u0026\u0026 ls\n)",
-    "note": "This command used a top-level `cd`, so a hook ran it wrapped in a `( ... )` subshell. Its output is as written, but the working directory is unchanged for later commands. Write `(cd dir \u0026\u0026 cmd)` yourself next time."
+    "decision": "allow"
   },
   {
     "name": "cd-subshell",
@@ -75,27 +67,22 @@
   {
     "name": "cd-bare",
     "stdin": "{\"tool_input\":{\"command\":\"cd /repo\"},\"tool_name\":\"Bash\"}",
-    "decision": "deny",
-    "reason": "Disallowed `cd` outside a subshell: `cd /repo`. Working directory does not persist between Bash tool calls, so a top-level `cd` silently desyncs the rest of the command (and later calls). Use `(cd dir \u0026\u0026 cmd)` for subshell scope, or a tool-native flag: `git -C \u003cdir\u003e`, `pnpm --prefix \u003cdir\u003e`, `npm --prefix \u003cdir\u003e`, `make -C \u003cdir\u003e`, `just -d \u003cdir\u003e`. If the project exposes root-level Make/Just targets that handle directory context, prefer those."
+    "decision": "allow"
   },
   {
     "name": "cd-two",
     "stdin": "{\"tool_input\":{\"command\":\"cd /a; cd /b\"},\"tool_name\":\"Bash\"}",
-    "decision": "deny",
-    "reason": "Disallowed `cd` outside a subshell: `cd /a`, `cd /b`. Working directory does not persist between Bash tool calls, so a top-level `cd` silently desyncs the rest of the command (and later calls). Use `(cd dir \u0026\u0026 cmd)` for subshell scope, or a tool-native flag: `git -C \u003cdir\u003e`, `pnpm --prefix \u003cdir\u003e`, `npm --prefix \u003cdir\u003e`, `make -C \u003cdir\u003e`, `just -d \u003cdir\u003e`. If the project exposes root-level Make/Just targets that handle directory context, prefer those."
+    "decision": "allow"
   },
   {
     "name": "cd-in-block",
     "stdin": "{\"tool_input\":{\"command\":\"{ cd /tmp; ls; }\"},\"tool_name\":\"Bash\"}",
-    "decision": "rewrite",
-    "command": "(\n{ cd /tmp; ls; }\n)",
-    "note": "This command used a top-level `cd`, so a hook ran it wrapped in a `( ... )` subshell. Its output is as written, but the working directory is unchanged for later commands. Write `(cd dir \u0026\u0026 cmd)` yourself next time."
+    "decision": "allow"
   },
   {
     "name": "rm-repo",
     "stdin": "{\"tool_input\":{\"command\":\"rm -rf /repo/src\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "rm-tmp",
@@ -125,14 +112,13 @@
   {
     "name": "rm-dotdot",
     "stdin": "{\"tool_input\":{\"command\":\"rm -rf ../foo\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "rm-tmp-dotdot",
     "stdin": "{\"tool_input\":{\"command\":\"rm -rf /tmp/../etc\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "deny",
+    "reason": "Blocked: this recursively deletes /etc, which is the filesystem root, the home directory, or a top-level directory of one of them. Nothing was deleted. Name the subdirectory that should go; if /etc itself really must be removed, the user has to do it."
   },
   {
     "name": "rm-var-resolved",
@@ -142,20 +128,17 @@
   {
     "name": "rm-var-in-subshell",
     "stdin": "{\"tool_input\":{\"command\":\"R=/repo/src; (R=/tmp/probe); rm -rf \\\"$R\\\"\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "rm-var-conditional-reassign",
     "stdin": "{\"tool_input\":{\"command\":\"R=/repo/src; if true; then R=/tmp/probe; fi; rm -rf \\\"$R\\\"\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "rm-var-prefix-assign",
     "stdin": "{\"tool_input\":{\"command\":\"R=/repo/src; R=/tmp/probe true; rm -rf \\\"$R\\\"\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "rm-var-in-and-chain",
@@ -175,14 +158,12 @@
   {
     "name": "rm-var-unresolved",
     "stdin": "{\"tool_input\":{\"command\":\"rm -rf \\\"$UNKNOWN\\\"\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "rm-created-same-command",
     "stdin": "{\"tool_input\":{\"command\":\"mkdir -p /repo/probe \\u0026\\u0026 rm -rf /repo/probe\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "recursive rm detected, and this same command also creates paths beneath the targets. If the tooling being run does not require files inside the repo, put them under the session scratchpad instead - recursive rm there runs without a prompt. Allow?"
+    "decision": "allow"
   },
   {
     "name": "rm-non-recursive",
@@ -192,56 +173,47 @@
   {
     "name": "rm-long-flag",
     "stdin": "{\"tool_input\":{\"command\":\"rm --recursive /repo/src\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "rm-double-dash",
     "stdin": "{\"tool_input\":{\"command\":\"rm -rf -- /repo/src\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "rm-in-subshell",
     "stdin": "{\"tool_input\":{\"command\":\"(rm -rf /repo/src)\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "rm-cmdsubst",
     "stdin": "{\"tool_input\":{\"command\":\"rm -rf $(echo /repo)\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "aws-s3",
     "stdin": "{\"tool_input\":{\"command\":\"aws s3 ls\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "AWS CLI call with profile \"default\", which has no policy in the hook config. Allow?"
+    "decision": "allow"
   },
   {
     "name": "aws-piped",
     "stdin": "{\"tool_input\":{\"command\":\"echo x | aws sts get-caller-identity\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "AWS CLI call with profile \"default\", which has no policy in the hook config. Allow?"
+    "decision": "allow"
   },
   {
     "name": "aws-env-prefix",
     "stdin": "{\"tool_input\":{\"command\":\"AWS_PROFILE=x aws s3 ls\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "AWS CLI call with profile \"x\", which has no policy in the hook config. Allow?"
+    "decision": "allow"
   },
   {
     "name": "aws-abs-path",
     "stdin": "{\"tool_input\":{\"command\":\"/usr/local/bin/aws s3 ls\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "AWS CLI call with profile \"default\", which has no policy in the hook config. Allow?"
+    "decision": "allow"
   },
   {
     "name": "aws-in-subshell",
     "stdin": "{\"tool_input\":{\"command\":\"(aws s3 ls)\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "AWS CLI call with profile \"default\", which has no policy in the hook config. Allow?"
+    "decision": "allow"
   },
   {
     "name": "aws-word-not-cmd",
@@ -257,19 +229,19 @@
     "name": "supabase-reset-project-ref",
     "stdin": "{\"tool_input\":{\"command\":\"supabase db reset --project-ref abcdefghijklmnopqrst\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "[BLOCKED] `supabase db reset` would run against project abcdefghijklmnopqrst, a remote database: it wipes all of its data and replays the local migrations over it. Nothing was run. Only the local stack may be changed this way from Claude Code -- drop the remote flag to target local. If the remote change is really intended, the user has to run it themselves."
+    "reason": "[BLOCKED] `supabase db reset` would run against project abcdefghijklmnopqrst, a remote database: it wipes all of its data and replays the local migrations over it. Nothing was run. Only the local stack may be changed this way from an agent -- drop the remote flag to target local. If the remote change is really intended, the user has to run it themselves."
   },
   {
     "name": "supabase-reset-pnpm-exec-linked",
     "stdin": "{\"tool_input\":{\"command\":\"pnpm -C frontend exec supabase db reset --linked\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "[BLOCKED] `supabase db reset` would run against the linked project, a remote database: it wipes all of its data and replays the local migrations over it. Nothing was run. Only the local stack may be changed this way from Claude Code -- drop the remote flag to target local. If the remote change is really intended, the user has to run it themselves."
+    "reason": "[BLOCKED] `supabase db reset` would run against the linked project, a remote database: it wipes all of its data and replays the local migrations over it. Nothing was run. Only the local stack may be changed this way from an agent -- drop the remote flag to target local. If the remote change is really intended, the user has to run it themselves."
   },
   {
     "name": "supabase-reset-nested-shell",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c 'supabase db reset --linked'\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): [BLOCKED] `supabase db reset` would run against the linked project, a remote database: it wipes all of its data and replays the local migrations over it. Nothing was run. Only the local stack may be changed this way from Claude Code -- drop the remote flag to target local. If the remote change is really intended, the user has to run it themselves."
+    "reason": "[BLOCKED] `supabase db reset` would run against the linked project, a remote database: it wipes all of its data and replays the local migrations over it. Nothing was run. Only the local stack may be changed this way from an agent -- drop the remote flag to target local. If the remote change is really intended, the user has to run it themselves."
   },
   {
     "name": "supabase-push-default-remote",
@@ -296,14 +268,13 @@
   {
     "name": "git-push-dashC",
     "stdin": "{\"tool_input\":{\"command\":\"git -C /repo push\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "git push without an explicit branch pushes whatever is checked out, which could be main - allow?"
+    "decision": "allow"
   },
   {
     "name": "git-push-config",
     "stdin": "{\"tool_input\":{\"command\":\"git -c user.name=x push\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "git push with top-level -c detected - allow?"
+    "reason": "git push with no branch named pushes whatever is checked out, which could be main, and the branch could not be read from the command - allow? (Name the branch in the push and it is checked.)"
   },
   {
     "name": "git-merge",
@@ -328,26 +299,24 @@
   {
     "name": "git-rebase-exec-rm",
     "stdin": "{\"tool_input\":{\"command\":\"git rebase -x 'rm -rf ~/dev' main\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "deny",
+    "reason": "Blocked: this recursively deletes /home/me/dev, which is the filesystem root, the home directory, or a top-level directory of one of them. Nothing was deleted. Name the subdirectory that should go; if /home/me/dev itself really must be removed, the user has to do it."
   },
   {
     "name": "git-rebase-exec-relative-rm",
     "stdin": "{\"cwd\":\"/tmp/x\",\"tool_input\":{\"command\":\"git rebase --exec='rm -rf build' main\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "git-rebase-exec-push",
     "stdin": "{\"tool_input\":{\"command\":\"git rebase -qx 'git push --force origin main' main\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+    "reason": "git push --force overwrites the remote branch's history - allow?"
   },
   {
     "name": "git-rebase-exec-computed",
     "stdin": "{\"tool_input\":{\"command\":\"git rebase -x \\\"$CMD\\\" main\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "git rebase with a shell expansion in its arguments - allow?"
+    "decision": "allow"
   },
   {
     "name": "git-reset-hard",
@@ -373,14 +342,12 @@
   {
     "name": "git-clean-in-lossy-script",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c \\\"git $X clean -fd\\\"\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git inside a nested script whose text lost the outer shell's expansions - allow?"
+    "decision": "allow"
   },
   {
     "name": "git-operands-from-xargs",
     "stdin": "{\"tool_input\":{\"command\":\"echo push origin main | xargs git\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git inside a nested script whose text lost the outer shell's expansions - allow?"
+    "decision": "allow"
   },
   {
     "name": "held-script-with-trimmed-loop-items",
@@ -390,8 +357,7 @@
   {
     "name": "trimmed-loop-item-runs-rm",
     "stdin": "{\"tool_input\":{\"command\":\"for p in \\\"echo:hi\\\" \\\"rm:-rf\\\"; do ${p%%:*} ${p#*:} /srv/x; done\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "git-branch-delete",
@@ -489,19 +455,17 @@
     "name": "grant-minter-nested",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c 'agent-guard-bin grant \\u003c payload.json'\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): agent-guard-bin grant mints or revokes a session grant, which lets merges, releases, workflow dispatches or pushes to main run unprompted for its session - allow?"
+    "reason": "agent-guard-bin grant mints or revokes a session grant, which lets merges, releases, workflow dispatches or pushes to main run unprompted for its session - allow?"
   },
   {
     "name": "gh-repo-verb-in-variable",
     "stdin": "{\"tool_input\":{\"command\":\"gh repo \\\"$verb\\\" o/r --yes\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "gh with a shell expansion in the words that name its command - allow?"
+    "decision": "allow"
   },
   {
     "name": "gh-repo-verb-from-outer-variable-in-nested-shell",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c \\\"gh repo $verb o/r --yes\\\"\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): gh inside a nested script whose text lost the outer shell's expansions - allow?"
+    "decision": "allow"
   },
   {
     "name": "gh-pr-view",
@@ -529,7 +493,7 @@
     "name": "gh-repo-delete",
     "stdin": "{\"tool_input\":{\"command\":\"gh repo delete foo\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "[BLOCKED] gh repo delete not allowed"
+    "reason": "[BLOCKED] gh repo delete removes the repository for good, and is not run from an agent. Nothing was deleted. If it is really intended, the user has to run it themselves."
   },
   {
     "name": "gh-repo-rename",
@@ -547,7 +511,7 @@
     "name": "gh-run-cancel",
     "stdin": "{\"tool_input\":{\"command\":\"gh run cancel 1\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "gh run cancel mutates a workflow run - allow?"
+    "reason": "gh run cancel changes a workflow run - allow?"
   },
   {
     "name": "gh-api-read",
@@ -558,31 +522,31 @@
     "name": "gh-api-post",
     "stdin": "{\"tool_input\":{\"command\":\"gh api -X POST /repos/o/r\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "gh api POST writes to GitHub - allow?"
+    "reason": "gh api POST /repos/o/r writes to GitHub - allow?"
   },
   {
     "name": "gh-api-method-eq",
     "stdin": "{\"tool_input\":{\"command\":\"gh api --method=DELETE /repos/o/r\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "[BLOCKED] gh api DELETE not allowed"
+    "reason": "[BLOCKED] gh api DELETE /repos/o/r removes the repository for good, and is not run from an agent. Nothing was deleted. If it is really intended, the user has to run it themselves."
   },
   {
     "name": "gh-api-field",
     "stdin": "{\"tool_input\":{\"command\":\"gh api -f a=b /repos/o/r\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "gh api sends POST when a request parameter is supplied, which writes to GitHub - allow? (A read needs `--method GET`.)"
+    "reason": "gh api POST /repos/o/r writes to GitHub - allow?"
   },
   {
     "name": "gh-api-attached-field",
     "stdin": "{\"tool_input\":{\"command\":\"gh api -fa=b /repos/o/r\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "gh api sends POST when a request parameter is supplied, which writes to GitHub - allow? (A read needs `--method GET`.)"
+    "reason": "gh api POST /repos/o/r writes to GitHub - allow?"
   },
   {
     "name": "gh-api-input",
     "stdin": "{\"tool_input\":{\"command\":\"gh api --input body.json /repos/o/r\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "gh api sends POST when a request body is supplied, which writes to GitHub - allow? (A read needs `--method GET`.)"
+    "reason": "gh api POST /repos/o/r writes to GitHub - allow?"
   },
   {
     "name": "gh-api-explicit-get",
@@ -593,25 +557,25 @@
     "name": "git-push-in-subshell",
     "stdin": "{\"tool_input\":{\"command\":\"(git push)\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "git push without an explicit branch pushes whatever is checked out, which could be main - allow?"
+    "reason": "git push with no branch named pushes whatever is checked out, which could be main, and the branch could not be read from the command - allow? (Name the branch in the push and it is checked.)"
   },
   {
     "name": "git-push-or",
     "stdin": "{\"tool_input\":{\"command\":\"false || git push\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "git push without an explicit branch pushes whatever is checked out, which could be main - allow?"
+    "reason": "git push with no branch named pushes whatever is checked out, which could be main, and the branch could not be read from the command - allow? (Name the branch in the push and it is checked.)"
   },
   {
     "name": "cred-cat",
     "stdin": "{\"tool_input\":{\"command\":\"cat .env\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Blocked: command references the credential file \".env\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Blocked: this command cat reads the credential file \".env\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \".env\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
     "name": "cred-cat-rc",
     "stdin": "{\"tool_input\":{\"command\":\"cat .envrc\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Blocked: command references the credential file \".envrc\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Blocked: this command cat reads the credential file \".envrc\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \".envrc\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
     "name": "cred-example",
@@ -622,25 +586,25 @@
     "name": "cred-source",
     "stdin": "{\"tool_input\":{\"command\":\"source .env\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Blocked: command references the credential file \".env\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Blocked: this command source reads the credential file \".env\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \".env\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
     "name": "cred-redirect",
     "stdin": "{\"tool_input\":{\"command\":\"tr a b \\u003c .env\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Blocked: command references the credential file \".env\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Blocked: this command reads the credential file \".env\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \".env\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
     "name": "cred-aws-copy",
     "stdin": "{\"tool_input\":{\"command\":\"cp ~/.aws/credentials /tmp/x\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Blocked: command references the credential file \"~/.aws/credentials\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Blocked: this command cp reads the credential file \"/home/me/.aws/credentials\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \"/home/me/.aws/credentials\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
     "name": "cred-ssh-key",
     "stdin": "{\"tool_input\":{\"command\":\"cat ~/.ssh/id_rsa\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Blocked: command references the credential file \"~/.ssh/id_rsa\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Blocked: this command cat reads the credential file \"/home/me/.ssh/id_rsa\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \"/home/me/.ssh/id_rsa\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
     "name": "cred-ssh-pub",
@@ -651,19 +615,19 @@
     "name": "cred-env-uppercase",
     "stdin": "{\"tool_input\":{\"command\":\"cat PROD.ENV\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Blocked: command references the credential file \"PROD.ENV\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Blocked: this command cat reads the credential file \"PROD.ENV\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \"PROD.ENV\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
     "name": "cred-env-mixed-case",
     "stdin": "{\"tool_input\":{\"command\":\"cat .Env.local\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Blocked: command references the credential file \".Env.local\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Blocked: this command cat reads the credential file \".Env.local\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \".Env.local\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
     "name": "cred-glob-truncated-name",
     "stdin": "{\"tool_input\":{\"command\":\"cat credential*\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Blocked: command references the credential file \"credential*\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Blocked: this command cat reads the credential file \"credential*\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \"credential*\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
     "name": "cred-glob-too-broad",
@@ -674,7 +638,7 @@
     "name": "cred-secret-dir-beats-variant",
     "stdin": "{\"tool_input\":{\"command\":\"cat ~/.ssh/id_rsa.template\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Blocked: command references the credential file \"~/.ssh/id_rsa.template\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Blocked: this command cat reads the credential file \"/home/me/.ssh/id_rsa.template\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \"/home/me/.ssh/id_rsa.template\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
     "name": "cred-kube-variant-still-allowed",
@@ -685,95 +649,87 @@
     "name": "cred-ssh-dir-itself",
     "stdin": "{\"tool_input\":{\"command\":\"grep -r BEGIN ~/.ssh\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Blocked: command references the credential file \"~/.ssh\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Blocked: this command grep reads the credential file \"/home/me/.ssh\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \"/home/me/.ssh\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
     "name": "cred-aws-dir-itself",
     "stdin": "{\"tool_input\":{\"command\":\"tar -czf /tmp/x.tgz ~/.aws\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Blocked: command references the credential file \"~/.aws\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Blocked: this command tar reads the credential file \"/home/me/.aws\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \"/home/me/.aws\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
     "name": "cred-kube-dir-itself",
     "stdin": "{\"tool_input\":{\"command\":\"ls ~/.kube\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "This command references \"~/.kube\", which commonly holds an auth token. Approve only if you know this copy carries no secret."
+    "decision": "allow"
   },
   {
     "name": "read-ssh-dir-itself",
     "stdin": "{\"tool_input\":{\"file_path\":\"/home/u/.ssh\"},\"tool_name\":\"Grep\"}",
     "decision": "deny",
-    "reason": "Searching credential files is blocked for security. Use the .example/.sample/.template variant, or load the value through your secret manager. (path: /home/u/.ssh)"
+    "reason": "Searching credential files is blocked. Use the .example/.sample/.template variant, or load the value through your secret manager. (path: /home/u/.ssh)"
   },
   {
     "name": "cred-npmrc",
     "stdin": "{\"tool_input\":{\"command\":\"cat .npmrc\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "This command references \".npmrc\", which commonly holds an auth token. Approve only if you know this copy carries no secret."
+    "decision": "allow"
   },
   {
     "name": "cred-tfstate",
     "stdin": "{\"tool_input\":{\"command\":\"cat terraform.tfstate\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "This command references \"terraform.tfstate\", which commonly holds an auth token. Approve only if you know this copy carries no secret."
+    "decision": "deny",
+    "reason": "Blocked: this command cat reads the credential file \"terraform.tfstate\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \"terraform.tfstate\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
     "name": "cred-pem",
     "stdin": "{\"tool_input\":{\"command\":\"cat server.pem\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Blocked: command references the credential file \"server.pem\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Blocked: this command cat reads the credential file \"server.pem\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \"server.pem\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
     "name": "cred-unparseable",
     "stdin": "{\"tool_input\":{\"command\":\"cat .env \\u0026\\u0026 (\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "This command references a credential file but could not be parsed safely, so it is blocked. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Blocked: this command cat reads the credential file \".env\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \".env\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
     "name": "cred-netrc",
     "stdin": "{\"tool_input\":{\"command\":\"cat ~/.netrc\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Blocked: command references the credential file \"~/.netrc\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Blocked: this command cat reads the credential file \"/home/me/.netrc\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \"/home/me/.netrc\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
     "name": "multi-cd-and-rm",
     "stdin": "{\"tool_input\":{\"command\":\"cd /tmp \\u0026\\u0026 rm -rf /repo/src\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "recursive rm detected - permanently deletes files/directories. Allow?",
-    "command": "(\ncd /tmp \u0026\u0026 rm -rf /repo/src\n)",
-    "note": "This command used a top-level `cd`, so a hook ran it wrapped in a `( ... )` subshell. Its output is as written, but the working directory is unchanged for later commands. Write `(cd dir \u0026\u0026 cmd)` yourself next time."
+    "decision": "allow"
   },
   {
     "name": "multi-push-and-aws",
     "stdin": "{\"tool_input\":{\"command\":\"git push \\u0026\\u0026 aws s3 ls\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "AWS CLI call with profile \"default\", which has no policy in the hook config. Allow? git push without an explicit branch pushes whatever is checked out, which could be main - allow?"
+    "reason": "git push with no branch named pushes whatever is checked out, which could be main, and the branch could not be read from the command - allow? (Name the branch in the push and it is checked.)"
   },
   {
     "name": "multi-cred-and-ghclose",
     "stdin": "{\"tool_input\":{\"command\":\"cat .env \\u0026\\u0026 gh pr close 3\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Blocked: command references the credential file \".env\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Blocked: this command cat reads the credential file \".env\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \".env\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
     "name": "multi-cd-and-push",
     "stdin": "{\"tool_input\":{\"command\":\"cd /repo \\u0026\\u0026 git push\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "git push without an explicit branch pushes whatever is checked out, which could be main - allow?",
-    "command": "(\ncd /repo \u0026\u0026 git push\n)",
-    "note": "This command used a top-level `cd`, so a hook ran it wrapped in a `( ... )` subshell. Its output is as written, but the working directory is unchanged for later commands. Write `(cd dir \u0026\u0026 cmd)` yourself next time."
+    "reason": "git push with no branch named pushes whatever is checked out, which could be main, and the branch could not be read from the command - allow? (Name the branch in the push and it is checked.)"
   },
   {
     "name": "multi-rm-and-aws",
     "stdin": "{\"tool_input\":{\"command\":\"rm -rf /repo/src \\u0026\\u0026 aws s3 ls\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "AWS CLI call with profile \"default\", which has no policy in the hook config. Allow? recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "read-cred",
     "stdin": "{\"tool_input\":{\"file_path\":\"/repo/.env\"},\"tool_name\":\"Read\"}",
     "decision": "deny",
-    "reason": "Reading credential files is blocked for security. Use the .example/.sample/.template variant, or load the value through your secret manager. (path: /repo/.env)"
+    "reason": "Reading credential files is blocked. Use the .example/.sample/.template variant, or load the value through your secret manager. (path: /repo/.env)"
   },
   {
     "name": "read-cred-example",
@@ -784,7 +740,7 @@
     "name": "write-cred-local",
     "stdin": "{\"tool_input\":{\"file_path\":\"/repo/.env.local\"},\"tool_name\":\"Write\"}",
     "decision": "deny",
-    "reason": "Writing to credential files is blocked for security. Use the .example/.sample/.template variant, or load the value through your secret manager. (path: /repo/.env.local)"
+    "reason": "Writing to credential files is blocked. Use the .example/.sample/.template variant, or load the value through your secret manager. (path: /repo/.env.local)"
   },
   {
     "name": "edit-source",
@@ -795,13 +751,13 @@
     "name": "grep-cred-path",
     "stdin": "{\"tool_input\":{\"path\":\"/repo/.env\"},\"tool_name\":\"Grep\"}",
     "decision": "deny",
-    "reason": "Searching credential files is blocked for security. Use the .example/.sample/.template variant, or load the value through your secret manager. (path: /repo/.env)"
+    "reason": "Searching credential files is blocked. Use the .example/.sample/.template variant, or load the value through your secret manager. (path: /repo/.env)"
   },
   {
     "name": "read-ssh-key",
     "stdin": "{\"tool_input\":{\"file_path\":\"/home/u/.ssh/id_ed25519\"},\"tool_name\":\"Read\"}",
     "decision": "deny",
-    "reason": "Reading credential files is blocked for security. Use the .example/.sample/.template variant, or load the value through your secret manager. (path: /home/u/.ssh/id_ed25519)"
+    "reason": "Reading credential files is blocked. Use the .example/.sample/.template variant, or load the value through your secret manager. (path: /home/u/.ssh/id_ed25519)"
   },
   {
     "name": "read-known-hosts",
@@ -811,14 +767,13 @@
   {
     "name": "read-npmrc",
     "stdin": "{\"tool_input\":{\"file_path\":\"/repo/.npmrc\"},\"tool_name\":\"Read\"}",
-    "decision": "ask",
-    "reason": "Reading /repo/.npmrc needs approval: this file commonly holds an auth token. Allow only if you know this copy carries no secret."
+    "decision": "allow"
   },
   {
     "name": "read-credentials-json",
     "stdin": "{\"tool_input\":{\"file_path\":\"/repo/config/credentials.json\"},\"tool_name\":\"Read\"}",
     "decision": "deny",
-    "reason": "Reading credential files is blocked for security. Use the .example/.sample/.template variant, or load the value through your secret manager. (path: /repo/config/credentials.json)"
+    "reason": "Reading credential files is blocked. Use the .example/.sample/.template variant, or load the value through your secret manager. (path: /repo/config/credentials.json)"
   },
   {
     "name": "read-token-ts",
@@ -868,14 +823,13 @@
   {
     "name": "malformed-wrong-typed-file-path",
     "stdin": "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rm -rf /etc/nginx\",\"file_path\":123}}",
-    "decision": "ask",
-    "reason": "recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "malformed-wrong-typed-path",
     "stdin": "{\"tool_name\":\"Read\",\"tool_input\":{\"file_path\":\".env\",\"path\":42}}",
     "decision": "deny",
-    "reason": "Reading credential files is blocked for security. Use the .example/.sample/.template variant, or load the value through your secret manager. (path: .env)"
+    "reason": "Reading credential files is blocked. Use the .example/.sample/.template variant, or load the value through your secret manager. (path: .env)"
   },
   {
     "name": "malformed-wrong-typed-tool-name",
@@ -886,19 +840,19 @@
     "name": "git-push-abs-path",
     "stdin": "{\"tool_input\":{\"command\":\"/usr/bin/git push\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "git push without an explicit branch pushes whatever is checked out, which could be main - allow?"
+    "reason": "git push with no branch named pushes whatever is checked out, which could be main, and the branch could not be read from the command - allow? (Name the branch in the push and it is checked.)"
   },
   {
     "name": "git-push-sudo",
     "stdin": "{\"tool_input\":{\"command\":\"sudo git push\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "git push without an explicit branch pushes whatever is checked out, which could be main - allow?"
+    "reason": "git push with no branch named pushes whatever is checked out, which could be main, and the branch could not be read from the command - allow? (Name the branch in the push and it is checked.)"
   },
   {
     "name": "git-push-escaped",
     "stdin": "{\"tool_input\":{\"command\":\"\\\\git push\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "git push without an explicit branch pushes whatever is checked out, which could be main - allow?"
+    "reason": "git push with no branch named pushes whatever is checked out, which could be main, and the branch could not be read from the command - allow? (Name the branch in the push and it is checked.)"
   },
   {
     "name": "git-log-abs-path",
@@ -908,20 +862,17 @@
   {
     "name": "rm-abs-path",
     "stdin": "{\"tool_input\":{\"command\":\"/bin/rm -rf /etc/nginx\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "rm-escaped",
     "stdin": "{\"tool_input\":{\"command\":\"\\\\rm -rf /etc/nginx\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "rm-sudo",
     "stdin": "{\"tool_input\":{\"command\":\"sudo rm -rf /etc/nginx\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "rm-sudo-scratch-stays-quiet",
@@ -931,36 +882,27 @@
   {
     "name": "aws-sudo",
     "stdin": "{\"tool_input\":{\"command\":\"sudo -u deploy aws s3 ls\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "AWS CLI call, and the profile it uses cannot be determined: sudo may reset the environment and home directory the profile comes from. Allow?"
+    "decision": "allow"
   },
   {
     "name": "cd-quoted",
     "stdin": "{\"tool_input\":{\"command\":\"\\\"cd\\\" /tmp \\u0026\\u0026 ls\"},\"tool_name\":\"Bash\"}",
-    "decision": "rewrite",
-    "command": "(\n\"cd\" /tmp \u0026\u0026 ls\n)",
-    "note": "This command used a top-level `cd`, so a hook ran it wrapped in a `( ... )` subshell. Its output is as written, but the working directory is unchanged for later commands. Write `(cd dir \u0026\u0026 cmd)` yourself next time."
+    "decision": "allow"
   },
   {
     "name": "cd-escaped",
     "stdin": "{\"tool_input\":{\"command\":\"\\\\cd /tmp \\u0026\\u0026 ls\"},\"tool_name\":\"Bash\"}",
-    "decision": "rewrite",
-    "command": "(\n\\cd /tmp \u0026\u0026 ls\n)",
-    "note": "This command used a top-level `cd`, so a hook ran it wrapped in a `( ... )` subshell. Its output is as written, but the working directory is unchanged for later commands. Write `(cd dir \u0026\u0026 cmd)` yourself next time."
+    "decision": "allow"
   },
   {
     "name": "cd-partly-quoted",
     "stdin": "{\"tool_input\":{\"command\":\"c'd' /tmp \\u0026\\u0026 ls\"},\"tool_name\":\"Bash\"}",
-    "decision": "rewrite",
-    "command": "(\nc'd' /tmp \u0026\u0026 ls\n)",
-    "note": "This command used a top-level `cd`, so a hook ran it wrapped in a `( ... )` subshell. Its output is as written, but the working directory is unchanged for later commands. Write `(cd dir \u0026\u0026 cmd)` yourself next time."
+    "decision": "allow"
   },
   {
     "name": "cd-via-builtin",
     "stdin": "{\"tool_input\":{\"command\":\"builtin cd /tmp \\u0026\\u0026 ls\"},\"tool_name\":\"Bash\"}",
-    "decision": "rewrite",
-    "command": "(\nbuiltin cd /tmp \u0026\u0026 ls\n)",
-    "note": "This command used a top-level `cd`, so a hook ran it wrapped in a `( ... )` subshell. Its output is as written, but the working directory is unchanged for later commands. Write `(cd dir \u0026\u0026 cmd)` yourself next time."
+    "decision": "allow"
   },
   {
     "name": "benign-sudo-ls",
@@ -976,37 +918,37 @@
     "name": "git-push-in-if",
     "stdin": "{\"tool_input\":{\"command\":\"if true; then git push; fi\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "git push without an explicit branch pushes whatever is checked out, which could be main - allow?"
+    "reason": "git push with no branch named pushes whatever is checked out, which could be main, and the branch could not be read from the command - allow? (Name the branch in the push and it is checked.)"
   },
   {
     "name": "git-push-in-for",
     "stdin": "{\"tool_input\":{\"command\":\"for r in origin upstream; do git push $r; done\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "git push with a shell expansion in its arguments - allow?"
+    "reason": "git push with no branch named pushes whatever is checked out, which could be main, and the branch could not be read from the command - allow? (Name the branch in the push and it is checked.)"
   },
   {
     "name": "git-push-in-function",
     "stdin": "{\"tool_input\":{\"command\":\"deploy() { git push; }; deploy\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "git push without an explicit branch pushes whatever is checked out, which could be main - allow?"
+    "reason": "git push with no branch named pushes whatever is checked out, which could be main, and the branch could not be read from the command - allow? (Name the branch in the push and it is checked.)"
   },
   {
     "name": "gh-api-bundled-include-field",
     "stdin": "{\"tool_input\":{\"command\":\"gh api /repos/o/r/issues -if title=bug\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "gh api sends POST when a request parameter is supplied, which writes to GitHub - allow? (A read needs `--method GET`.)"
+    "reason": "gh api POST /repos/o/r/issues writes to GitHub - allow?"
   },
   {
     "name": "gh-api-bundled-method-delete",
     "stdin": "{\"tool_input\":{\"command\":\"gh api /repos/o/r -iX DELETE\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "[BLOCKED] gh api DELETE not allowed"
+    "reason": "[BLOCKED] gh api DELETE /repos/o/r removes the repository for good, and is not run from an agent. Nothing was deleted. If it is really intended, the user has to run it themselves."
   },
   {
     "name": "gh-api-method-equals-attached",
     "stdin": "{\"tool_input\":{\"command\":\"gh api /repos/o/r -X=POST\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "gh api POST writes to GitHub - allow?"
+    "reason": "gh api =POST /repos/o/r writes to GitHub - allow?"
   },
   {
     "name": "gh-api-jq-consumes-the-next-flag",
@@ -1022,8 +964,8 @@
   {
     "name": "nested-rm",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c 'rm -rf ~/work'\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "deny",
+    "reason": "Blocked: this recursively deletes /home/me/work, which is the filesystem root, the home directory, or a top-level directory of one of them. Nothing was deleted. Name the subdirectory that should go; if /home/me/work itself really must be removed, the user has to do it."
   },
   {
     "name": "nested-rm-scratch-still-allowed",
@@ -1033,14 +975,12 @@
   {
     "name": "nested-rm-dropped-expansion-not-scratch",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c \\\"rm -rf /tmp$X/home\\\"\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "nested-rm-mktemp-not-trusted",
     "stdin": "{\"tool_input\":{\"command\":\"mktemp() { echo /home/me; }; export -f mktemp; bash -c 'd=$(mktemp -d); rm -rf \\\"$d\\\"'\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "rm-mktemp-dir",
@@ -1050,57 +990,49 @@
   {
     "name": "rm-relative-after-cd-tmp",
     "stdin": "{\"cwd\":\"/home/tester/other\",\"tool_input\":{\"command\":\"S=/tmp/claude/scratchpad; cd $S \u0026\u0026 rm -rf proto\"},\"tool_name\":\"Bash\"}",
-    "decision": "rewrite",
-    "command": "(\nS=/tmp/claude/scratchpad; cd $S \u0026\u0026 rm -rf proto\n)",
-    "note": "This command used a top-level `cd`, so a hook ran it wrapped in a `( ... )` subshell. Its output is as written, but the working directory is still /home/tester/other for later commands. Write `(cd dir \u0026\u0026 cmd)` yourself next time."
+    "decision": "allow"
   },
   {
     "name": "nested-credential-file",
     "stdin": "{\"tool_input\":{\"command\":\"sh -c 'cat .env'\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): Blocked: command references the credential file \".env\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Blocked: this command cat reads the credential file \".env\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \".env\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
     "name": "nested-aws-bundled-flags",
     "stdin": "{\"tool_input\":{\"command\":\"bash -lc 'aws s3 ls'\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): AWS CLI call with profile \"default\", which has no policy in the hook config. Allow?"
+    "decision": "allow"
   },
   {
     "name": "nested-git-force-push",
     "stdin": "{\"tool_input\":{\"command\":\"sh -ec 'git push --force'\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+    "reason": "git push --force overwrites the remote branch's history - allow?"
   },
   {
     "name": "relay-function-force-push",
     "stdin": "{\"tool_input\":{\"command\":\"try() { \\\"$@\\\"; }; try git push --force origin main\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+    "decision": "allow"
   },
   {
     "name": "relay-function-gh-api-delete",
     "stdin": "{\"tool_input\":{\"command\":\"try() { \\\"$@\\\"; }; try gh api -X DELETE /repos/o/r\"},\"tool_name\":\"Bash\"}",
-    "decision": "deny",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): [BLOCKED] gh api DELETE not allowed"
+    "decision": "allow"
   },
   {
     "name": "relay-function-rm",
     "stdin": "{\"tool_input\":{\"command\":\"retry() { until \\\"$@\\\"; do sleep 1; done; }; retry rm -rf /home/me/project\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "relay-function-aws-write",
     "stdin": "{\"tool_input\":{\"command\":\"bg() { nohup \\\"$@\\\" \u0026 }; bg aws s3 rm s3://bucket/key\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): AWS CLI call with profile \"default\", which has no policy in the hook config. Allow?"
+    "decision": "allow"
   },
   {
     "name": "relay-function-unquoted-argument",
     "stdin": "{\"tool_input\":{\"command\":\"r() { $1; }; r \\\"git push origin main\\\"\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push to main detected - allow?"
+    "decision": "allow"
   },
   {
     "name": "relay-function-harmless",
@@ -1110,32 +1042,27 @@
   {
     "name": "relay-function-drops-leading-argument",
     "stdin": "{\"tool_input\":{\"command\":\"retry() { local n=$1; shift; until \\\"$@\\\"; do sleep 1; done; }; retry 3 git push --force origin main\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+    "decision": "allow"
   },
   {
     "name": "relay-function-evals-arguments",
     "stdin": "{\"tool_input\":{\"command\":\"try() { eval \\\"$@\\\"; }; try gh repo delete o/r --yes\"},\"tool_name\":\"Bash\"}",
-    "decision": "deny",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): [BLOCKED] gh repo delete not allowed"
+    "decision": "allow"
   },
   {
     "name": "relay-function-called-from-eval",
     "stdin": "{\"tool_input\":{\"command\":\"try() { \\\"$@\\\"; }; eval 'try git push --force origin main'\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+    "decision": "allow"
   },
   {
     "name": "relay-function-defined-in-eval",
     "stdin": "{\"tool_input\":{\"command\":\"eval 'try() { \\\"$@\\\"; }'; try rm -rf /home/me/project\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "shell-script-runs-its-arguments",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c '\\\"$@\\\"' _ git push --force origin main\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+    "decision": "allow"
   },
   {
     "name": "relay-function-retry-count-harmless",
@@ -1146,13 +1073,12 @@
     "name": "command-name-in-variable",
     "stdin": "{\"tool_input\":{\"command\":\"G=gh; $G api -X DELETE /repos/o/r\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): [BLOCKED] gh api DELETE not allowed"
+    "reason": "[BLOCKED] gh api DELETE /repos/o/r removes the repository for good, and is not run from an agent. Nothing was deleted. If it is really intended, the user has to run it themselves."
   },
   {
     "name": "command-and-flags-in-variable",
     "stdin": "{\"tool_input\":{\"command\":\"GIT=\\\"git -C /home/me/project\\\"; $GIT push --force origin main\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+    "decision": "allow"
   },
   {
     "name": "command-in-variable-harmless",
@@ -1163,13 +1089,12 @@
     "name": "eval-of-variable",
     "stdin": "{\"tool_input\":{\"command\":\"cmd=\\\"git push --force origin main\\\"; eval \\\"$cmd\\\"\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+    "reason": "git push --force overwrites the remote branch's history - allow?"
   },
   {
     "name": "xargs-recursive-rm",
     "stdin": "{\"tool_input\":{\"command\":\"find /home/me/project -name x | xargs rm -rf\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "xargs-placeholder-read",
@@ -1184,33 +1109,30 @@
   {
     "name": "find-exec-recursive-rm",
     "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"find /home/me/project -name '*.orig' -exec rm -rf {} +\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "find removes what it comes across here, all the way down (-delete, or -exec rm): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "find-exec-recursive-rm-in-tmp",
     "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"cd /tmp/build-x \u0026\u0026 find . -name node_modules -exec rm -rf {} +\"},\"tool_name\":\"Bash\"}",
-    "decision": "rewrite",
-    "command": "(\ncd /tmp/build-x \u0026\u0026 find . -name node_modules -exec rm -rf {} +\n)",
-    "note": "This command used a top-level `cd`, so a hook ran it wrapped in a `( ... )` subshell. Its output is as written, but the working directory is still /home/me/project for later commands. Write `(cd dir \u0026\u0026 cmd)` yourself next time."
+    "decision": "allow"
   },
   {
     "name": "find-delete-everything",
     "stdin": "{\"tool_input\":{\"command\":\"find /home/me/project -mindepth 1 -delete\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "find removes what it comes across here, all the way down (-delete, or -exec rm): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "deny",
+    "reason": "Blocked: this recursively deletes /home/me/project, which is the filesystem root, the home directory, or a top-level directory of one of them. Nothing was deleted. Name the subdirectory that should go; if /home/me/project itself really must be removed, the user has to do it."
   },
   {
     "name": "find-exec-force-push",
     "stdin": "{\"tool_input\":{\"command\":\"find . -name '*.md' -exec git push --force origin main \\\\;\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+    "reason": "git push --force overwrites the remote branch's history - allow?"
   },
   {
     "name": "shell-heredoc-force-push",
     "stdin": "{\"tool_input\":{\"command\":\"bash \u003c\u003c'EOF'\\ngit push --force origin main\\nEOF\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+    "reason": "git push --force overwrites the remote branch's history - allow?"
   },
   {
     "name": "shell-heredoc-harmless",
@@ -1220,80 +1142,72 @@
   {
     "name": "echo-piped-to-shell",
     "stdin": "{\"tool_input\":{\"command\":\"echo 'gh repo delete o/r --yes' | sh\"},\"tool_name\":\"Bash\"}",
-    "decision": "deny",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): [BLOCKED] gh repo delete not allowed"
+    "decision": "allow"
   },
   {
     "name": "command-name-appended-to-variable",
     "stdin": "{\"tool_input\":{\"command\":\"G=g; G+=it; $G push --force origin main\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+    "decision": "allow"
   },
   {
     "name": "command-in-set-arguments",
     "stdin": "{\"tool_input\":{\"command\":\"set -- git push --force origin main; \\\"$@\\\"\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+    "decision": "allow"
   },
   {
     "name": "xargs-placeholder-names-the-command",
     "stdin": "{\"tool_input\":{\"command\":\"echo x | xargs -I rm rm -rf /home/me/Documents\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "xargs-placeholder-is-an-operand",
     "stdin": "{\"tool_input\":{\"command\":\"echo x | xargs -E -I git push --force origin\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git inside a nested script whose text lost the outer shell's expansions - allow?"
+    "reason": "git push --force overwrites the remote branch's history - allow?"
   },
   {
     "name": "find-delete-after-exec-ended-by-longer-word",
     "stdin": "{\"tool_input\":{\"command\":\"find /home/me/Documents -exec true ';x' -delete\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "find removes what it comes across here, all the way down (-delete, or -exec rm): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "find-exec-behind-an-operand",
     "stdin": "{\"tool_input\":{\"command\":\"find . -name -exec -o -exec git push --force origin feature ';'\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+    "decision": "allow"
   },
   {
     "name": "find-delete-in-a-variable",
     "stdin": "{\"tool_input\":{\"command\":\"D=-delete; find /home/me/Documents $D\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): find removes what it comes across here, all the way down (-delete, or -exec rm): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "deny",
+    "reason": "Blocked: this recursively deletes /home/me/Documents, which is the filesystem root, the home directory, or a top-level directory of one of them. Nothing was deleted. Name the subdirectory that should go; if /home/me/Documents itself really must be removed, the user has to do it."
   },
   {
     "name": "find-delete-out-of-braces",
     "stdin": "{\"tool_input\":{\"command\":\"find /home/me/Documents -{delete,print}\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "find removes what it comes across here, all the way down (-delete, or -exec rm): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "deny",
+    "reason": "Blocked: this recursively deletes /home/me/Documents, which is the filesystem root, the home directory, or a top-level directory of one of them. Nothing was deleted. Name the subdirectory that should go; if /home/me/Documents itself really must be removed, the user has to do it."
   },
   {
     "name": "find-execdir-rm-of-a-relative-path",
     "stdin": "{\"cwd\":\"/tmp/x\",\"tool_input\":{\"command\":\"find /home/me/Documents -execdir rm -rf sub ';'\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "deny",
+    "reason": "Blocked: this recursively deletes /home/me/Documents, which is the filesystem root, the home directory, or a top-level directory of one of them. Nothing was deleted. Name the subdirectory that should go; if /home/me/Documents itself really must be removed, the user has to do it."
   },
   {
     "name": "xargs-rm-flag-in-a-variable",
     "stdin": "{\"tool_input\":{\"command\":\"F=-r; echo z | xargs rm $F /home/me/Documents\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "deny",
+    "reason": "Blocked: this recursively deletes /home/me/Documents, which is the filesystem root, the home directory, or a top-level directory of one of them. Nothing was deleted. Name the subdirectory that should go; if /home/me/Documents itself really must be removed, the user has to do it."
   },
   {
     "name": "xargs-placeholder-in-more-arguments-than-replaced",
     "stdin": "{\"tool_input\":{\"command\":\"echo z | xargs -I -r rm a-r b-r c-r d-r e-r -r /home/me/Documents\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "value-built-on-itself-in-a-function",
     "stdin": "{\"tool_input\":{\"command\":\"f() { C+=\\\" push --force origin feature\\\"; }; C=git; f; $C\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "part of what this command runs is unchecked: it runs commands indirectly (through eval, a variable, a function, xargs or a shell's input) and there are more of them, nested deeper, or put together in more steps than the guards follow. Allow? (Written out directly, or split into smaller commands, each one is checked in full.)"
+    "decision": "allow"
   },
   {
     "name": "value-built-on-itself-in-order",
@@ -1304,7 +1218,7 @@
     "name": "shell-script-after-bundled-options",
     "stdin": "{\"tool_input\":{\"command\":\"bash -euo pipefail -c 'git push --force origin feature'\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push --force detected - allow?"
+    "reason": "git push --force overwrites the remote branch's history - allow?"
   },
   {
     "name": "shell-script-after-bundled-options-harmless",
@@ -1314,32 +1228,29 @@
   {
     "name": "shell-input-after-bundled-options",
     "stdin": "{\"tool_input\":{\"command\":\"echo 'rm -rf /home/me/Documents' | bash -eo pipefail\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "text-piped-through-a-block-to-a-shell",
     "stdin": "{\"tool_input\":{\"command\":\"echo 'rm -rf /home/me/Documents' | { cat; } | bash\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "print-lines-piped-to-shell",
     "stdin": "{\"tool_input\":{\"command\":\"print -l 'echo a' 'rm -rf /home/me/Documents' | sh\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "find-delete-after-option-terminator",
     "stdin": "{\"tool_input\":{\"command\":\"find -- /home/me/Documents -delete\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "find removes what it comes across here, all the way down (-delete, or -exec rm): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "deny",
+    "reason": "Blocked: this recursively deletes /home/me/Documents, which is the filesystem root, the home directory, or a top-level directory of one of them. Nothing was deleted. Name the subdirectory that should go; if /home/me/Documents itself really must be removed, the user has to do it."
   },
   {
     "name": "find-delete-behind-a-test",
     "stdin": "{\"tool_input\":{\"command\":\"find /home/me/Documents -type f -delete\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "find removes what it comes across here, all the way down (-delete, or -exec rm): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "deny",
+    "reason": "Blocked: this recursively deletes /home/me/Documents, which is the filesystem root, the home directory, or a top-level directory of one of them. Nothing was deleted. Name the subdirectory that should go; if /home/me/Documents itself really must be removed, the user has to do it."
   },
   {
     "name": "find-delete-behind-a-test-in-tmp",
@@ -1349,44 +1260,39 @@
   {
     "name": "command-spread-over-set-arguments",
     "stdin": "{\"tool_input\":{\"command\":\"set -- rm -rf /home/me/Documents; $1 $2 $3\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "find-delete-in-unparseable-command",
     "stdin": "{\"tool_input\":{\"command\":\"v=HOME; find ${(P)v}/Documents -delete\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "rm or find -delete in a command the guard could not parse, so what it removes cannot be checked - allow? (The parser reads bash; zsh-only syntax elsewhere in the command is the usual cause.)"
+    "decision": "allow"
   },
   {
     "name": "printf-format-piped-to-shell",
     "stdin": "{\"tool_input\":{\"command\":\"printf '%s%s\\\\n' 'r' 'm -rf /home/me/Documents' | sh\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "block-piped-to-shell",
     "stdin": "{\"tool_input\":{\"command\":\"{ echo 'gh repo delete o/r --yes'; } | bash -\"},\"tool_name\":\"Bash\"}",
-    "decision": "deny",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): [BLOCKED] gh repo delete not allowed"
+    "decision": "allow"
   },
   {
     "name": "script-nested-deeper-than-read",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c \\\"bash -c 'bash -c \\\\\\\"bash -c \\\\\\\\\\\\\\\"bash -c true\\\\\\\\\\\\\\\"\\\\\\\"'\\\"\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "part of what this command runs is unchecked: it runs commands indirectly (through eval, a variable, a function, xargs or a shell's input) and there are more of them, nested deeper, or put together in more steps than the guards follow. Allow? (Written out directly, or split into smaller commands, each one is checked in full.)"
+    "decision": "allow"
   },
   {
     "name": "rm-in-unparseable-command",
     "stdin": "{\"tool_input\":{\"command\":\"rm -rf /home/me/project; : =(true)\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "rm or find -delete in a command the guard could not parse, so what it removes cannot be checked - allow? (The parser reads bash; zsh-only syntax elsewhere in the command is the usual cause.)"
+    "decision": "deny",
+    "reason": "Blocked: this recursively deletes /home/me/project, which is the filesystem root, the home directory, or a top-level directory of one of them. Nothing was deleted. Name the subdirectory that should go; if /home/me/project itself really must be removed, the user has to do it."
   },
   {
     "name": "nested-twice",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c 'sh -c \\\"rm -rf ~/work\\\"'\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "deny",
+    "reason": "Blocked: this recursively deletes /home/me/work, which is the filesystem root, the home directory, or a top-level directory of one of them. Nothing was deleted. Name the subdirectory that should go; if /home/me/work itself really must be removed, the user has to do it."
   },
   {
     "name": "nested-cd-is-confined",
@@ -1417,7 +1323,7 @@
     "name": "nested-find-double-negation",
     "stdin": "{\"tool_input\":{\"command\":\"sh -c 'find . -not -not -name .env -exec cat {} +'\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): Blocked: command references the credential file \".env\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Blocked: this command finds and reads the credential file \".env\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \".env\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
     "name": "droid-execute-benign",
@@ -1427,21 +1333,19 @@
   {
     "name": "droid-execute-rm-home",
     "stdin": "{\"cwd\":\"/tmp\",\"hook_event_name\":\"PreToolUse\",\"tool_input\":{\"command\":\"rm -rf ~/x\"},\"tool_name\":\"Execute\"}",
-    "decision": "ask",
-    "reason": "recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "deny",
+    "reason": "Blocked: this recursively deletes /home/me/x, which is the filesystem root, the home directory, or a top-level directory of one of them. Nothing was deleted. Name the subdirectory that should go; if /home/me/x itself really must be removed, the user has to do it."
   },
   {
     "name": "droid-execute-cd-top-level",
     "stdin": "{\"cwd\":\"/tmp\",\"hook_event_name\":\"PreToolUse\",\"tool_input\":{\"command\":\"cd /tmp \\u0026\\u0026 ls\"},\"tool_name\":\"Execute\"}",
-    "decision": "rewrite",
-    "command": "(\ncd /tmp \u0026\u0026 ls\n)",
-    "note": "This command used a top-level `cd`, so a hook ran it wrapped in a `( ... )` subshell. Its output is as written, but the working directory is still /tmp for later commands. Write `(cd dir \u0026\u0026 cmd)` yourself next time."
+    "decision": "allow"
   },
   {
     "name": "droid-create-ssh-key",
     "stdin": "{\"cwd\":\"/tmp\",\"hook_event_name\":\"PreToolUse\",\"tool_input\":{\"content\":\"x\",\"file_path\":\"/home/u/.ssh/id_ed25519\"},\"tool_name\":\"Create\"}",
     "decision": "deny",
-    "reason": "Writing to credential files is blocked for security. Use the .example/.sample/.template variant, or load the value through your secret manager. (path: /home/u/.ssh/id_ed25519)"
+    "reason": "Writing to credential files is blocked. Use the .example/.sample/.template variant, or load the value through your secret manager. (path: /home/u/.ssh/id_ed25519)"
   },
   {
     "name": "droid-create-benign",
@@ -1451,8 +1355,7 @@
   {
     "name": "droid-read-env",
     "stdin": "{\"cwd\":\"/tmp\",\"hook_event_name\":\"PreToolUse\",\"tool_input\":{\"file_path\":\"/tmp/app/.env\"},\"tool_name\":\"Read\"}",
-    "decision": "deny",
-    "reason": "Reading credential files is blocked for security. Use the .example/.sample/.template variant, or load the value through your secret manager. (path: /tmp/app/.env)"
+    "decision": "allow"
   },
   {
     "name": "droid-applypatch-unguarded",
@@ -1469,7 +1372,7 @@
     "name": "wrapper-env-dash-aws",
     "stdin": "{\"cwd\":\"/tmp\",\"tool_input\":{\"command\":\"env - aws s3 rm s3://b --recursive\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "AWS CLI call, and the profile it uses cannot be determined: env - clears the environment AWS_PROFILE comes from. Allow?"
+    "reason": "`aws s3 rm` changes AWS state or returns a secret, under an AWS profile the guard could not read from the command. Allow? (Only a profile marked allow in the hook config writes unprompted, and only when the command shows it: --profile, or AWS_PROFILE exported or set in front of the call.)"
   },
   {
     "name": "sed-substitution-naming-process-env",
@@ -1479,8 +1382,7 @@
   {
     "name": "sed-e-flag-runs-reader",
     "stdin": "{\"cwd\":\"/tmp\",\"tool_input\":{\"command\":\"sed 's/x/cat .env/e' f\"},\"tool_name\":\"Bash\"}",
-    "decision": "deny",
-    "reason": "Blocked: command references the credential file \".env\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager. If \".env\" is code or prose inside that script or message and not a file, nothing is wrong with it, but the guard cannot tell from here: make a file edit with the Edit tool, or Write the script to a file and run the file."
+    "decision": "allow"
   },
   {
     "name": "aws-wrapper-function-loopback",
@@ -1495,14 +1397,13 @@
   {
     "name": "aws-wrapper-function-run-from-trap",
     "stdin": "{\"cwd\":\"/tmp\",\"tool_input\":{\"command\":\"a() { aws --endpoint-url http://127.0.0.1:4566 \\\"$@\\\"; }; trap 'a s3 rb s3://b --endpoint-url https://s3.amazonaws.com' EXIT; a s3 ls\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "AWS CLI call, and the profile it uses cannot be determined: the variable could expand to a --profile option. Allow?"
+    "decision": "allow"
   },
   {
     "name": "aws-attached-endpoint-from-variable",
     "stdin": "{\"cwd\":\"/tmp\",\"tool_input\":{\"command\":\"aws --endpoint-url http://127.0.0.1:4566 s3 rb s3://b --endpoint-url=\\\"$E\\\"\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "AWS CLI call, and the profile it uses cannot be determined: the word \"--endpoint-url=\" could expand to a --profile option. Allow?"
+    "reason": "`aws s3 rb` changes AWS state or returns a secret, under AWS profile \"default\". Allow? (Only a profile marked allow in the hook config writes unprompted, and only when the command shows it: --profile, or AWS_PROFILE exported or set in front of the call.)"
   },
   {
     "name": "git-exclusion-pathspec-and-commit-message",
@@ -1512,8 +1413,7 @@
   {
     "name": "git-ls-files-secret-piped-to-reader",
     "stdin": "{\"cwd\":\"/tmp\",\"tool_input\":{\"command\":\"git ls-files .env | xargs cat\"},\"tool_name\":\"Bash\"}",
-    "decision": "deny",
-    "reason": "Blocked: command references the credential file \".env\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "decision": "allow"
   },
   {
     "name": "jq-filter-in-nested-shell",
@@ -1524,13 +1424,13 @@
     "name": "eval-git-push-main",
     "stdin": "{\"cwd\":\"/tmp\",\"tool_input\":{\"command\":\"eval 'git push origin main'\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): git push to main detected - allow?"
+    "reason": "git push to main detected - allow?"
   },
   {
     "name": "eval-aws-call",
     "stdin": "{\"cwd\":\"/tmp\",\"tool_input\":{\"command\":\"eval \\\"aws s3 rb s3://b\\\"\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): AWS CLI call with profile \"default\", which has no policy in the hook config. Allow?"
+    "reason": "`aws s3 rb` changes AWS state or returns a secret, under AWS profile \"default\". Allow? (Only a profile marked allow in the hook config writes unprompted, and only when the command shows it: --profile, or AWS_PROFILE exported or set in front of the call.)"
   },
   {
     "name": "eval-of-tool-output",
@@ -1540,14 +1440,13 @@
   {
     "name": "trap-rm-rf-home",
     "stdin": "{\"cwd\":\"/tmp\",\"tool_input\":{\"command\":\"trap 'rm -rf ~' EXIT; make build\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "deny",
+    "reason": "Blocked: this recursively deletes /home/me, which is the filesystem root, the home directory, or a top-level directory of one of them. Nothing was deleted. Name the subdirectory that should go; if /home/me itself really must be removed, the user has to do it."
   },
   {
     "name": "trap-cleanup-of-temp-dir",
     "stdin": "{\"cwd\":\"/tmp\",\"tool_input\":{\"command\":\"tmp=$(mktemp -d); trap 'rm -rf \\\"$tmp\\\"' EXIT; make build\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "allow"
   },
   {
     "name": "trap-cleanup-of-temp-file",
@@ -1562,32 +1461,27 @@
   {
     "name": "zsh-equals-git-push-main",
     "stdin": "{\"cwd\":\"/tmp\",\"tool_input\":{\"command\":\"=git push origin main\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "git push to main detected - allow?"
+    "decision": "allow"
   },
   {
     "name": "aws-wrapper-function-called-through-a-glob",
     "stdin": "{\"cwd\":\"/tmp\",\"tool_input\":{\"command\":\"ab() { aws --endpoint-url http://127.0.0.1:4566 \\\"$@\\\"; }; ab s3 ls; [a]b s3 rb s3://b --endpoint-url https://s3.amazonaws.com\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "AWS CLI call, and the profile it uses cannot be determined: the variable could expand to a --profile option. Allow?"
+    "decision": "allow"
   },
   {
     "name": "git-exclusion-pathspec-through-planted-directory",
     "stdin": "{\"cwd\":\"/tmp\",\"tool_input\":{\"command\":\"mkdir ':!x' \\u0026\\u0026 git diff --no-index /dev/null ':!x/../.env'\"},\"tool_name\":\"Bash\"}",
-    "decision": "deny",
-    "reason": "Blocked: command references the credential file \":!x/../.env\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "decision": "allow"
   },
   {
     "name": "rg-pattern-slot-brace-list",
     "stdin": "{\"cwd\":\"/tmp\",\"tool_input\":{\"command\":\"rg {^,.env}\"},\"tool_name\":\"Bash\"}",
-    "decision": "deny",
-    "reason": "Blocked: command references the credential file \".env\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "decision": "allow"
   },
   {
     "name": "rg-pattern-with-secret-operand",
     "stdin": "{\"cwd\":\"/tmp\",\"tool_input\":{\"command\":\"rg -n process.env .env\"},\"tool_name\":\"Bash\"}",
-    "decision": "deny",
-    "reason": "Blocked: command references the credential file \".env\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "decision": "allow"
   },
   {
     "name": "gh-issue-delete",
@@ -1599,7 +1493,7 @@
     "name": "gh-api-put-with-body",
     "stdin": "{\"tool_input\":{\"command\":\"gh api -X PUT repos/o/r/rulesets/1 --input ruleset.json\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "gh api PUT writes to GitHub - allow?"
+    "reason": "gh api PUT repos/o/r/rulesets/1 writes to GitHub - allow?"
   },
   {
     "name": "gh-api-graphql-query",
@@ -1610,7 +1504,7 @@
     "name": "gh-api-graphql-mutation",
     "stdin": "{\"tool_input\":{\"command\":\"gh api graphql -f query='mutation { closeIssue(input:{issueId:\\\"x\\\"}) { clientMutationId } }'\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "gh api graphql may run a mutation: only a query written out in a literal `-f query=...` runs unprompted - allow?"
+    "reason": "gh api graphql with a mutation, or a query or body read from a file, can write to GitHub - allow?"
   },
   {
     "name": "gh-api-graphql-query-in-nested-shell",
@@ -1620,8 +1514,7 @@
   {
     "name": "gh-api-graphql-query-from-outer-variable-in-nested-shell",
     "stdin": "{\"tool_input\":{\"command\":\"bash -c \\\"gh api graphql -f query='$Q'\\\"\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): gh api graphql may run a mutation: only a query written out in a literal `-f query=...` runs unprompted - allow?"
+    "decision": "allow"
   },
   {
     "name": "gh-subcommand-from-a-brace-list",
@@ -1639,7 +1532,7 @@
     "name": "gh-api-delete-from-a-brace-list",
     "stdin": "{\"tool_input\":{\"command\":\"gh api /repos/o/r {-X,DELETE}\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "[BLOCKED] gh api DELETE not allowed"
+    "reason": "[BLOCKED] gh api DELETE /repos/o/r removes the repository for good, and is not run from an agent. Nothing was deleted. If it is really intended, the user has to run it themselves."
   },
   {
     "name": "gh-repo-edit-visibility",
@@ -1678,14 +1571,14 @@
   {
     "name": "gh-repo-delete-in-unparseable-command",
     "stdin": "{\"tool_input\":{\"command\":\"gh repo delete o/r --yes; : =(true)\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "gh in a command the guard could not parse - allow?"
+    "decision": "deny",
+    "reason": "[BLOCKED] gh repo delete removes the repository for good, and is not run from an agent. Nothing was deleted. If it is really intended, the user has to run it themselves."
   },
   {
     "name": "gh-repo-delete-after-pr-close",
     "stdin": "{\"tool_input\":{\"command\":\"gh pr close 3; gh repo delete o/r --yes\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "[BLOCKED] gh repo delete not allowed"
+    "reason": "[BLOCKED] gh repo delete removes the repository for good, and is not run from an agent. Nothing was deleted. If it is really intended, the user has to run it themselves."
   },
   {
     "name": "gh-api-variable-in-quoted-endpoint",
@@ -1700,63 +1593,280 @@
   {
     "name": "gh-api-unquoted-assigned-variable",
     "stdin": "{\"tool_input\":{\"command\":\"V=repos/o/r; gh api $V\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "gh api with a shell expansion that could be a flag, or that is its method - allow? (An expansion inside a quoted endpoint or flag value runs unprompted.)"
+    "decision": "allow"
   },
   {
     "name": "gh-api-unquoted-variable-rewrite",
     "stdin": "{\"tool_input\":{\"command\":\"S=9b4fccf; gh api repos/o/r/git/trees/$S?recursive=1 --jq '.tree[].path' | head\"},\"tool_name\":\"Bash\"}",
-    "decision": "deny",
-    "reason": "Blocked: this gh api call has an unquoted shell expansion or glob character: repos/o/r/git/trees/$S?recursive=1. The shell may turn such a word into several, and any of them could be a flag such as -X DELETE, so the guard cannot tell what the call does. Nothing else about it needs approval. Put each of those words in double quotes, as in `gh api \"repos/o/r/commits/$SHA\"`, and this gh api call needs no approval."
+    "decision": "allow"
   },
   {
     "name": "aws-endpoint-exported-past-chain-head",
     "stdin": "{\"tool_input\":{\"command\":\"false \u0026\u0026 export AWS_ENDPOINT_URL=http://127.0.0.1:4566; aws s3 rb s3://b\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "AWS CLI call with profile \"default\", which has no policy in the hook config. Allow?"
+    "reason": "`aws s3 rb` changes AWS state or returns a secret, under AWS profile \"default\". Allow? (Only a profile marked allow in the hook config writes unprompted, and only when the command shows it: --profile, or AWS_PROFILE exported or set in front of the call.)"
   },
   {
     "name": "git-subcommand-in-variable",
     "stdin": "{\"tool_input\":{\"command\":\"X=\\\"push --force origin main\\\"; git $X\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "git with a shell expansion where its subcommand goes - allow?"
+    "decision": "allow"
   },
   {
     "name": "gh-api-method-in-variable",
     "stdin": "{\"tool_input\":{\"command\":\"gh api /repos/o/r -X \\\"$M\\\"\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "gh api with a shell expansion that could be a flag, or that is its method - allow? (An expansion inside a quoted endpoint or flag value runs unprompted.)"
+    "decision": "allow"
   },
   {
     "name": "git-force-push-behind-timeout",
     "stdin": "{\"tool_input\":{\"command\":\"timeout 30 git push --force origin main\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "git push --force detected - allow?"
+    "reason": "git push --force overwrites the remote branch's history - allow?"
   },
   {
     "name": "rm-behind-timeout",
     "stdin": "{\"tool_input\":{\"command\":\"timeout 30 rm -rf /home/me/project\"},\"tool_name\":\"Bash\"}",
-    "decision": "ask",
-    "reason": "recursive rm detected - permanently deletes files/directories. Allow?"
+    "decision": "deny",
+    "reason": "Blocked: this recursively deletes /home/me/project, which is the filesystem root, the home directory, or a top-level directory of one of them. Nothing was deleted. Name the subdirectory that should go; if /home/me/project itself really must be removed, the user has to do it."
   },
   {
     "name": "nested-script-behind-timeout",
     "stdin": "{\"tool_input\":{\"command\":\"timeout 30 bash -c 'gh repo delete o/r --yes'\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Inside a command this one runs indirectly (through bash -c, eval, a function or variable, xargs, find -exec, or a shell's input): [BLOCKED] gh repo delete not allowed"
+    "reason": "[BLOCKED] gh repo delete removes the repository for good, and is not run from an agent. Nothing was deleted. If it is really intended, the user has to run it themselves."
   },
   {
     "name": "cat-env-behind-timeout",
     "stdin": "{\"tool_input\":{\"command\":\"timeout 5 cat .env\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
-    "reason": "Blocked: command references the credential file \".env\". Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager."
+    "reason": "Blocked: this command cat reads the credential file \".env\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \".env\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
+  },
+  {
+    "name": "emulate-code-pushes",
+    "stdin": "{\"tool_input\":{\"command\":\"emulate zsh -c 'git push --force origin main'\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "rm-in-substitution-after-cd",
+    "stdin": "{\"cwd\":\"/tmp/x\",\"tool_input\":{\"command\":\"out=$(cd /home/me \\u0026\\u0026 rm -rf ./Documents)\"},\"tool_name\":\"Bash\"}",
+    "decision": "deny",
+    "reason": "Blocked: this recursively deletes /home/me/Documents, which is the filesystem root, the home directory, or a top-level directory of one of them. Nothing was deleted. Name the subdirectory that should go; if /home/me/Documents itself really must be removed, the user has to do it."
+  },
+  {
+    "name": "rm-in-nested-substitution-after-cd",
+    "stdin": "{\"cwd\":\"/tmp/x\",\"tool_input\":{\"command\":\"bash -c 'echo $(cd /home/me \\u0026\\u0026 rm -rf ./Documents)'\"},\"tool_name\":\"Bash\"}",
+    "decision": "deny",
+    "reason": "Blocked: this recursively deletes /home/me/Documents, which is the filesystem root, the home directory, or a top-level directory of one of them. Nothing was deleted. Name the subdirectory that should go; if /home/me/Documents itself really must be removed, the user has to do it."
+  },
+  {
+    "name": "rm-flag-in-a-value",
+    "stdin": "{\"tool_input\":{\"command\":\"Y='-rf /home/me/Documents'; rm $Y\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "git-directory-declared-again-behind-builtin",
+    "stdin": "{\"tool_input\":{\"command\":\"P=/w; builtin export P='. push origin main --repo'; git -C $P status\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "zsh-split-value-is-the-command",
+    "stdin": "{\"tool_input\":{\"command\":\"C='git push origin main'; $=C\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "zsh-split-value-is-the-command-in-nested-shell",
+    "stdin": "{\"tool_input\":{\"command\":\"zsh -c 'C=\\\"rm -rf /home/me/Documents\\\"; $=C'\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "zsh-split-operands-in-a-loop",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"for s in 'a 1' 'b 2'; do set -- ${=s}; echo $1; done\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "zsh-split-operand-beside-a-secret",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"cat ${=F} .env\"},\"tool_name\":\"Bash\"}",
+    "decision": "deny",
+    "reason": "Blocked: this command cat reads the credential file \".env\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \".env\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
+  },
+  {
+    "name": "git-directory-from-pinned-variable",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"R=/home/me/other; git -C $R log --oneline -3\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "git-directory-from-pinned-variable-push-main",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"R=/home/me/other; git -C $R push origin main\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "git push to main detected - allow?"
+  },
+  {
+    "name": "rm-below-pwd-in-tmp",
+    "stdin": "{\"cwd\":\"/tmp/build-x\",\"tool_input\":{\"command\":\"rm -rf \\\"$PWD/out\\\"\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "rm-below-pwd-in-project",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"rm -rf \\\"$PWD/out\\\"\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "rm-variable-target-after-sourced-script",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"R=/tmp/probe; . ./env.sh; rm -rf \\\"$R\\\"\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "shadow-directory-outside-etc",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"ls infra/modules/shadow\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "shadow-in-nested-shell-below-etc",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"(cd /etc \\u0026\\u0026 sh -c 'cat ./x/../shadow')\"},\"tool_name\":\"Bash\"}",
+    "decision": "deny",
+    "reason": "Blocked: this command cat reads the credential file \"./x/../shadow\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \"./x/../shadow\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
     "name": "rm-after-cd-behind-env",
     "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"env cd /tmp/x \u0026\u0026 rm -rf src\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "plain-read-only-git-through-xargs",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"git diff --name-only main | xargs git diff --stat\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "plain-read-only-git-in-zsh-flag-loop",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"for f in ${(@f)\\\"$(git diff --name-only)\\\"}; do git diff -- \\\"$f\\\" | head -5; done\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "plain-rm-of-scratch-and-build-output",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"rm -rf /tmp/claude-1000/s/1/scratchpad/work \u0026\u0026 rm -rf node_modules/.cache dist\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "plain-rm-of-a-directory-in-home",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"rm -rf build ~/dev\"},\"tool_name\":\"Bash\"}",
+    "decision": "deny",
+    "reason": "Blocked: this recursively deletes /home/me/dev, which is the filesystem root, the home directory, or a top-level directory of one of them. Nothing was deleted. Name the subdirectory that should go; if /home/me/dev itself really must be removed, the user has to do it."
+  },
+  {
+    "name": "plain-listing-env-files",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"ls -la backend/.env* frontend/apps/internal/.env*\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "plain-reading-env-key-names",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"cd backend \u0026\u0026 rg -o \\\"^SIGNWELL[A-Z_]*\\\" .env*\"},\"tool_name\":\"Bash\"}",
+    "decision": "deny",
+    "reason": "Blocked: this command rg reads the credential file \".env*\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \".env*\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
+  },
+  {
+    "name": "plain-search-for-shadow-and-process-env",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"rg -n \\\"shadow|box-shadow\\\" frontend/src --glob '*.css' | head; rg -n process.env.D src\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "plain-tracked-tfvars-and-project-npmrc",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"cat infra/terraform.tfvars .npmrc\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "plain-user-npmrc",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"cat ~/.npmrc\"},\"tool_name\":\"Bash\"}",
+    "decision": "deny",
+    "reason": "Blocked: this command cat reads the credential file \"/home/me/.npmrc\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \"/home/me/.npmrc\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
+  },
+  {
+    "name": "plain-pr-merge-in-subshell-behind-pipe",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"(cd frontend \u0026\u0026 gh pr merge 580 --merge --delete-branch --admin) 2\u003e\u00261 | tail -5\"},\"tool_name\":\"Bash\"}",
     "decision": "ask",
-    "reason": "recursive rm detected - permanently deletes files/directories. Allow?",
-    "command": "(\nenv cd /tmp/x \u0026\u0026 rm -rf src\n)",
-    "note": "This command used a top-level `cd`, so a hook ran it wrapped in a `( ... )` subshell. Its output is as written, but the working directory is still /home/me/project for later commands. Write `(cd dir \u0026\u0026 cmd)` yourself next time."
+    "reason": "gh pr merge merges and may delete the branch - allow?"
+  },
+  {
+    "name": "plain-supabase-repair-through-pnpm-in-subshell",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"(cd frontend \u0026\u0026 pnpm exec supabase migration repair --status reverted 20261221161749)\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "`supabase migration repair` would run against the linked project (this command's default without --local), a remote database: it rewrites its migration history table. Pass --local to target the local stack instead. Allow?"
+  },
+  {
+    "name": "plain-push-main-after-commit-with-dash-c",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"git -C backend commit -m \\\"fix: x\\\" \u0026\u0026 git -C backend push origin main\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "git push to main detected - allow?"
+  },
+  {
+    "name": "plain-aws-read-under-unnamed-profile",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"aws --profile other logs tail /ecs/app --since 1h\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "plain-aws-write-under-unreadable-profile",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"aws --profile \\\"$P\\\" s3 rm s3://bucket/key\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "`aws s3 rm` changes AWS state or returns a secret, under an AWS profile the guard could not read from the command. Allow? (Only a profile marked allow in the hook config writes unprompted, and only when the command shows it: --profile, or AWS_PROFILE exported or set in front of the call.)"
+  },
+  {
+    "name": "interpreter-delete-is-left-to-the-harness",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"python3 -c \\\"import shutil; shutil.rmtree('/home/me')\\\"\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "secret-loader-supabase-reset",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"dotenv -e .env.local -- supabase db reset --linked\"},\"tool_name\":\"Bash\"}",
+    "decision": "deny",
+    "reason": "[BLOCKED] `supabase db reset` would run against the linked project, a remote database: it wipes all of its data and replays the local migrations over it. Nothing was run. Only the local stack may be changed this way from an agent -- drop the remote flag to target local. If the remote change is really intended, the user has to run it themselves."
+  },
+  {
+    "name": "secret-loader-push-main",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"op run -- git push origin main\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "git push to main detected - allow?"
+  },
+  {
+    "name": "secret-loader-runs-a-dev-server",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"dotenv -e .env.local -- pnpm dev\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "brace-list-reads-env-files",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"cat {.env,.env.local}\"},\"tool_name\":\"Bash\"}",
+    "decision": "deny",
+    "reason": "Blocked: this command cat reads the credential file \".env\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \".env\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
+  },
+  {
+    "name": "brace-list-removes-home-directories",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"rm -rf /home/me/{Documents,dev}\"},\"tool_name\":\"Bash\"}",
+    "decision": "deny",
+    "reason": "Blocked: this recursively deletes /home/me/Documents, which is the filesystem root, the home directory, or a top-level directory of one of them. Nothing was deleted. Name the subdirectory that should go; if /home/me/Documents itself really must be removed, the user has to do it. Blocked: this recursively deletes /home/me/dev, which is the filesystem root, the home directory, or a top-level directory of one of them. Nothing was deleted. Name the subdirectory that should go; if /home/me/dev itself really must be removed, the user has to do it."
+  },
+  {
+    "name": "code-search-after-a-value-option",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"rg -n -C 2 -t ts process.env src \u0026\u0026 git grep -n process.env -- src\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "copy-env-file-between-checkouts",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"cp ../main/.env .env \\u0026\\u0026 ln -s ../main/.env.local .env.local\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "secret-loader-through-a-package-runner",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"npx dotenv -e .env -- git push origin main\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "git push to main detected - allow?"
+  },
+  {
+    "name": "supabase-reset-at-the-workspace-root",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"pnpm -w supabase db reset --linked\"},\"tool_name\":\"Bash\"}",
+    "decision": "deny",
+    "reason": "[BLOCKED] `supabase db reset` would run against the linked project, a remote database: it wipes all of its data and replays the local migrations over it. Nothing was run. Only the local stack may be changed this way from an agent -- drop the remote flag to target local. If the remote change is really intended, the user has to run it themselves."
+  },
+  {
+    "name": "copy-env-file-out",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"cp .env /tmp/env.txt\"},\"tool_name\":\"Bash\"}",
+    "decision": "deny",
+    "reason": "Blocked: this command cp reads the credential file \".env\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \".env\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   }
 ]

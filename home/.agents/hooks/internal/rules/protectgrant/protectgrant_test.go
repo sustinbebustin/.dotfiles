@@ -7,47 +7,34 @@ import (
 )
 
 func TestCheck(t *testing.T) {
-	const store = "/home/u/.local/state/agent-guard-grants"
 	cases := []struct {
-		name     string
-		req      *hook.Request
-		decision string
+		name            string
+		tool, path, cmd string
+		want            hook.Decision
 	}{
-		{"write a grant", hook.NewRequest("Write", store+"/abc", "", ""), "ask"},
-		{"edit a grant", hook.NewRequest("Edit", store+"/abc", "", ""), "ask"},
-		{"write elsewhere", hook.NewRequest("Write", "/home/u/notes.md", "", ""), "allow"},
-		// Reading the store shows only which sessions hold a grant.
-		{"read a grant", hook.NewRequest("Read", store+"/abc", "", ""), "allow"},
+		{name: "write into the store", tool: "Write", path: "/home/u/.local/state/agent-guard-grants/abc.json", want: hook.Ask},
+		{name: "edit in the store", tool: "Edit", path: "/home/u/.local/state/agent-guard-grants/abc.json", want: hook.Ask},
+		{name: "shell write into the store", tool: "Bash", cmd: `echo '{}' > ~/.local/state/agent-guard-grants/abc.json`, want: hook.Ask},
+		{name: "store named in a nested shell", tool: "Bash", cmd: `bash -c 'cp x ~/.local/state/agent-guard-grants/s.json'`, want: hook.Ask},
+		{name: "store named in an interpreter", tool: "Bash", cmd: `python3 -c "open('/home/u/.local/state/agent-guard-grants/s.json','w')"`, want: hook.Ask},
+		{name: "minting a grant", tool: "Bash", cmd: `~/.agents/hooks/agent-guard-bin grant < payload.json`, want: hook.Ask},
+		{name: "minting behind env", tool: "Bash", cmd: `env X=1 agent-guard-bin grant`, want: hook.Ask},
+		{name: "a mode word that cannot be read", tool: "Bash", cmd: `agent-guard-bin "$MODE"`, want: hook.Ask},
 
-		{"touch a grant", bash(`touch ` + store + `/abc`), "ask"},
-		{"redirect into the store", bash(`: > ~/.local/state/agent-guard-grants/abc`), "ask"},
-		{"store reached through a variable", bash(`d=~/.local/state/agent-guard-grants; touch "$d/abc"`), "ask"},
-		{"store named in a nested script", bash(`bash -c 'touch ~/.local/state/agent-guard-grants/abc'`), "ask"},
-		{"store named in a command the parser rejects", bash(`touch ` + store + `/abc; echo ${=x`), "ask"},
-
-		{"run the minter", bash(`~/.agents/hooks/agent-guard-bin grant`), "ask"},
-		{"pipe a payload to the minter", bash(`echo '{}' | ./agent-guard-bin grant`), "ask"},
-		{"minter behind a wrapper", bash(`env X=1 agent-guard-bin grant`), "ask"},
-		{"minter with an expanded mode", bash(`agent-guard-bin "$mode"`), "ask"},
-		{"minter in a command the parser rejects", bash(`agent-guard-bin grant; echo ${=x`), "ask"},
-
-		// The guard's other modes mint nothing.
-		{"list the rules", bash(`./agent-guard-bin list`), "allow"},
-		{"run one rule", bash(`./agent-guard-bin block-dangerous-git`), "allow"},
-		{"another command with a grant argument", bash(`echo grant`), "allow"},
-		{"unrelated command", bash(`ls ~/.local/state`), "allow"},
+		{name: "the guard's other modes", tool: "Bash", cmd: `agent-guard-bin list`, want: hook.Allow},
+		{name: "the guard run as the hook", tool: "Bash", cmd: `echo '{}' | ~/.agents/hooks/agent-guard-bin`, want: hook.Allow},
+		{name: "an unrelated write", tool: "Write", path: "/home/u/dev/app/grants.json", want: hook.Allow},
+		{name: "an unrelated command", tool: "Bash", cmd: `ls ~/.local/state`, want: hook.Allow},
+		// Reading the store grants nothing.
+		{name: "reading the store with a file tool", tool: "Read", path: "/home/u/.local/state/agent-guard-grants/abc.json", want: hook.Allow},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := Check(tc.req)
-			if got.Decision.String() != tc.decision {
-				t.Fatalf("decision = %q, want %q (reason: %s)", got.Decision, tc.decision, got.Reason)
-			}
-			if tc.decision == "ask" && got.Reason == "" {
-				t.Error("an ask carries no reason")
+			req := hook.NewRequest(tc.tool, tc.path, "", tc.cmd)
+			req.Cwd, req.Home = "/repo", "/home/u"
+			if got := Check(req); got.Decision != tc.want {
+				t.Errorf("= %s (%s), want %s", got.Decision, got.Reason, tc.want)
 			}
 		})
 	}
 }
-
-func bash(cmd string) *hook.Request { return hook.NewRequest("Bash", "", "", cmd) }

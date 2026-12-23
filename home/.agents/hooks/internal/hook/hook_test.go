@@ -1,30 +1,29 @@
 package hook
 
 import (
-	"slices"
 	"strings"
 	"testing"
-
-	"agent-hooks/internal/shellast"
 )
 
 // TestEncodeWireFormat pins the exact bytes Claude Code receives, down to the
-// omitted reason on an allow and the trailing newline json.Encoder adds.
+// trailing newline json.Encoder adds -- and that an allow is no bytes at all.
 func TestEncodeWireFormat(t *testing.T) {
 	cases := []struct {
 		name    string
 		verdict Verdict
 		want    string
 	}{
+		// An explicit allow would approve the call past the harness's own
+		// permission rules and classifier.
 		{
-			name:    "allow carries no reason",
+			name:    "allow says nothing",
 			verdict: Allowed(),
-			want:    `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}` + "\n",
+			want:    "",
 		},
 		{
-			name:    "allow drops a reason that was set anyway",
+			name:    "allow says nothing even with a reason set",
 			verdict: Verdict{Decision: Allow, Reason: "ignored"},
-			want:    `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}` + "\n",
+			want:    "",
 		},
 		{
 			name:    "ask carries its reason",
@@ -42,48 +41,16 @@ func TestEncodeWireFormat(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := Encode(tc.verdict, NewRequest("Bash", "", "", "ls"))
-			if err != nil {
-				t.Fatalf("Encode: %v", err)
-			}
-			if string(got) != tc.want {
-				t.Errorf("bytes mismatch\n got: %q\nwant: %q", got, tc.want)
+			for _, req := range []*Request{NewRequest("Bash", "", "", "ls"), nil} {
+				got, err := Encode(tc.verdict, req)
+				if err != nil {
+					t.Fatalf("Encode: %v", err)
+				}
+				if string(got) != tc.want {
+					t.Errorf("bytes mismatch\n got: %q\nwant: %q", got, tc.want)
+				}
 			}
 		})
-	}
-}
-
-// TestEncodeRewrite pins the rewrite on the wire: an allow carrying the whole
-// tool input with only the command replaced, since updatedInput replaces the
-// input object outright, and the note as context for the model.
-func TestEncodeRewrite(t *testing.T) {
-	stdin := `{"tool_name":"Bash","tool_input":{"command":"cd /a; ls","description":"List","timeout":5000}}`
-	req, err := Read(strings.NewReader(stdin))
-	if err != nil {
-		t.Fatalf("Read: %v", err)
-	}
-	got, err := Encode(Rewritten("(\ncd /a; ls\n)", "ran confined"), req)
-	if err != nil {
-		t.Fatalf("Encode: %v", err)
-	}
-	want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow",` +
-		`"updatedInput":{"command":"(\ncd /a; ls\n)","description":"List","timeout":5000},` +
-		`"additionalContext":"ran confined"}}` + "\n"
-	if string(got) != want {
-		t.Errorf("bytes mismatch\n got: %q\nwant: %q", got, want)
-	}
-
-	asked := Verdict{Decision: Ask, Reason: "push?", Command: "(\ncd /a; ls\n)", Note: "ran confined"}
-	got, err = Encode(asked, req)
-	if err != nil {
-		t.Fatalf("Encode: %v", err)
-	}
-	want = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask",` +
-		`"permissionDecisionReason":"push?",` +
-		`"updatedInput":{"command":"(\ncd /a; ls\n)","description":"List","timeout":5000},` +
-		`"additionalContext":"ran confined"}}` + "\n"
-	if string(got) != want {
-		t.Errorf("ask with a rewrite: bytes mismatch\n got: %q\nwant: %q", got, want)
 	}
 }
 
@@ -93,8 +60,6 @@ func TestMerge(t *testing.T) {
 		in       []Verdict
 		decision Decision
 		reason   string
-		command  string
-		note     string
 	}{
 		{
 			name:     "no applicable rule is an allow",
@@ -137,46 +102,16 @@ func TestMerge(t *testing.T) {
 			reason:   "one two",
 		},
 		{
+			name:     "a repeated reason is said once",
+			in:       []Verdict{Asked("one"), Asked("two"), Asked("one")},
+			decision: Ask,
+			reason:   "one two",
+		},
+		{
 			name:     "an empty reason at the winning level is skipped",
 			in:       []Verdict{{Decision: Deny}, Denied("real")},
 			decision: Deny,
 			reason:   "real",
-		},
-		{
-			name:     "a rewrite wins over allows",
-			in:       []Verdict{Allowed(), Rewritten("(ls)", "note")},
-			decision: Rewrite,
-			command:  "(ls)",
-			note:     "note",
-		},
-		// Approving the original would run it unrewritten, so the ask carries
-		// the rewrite and the user approves the command that will run.
-		{
-			name:     "an ask beats a rewrite but keeps its command",
-			in:       []Verdict{Rewritten("(ls)", "note"), Asked("a")},
-			decision: Ask,
-			reason:   "a",
-			command:  "(ls)",
-			note:     "note",
-		},
-		{
-			name:     "a deny drops the rewrite",
-			in:       []Verdict{Rewritten("(ls)", "note"), Denied("d")},
-			decision: Deny,
-			reason:   "d",
-		},
-		{
-			name:     "two identical rewrites agree",
-			in:       []Verdict{Rewritten("(ls)", "note"), Rewritten("(ls)", "note")},
-			decision: Rewrite,
-			command:  "(ls)",
-			note:     "note",
-		},
-		{
-			name:     "two different rewrites deny",
-			in:       []Verdict{Rewritten("(ls)", "a"), Rewritten("(pwd)", "b")},
-			decision: Deny,
-			reason:   conflictingRewrites,
 		},
 	}
 
@@ -189,20 +124,13 @@ func TestMerge(t *testing.T) {
 			if got.Reason != tc.reason {
 				t.Errorf("reason = %q, want %q", got.Reason, tc.reason)
 			}
-			if got.Command != tc.command {
-				t.Errorf("command = %q, want %q", got.Command, tc.command)
-			}
-			if got.Note != tc.note {
-				t.Errorf("note = %q, want %q", got.Note, tc.note)
-			}
 		})
 	}
 }
 
-// TestReadDecodesCwd covers the field the rm guard resolves relative paths
-// against. A payload without one, or with one of the wrong type, must still
-// decode: the rules that use Cwd fall back to prompting, and the rest are
-// unaffected.
+// TestReadDecodesCwd covers the field relative paths are resolved against. A
+// payload without one, or with one of the wrong type, must still decode: the
+// rules that use Cwd treat the place as unknown, and the rest are unaffected.
 func TestReadDecodesCwd(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -243,83 +171,11 @@ func TestReadDecodesCwd(t *testing.T) {
 	}
 }
 
-// TestEmbeddedCwd pins that a nested shell's script is placed in the payload's
-// cwd only while the parent cannot have moved before starting it.
-func TestEmbeddedCwd(t *testing.T) {
-	cases := []struct {
-		cmd  string
-		want string
-	}{
-		{`bash -c 'rm -rf build'`, "/repo"},
-		{`cd /repo && bash -c 'rm -rf build'`, "/repo"},
-		{`cd / && bash -c 'rm -rf home'`, ""},
-		{`cd "$D" && bash -c 'rm -rf build'`, ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.cmd, func(t *testing.T) {
-			req := NewRequest("Bash", "", "", tc.cmd)
-			req.Cwd = "/repo"
-			subs := req.Embedded()
-			if len(subs) != 1 {
-				t.Fatalf("Embedded() returned %d requests, want 1", len(subs))
-			}
-			if subs[0].Cwd != tc.want {
-				t.Errorf("Cwd = %q, want %q", subs[0].Cwd, tc.want)
-			}
-		})
-	}
-}
-
-// TestEmbeddedRebaseExec pins that a rebase's exec script is checked as a
-// nested script, and never in the session cwd: git runs it at the top of the
-// worktree, wherever that is.
-func TestEmbeddedRebaseExec(t *testing.T) {
-	req := NewRequest("Bash", "", "", `git rebase -x 'rm -rf build' main`)
-	req.Cwd = "/repo"
-	subs := req.Embedded()
-	if len(subs) != 1 {
-		t.Fatalf("Embedded() returned %d requests, want 1", len(subs))
-	}
-	if subs[0].Command != "rm -rf build" || subs[0].Cwd != "" {
-		t.Errorf("Embedded()[0] = %q in %q, want %q in %q", subs[0].Command, subs[0].Cwd, "rm -rf build", "")
-	}
-}
-
-// TestEmbeddedOrigin pins that a nested script is marked as one, and as lossy
-// when the parent interpolated into its text, including a script nested inside
-// a lossy one.
-func TestEmbeddedOrigin(t *testing.T) {
-	cases := []struct {
-		cmd  string
-		want []Origin
-	}{
-		{`bash -c 'rm -rf /tmp/x'`, []Origin{Nested}},
-		{`bash -c "rm -rf /tmp$X/home"`, []Origin{NestedLossy}},
-		{`bash -c "bash -c 'rm -rf /tmp/x' $X"`, []Origin{NestedLossy, NestedLossy}},
-		{`git rebase -x 'rm -rf build' main`, []Origin{Nested}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.cmd, func(t *testing.T) {
-			if got := NewRequest("Bash", "", "", tc.cmd).Origin; got != Direct {
-				t.Errorf("parent Origin = %d, want Direct", got)
-			}
-			subs := NewRequest("Bash", "", "", tc.cmd).Embedded()
-			got := make([]Origin, len(subs))
-			for i, sub := range subs {
-				got[i] = sub.Origin
-			}
-			if !slices.Equal(got, tc.want) {
-				t.Errorf("Origins = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestReadMalformedInput(t *testing.T) {
 	for _, in := range []string{"", "not json at all", "{", "[]"} {
 		if _, err := Read(strings.NewReader(in)); err == nil {
 			t.Errorf("Read(%q) succeeded; a payload that cannot be decoded must report an error "+
-				"so the caller can fall back to an allow", in)
+				"so the caller can stay silent", in)
 		}
 	}
 }
@@ -327,7 +183,7 @@ func TestReadMalformedInput(t *testing.T) {
 // TestReadKeepsUsableFieldsBesideBrokenOnes is the point of decoding tool_input
 // field by field. tool_input is filled in by the model, so a wrong-typed field
 // is reachable from the thing being guarded: if one of them failed the whole
-// payload, the Request would come back empty and every rule would allow.
+// payload, the Request would come back empty and no rule would fire.
 func TestReadKeepsUsableFieldsBesideBrokenOnes(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -359,6 +215,12 @@ func TestReadKeepsUsableFieldsBesideBrokenOnes(t *testing.T) {
 			stdin: `{"tool_name":"Bash","tool_input":"rm -rf /"}`,
 			tool:  "Bash",
 		},
+		{
+			name:    "a Droid tool name is translated",
+			stdin:   `{"tool_name":"Execute","tool_input":{"command":"ls"}}`,
+			tool:    "Bash",
+			command: "ls",
+		},
 	}
 
 	for _, tc := range cases {
@@ -380,19 +242,31 @@ func TestReadKeepsUsableFieldsBesideBrokenOnes(t *testing.T) {
 	}
 }
 
-func TestNewRequestParsesShellForBashOnly(t *testing.T) {
-	bash := NewRequest("Bash", "", "", "ls -la")
-	if _, ok := bash.Shell.File(); !ok {
-		t.Error("Bash command was not parsed")
+func TestScriptIsReadForBashOnly(t *testing.T) {
+	bash := NewRequest("Bash", "", "", "cd /repo && ls -la")
+	calls := bash.Calls()
+	if len(calls) != 2 || calls[1].Name() != "ls" || calls[1].Dir != "/repo" {
+		t.Errorf("Bash calls = %+v, want cd then ls in /repo", calls)
 	}
 
 	// A command field on another tool is not a shell command.
-	read := NewRequest("Read", "", "", "ls -la")
-	if _, ok := read.Shell.File(); ok {
-		t.Error("a non-Bash payload's command field was parsed as shell")
+	if calls := NewRequest("Read", "", "", "ls -la").Calls(); len(calls) != 0 {
+		t.Errorf("a non-Bash payload's command field was read as shell: %+v", calls)
 	}
-	if got := read.Shell.Status(); got != shellast.Absent {
-		t.Errorf("non-Bash shell status = %v, want Absent", got)
+}
+
+// TestScriptUsesRequestPlace pins that the payload's cwd and the request's
+// home reach the reader, which is what relative and `~` paths resolve against.
+func TestScriptUsesRequestPlace(t *testing.T) {
+	req := NewRequest("Bash", "", "", "cd ~/src && ls; (cd sub && pwd)")
+	req.Cwd, req.Home = "/repo", "/home/u"
+	var got []string
+	for _, c := range req.Calls() {
+		got = append(got, c.Name()+"@"+c.Dir)
+	}
+	want := "cd@/repo ls@/home/u/src cd@/home/u/src pwd@/home/u/src/sub"
+	if strings.Join(got, " ") != want {
+		t.Errorf("calls = %q, want %q", strings.Join(got, " "), want)
 	}
 }
 
@@ -404,17 +278,6 @@ func TestNewRequestFallsBackToPathField(t *testing.T) {
 	// file_path wins when both are present.
 	if got := NewRequest("Read", "/a", "/b", "").FilePath; got != "/a" {
 		t.Errorf("FilePath = %q, want %q", got, "/a")
-	}
-}
-
-func TestUnparseableCommandIsDistinctFromAbsent(t *testing.T) {
-	// credfiles depends on telling these apart: it fails closed on a command it
-	// could not parse, but allows one that was never there.
-	if got := NewRequest("Bash", "", "", `echo "unterminated`).Shell.Status(); got != shellast.Unparseable {
-		t.Errorf("status = %v, want Unparseable", got)
-	}
-	if got := NewRequest("Bash", "", "", "").Shell.Status(); got != shellast.Absent {
-		t.Errorf("status = %v, want Absent", got)
 	}
 }
 
@@ -516,16 +379,6 @@ func TestEncodeAntigravityWireFormat(t *testing.T) {
 			name:    "deny carries reason",
 			verdict: Denied("[BLOCKED] secret file"),
 			want:    `{"decision":"deny","reason":"[BLOCKED] secret file"}` + "\n",
-		},
-		{
-			name:    "rewrite sends allow with CommandLine overwrite",
-			verdict: Rewritten("(\ncd /a; ls\n)", "confined"),
-			want:    `{"decision":"allow","overwrite":{"CommandLine":"(\ncd /a; ls\n)"}}` + "\n",
-		},
-		{
-			name:    "ask with rewrite sends force_ask and CommandLine overwrite",
-			verdict: Verdict{Decision: Ask, Reason: "push?", Command: "(\ncd /a; git push\n)", Note: "confined"},
-			want:    `{"decision":"force_ask","reason":"push?","overwrite":{"CommandLine":"(\ncd /a; git push\n)"}}` + "\n",
 		},
 	}
 

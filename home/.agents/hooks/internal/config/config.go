@@ -1,8 +1,8 @@
 // Package config loads the machine-local settings the guards consult.
 //
 // The hooks live in a public dotfiles repository, so anything machine-specific
-// -- above all the directories where a recursive rm may run unprompted -- must
-// stay out of the tracked tree. It is read from ~/.agents/hooks/config.json,
+// -- the repositories a push to main is waived in, the AWS profiles that may
+// write -- must stay out of the tracked tree. It is read from ~/.agents/hooks/config.json,
 // which is gitignored and stowed like the binary beside it; config.json.example
 // records the shape. $AGENT_HOOKS_CONFIG overrides the location.
 //
@@ -50,10 +50,6 @@ var defaultRel = filepath.Join(".agents", "hooks", "config.json")
 // no-config state and is what every caller falls back to, so a rule must behave
 // correctly with every field empty.
 type Config struct {
-	// AllowedRmRoots are absolute, cleaned directories under which a recursive
-	// rm needs no approval. Membership is decided in dangerousrm; see
-	// underAllowedRoot there for what "under" means.
-	AllowedRmRoots []string
 	// RelaxedCredRoots are absolute, cleaned directories where credfiles skips
 	// its name-word heuristics (secret, credential, token, id_*): projects whose
 	// own domain vocabulary trips them, such as an AWS emulator with a Secrets
@@ -66,7 +62,8 @@ type Config struct {
 	// a call writes to.
 	RepoOps map[string]grant.Ops
 	// AWSProfiles maps an AWS CLI profile name to what block-aws-cli does with a
-	// call made under it. A profile missing from the map gets AWSAsk.
+	// call made under it. A profile missing from the map is treated as
+	// AWSReadOnly.
 	AWSProfiles map[string]AWSPolicy
 	// GrantPolicies maps a skill's slash-command name to the prompts typing it
 	// can waive for the session, once the user confirms; see package grant.
@@ -74,8 +71,8 @@ type Config struct {
 }
 
 // AWSPolicy is what block-aws-cli does with an aws call that would reach real
-// AWS under one profile. The zero value is AWSAsk, the rule's behaviour for any
-// profile the config does not name.
+// AWS under one profile. A profile the config does not name is handled as
+// AWSReadOnly; AWSAsk, the zero value, has to be asked for by name.
 type AWSPolicy int
 
 const (
@@ -115,9 +112,6 @@ func (p AWSPolicy) String() string {
 // JSON shape can be namespaced per rule -- room for a second rule's settings
 // without disturbing the first -- while Config stays flat and validated.
 type file struct {
-	DangerousRm struct {
-		AllowedRoots []string `json:"allowedRoots"`
-	} `json:"dangerousRm"`
 	DangerousGit struct {
 		Repos map[string][]string `json:"repos"`
 	} `json:"dangerousGit"`
@@ -184,10 +178,6 @@ func parse(raw []byte, home string) (Config, error) {
 		return Config{}, fmt.Errorf("decoding JSON: %w. Compare against config.json.example", err)
 	}
 
-	rmRoots, err := normalizeRoots(f.DangerousRm.AllowedRoots, "dangerousRm.allowedRoots", home)
-	if err != nil {
-		return Config{}, err
-	}
 	credRoots, err := normalizeRoots(f.CredentialFiles.RelaxedRoots, "credentialFiles.relaxedRoots", home)
 	if err != nil {
 		return Config{}, err
@@ -205,7 +195,6 @@ func parse(raw []byte, home string) (Config, error) {
 		return Config{}, err
 	}
 	return Config{
-		AllowedRmRoots:   rmRoots,
 		RelaxedCredRoots: credRoots,
 		RepoOps:          repoOps,
 		AWSProfiles:      awsProfiles,

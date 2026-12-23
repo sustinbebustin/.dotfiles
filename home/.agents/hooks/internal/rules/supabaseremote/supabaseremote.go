@@ -10,46 +10,41 @@
 // routine command. A few target the linked project when given nothing; those
 // count as remote unless --local is passed.
 //
-// The CLI is recognised however it is launched: bare, by path, behind sudo or
-// env, or through a package runner (`pnpm exec supabase`, `npx supabase`). The
-// whole shell tree is walked, so a call nested anywhere is still caught.
+// It is a tripwire for the CLI written out, however it is launched: bare, by
+// path, behind sudo or env, or through a package runner (`pnpm exec supabase`,
+// `npx supabase`); see package shell. A call whose subcommand the reader
+// cannot work out is left alone. A guarded subcommand whose target it cannot
+// work out (`--db-url "$URL"`) counts as remote: local is the exemption, and
+// it has to be shown.
 package supabaseremote
 
 import (
 	"fmt"
 	"net/url"
-	"regexp"
+	"strconv"
 	"strings"
 
-	"mvdan.cc/sh/v3/syntax"
-
 	"agent-hooks/internal/hook"
-	"agent-hooks/internal/shellast"
+	"agent-hooks/internal/shell"
 )
 
 // Name identifies this rule to the dispatcher.
 const Name = "block-supabase-remote"
 
-// supabaseText matches text that names supabase as a whole word.
-var supabaseText = regexp.MustCompile(`\bsupabase\b`)
-
-// Check returns the first guarded call's verdict.
+// Check returns the worst verdict over the command's supabase calls.
 func Check(req *hook.Request) hook.Verdict {
-	file, ok := req.Shell.File()
-	if !ok {
-		// The bash-mode parser rejects zsh syntax that still runs. What such
-		// a command points supabase at cannot be read, so text naming it asks.
-		if req.Shell.Status() == shellast.Unparseable && supabaseText.MatchString(req.Command) {
-			return hook.Asked("supabase in a command the guard could not parse, so its target cannot be " +
-				"checked - allow? (The parser reads bash; zsh-only syntax elsewhere in the command is the " +
-				"usual cause.)")
+	var verdicts []hook.Verdict
+	calls := req.Calls()
+	for i := range calls {
+		args, ok := supabaseArgs(&calls[i])
+		if !ok {
+			continue
 		}
-		return hook.Allowed()
+		if v, hit := checkArgs(args); hit {
+			verdicts = append(verdicts, v)
+		}
 	}
-	if v, hit := shellast.FirstCall(file, checkCall); hit {
-		return v
-	}
-	return hook.Allowed()
+	return hook.Merge(verdicts)
 }
 
 // defaultTarget is where a command points when no target flag is given.
@@ -87,9 +82,9 @@ var guarded = map[string]guard{
 	"storage rm":       {hook.Ask, remoteByDefault, "deletes storage objects from it"},
 }
 
-func checkCall(c *syntax.CallExpr) (hook.Verdict, bool) {
-	args, ok := supabaseArgs(c)
-	if !ok || hasHelp(args) {
+// checkArgs judges the words following the supabase command word.
+func checkArgs(args []string) (hook.Verdict, bool) {
+	if hasHelp(args) {
 		return hook.Verdict{}, false
 	}
 	path := commandPath(args)
@@ -105,7 +100,7 @@ func checkCall(c *syntax.CallExpr) (hook.Verdict, bool) {
 	if g.decision == hook.Deny {
 		return hook.Denied(fmt.Sprintf(
 			"[BLOCKED] `supabase %s` would run against %s, a remote database: it %s. "+
-				"Nothing was run. Only the local stack may be changed this way from Claude Code -- "+
+				"Nothing was run. Only the local stack may be changed this way from an agent -- "+
 				"drop the remote flag to target local. If the remote change is really intended, "+
 				"the user has to run it themselves.",
 			path, target, g.effect,
@@ -121,31 +116,77 @@ func checkCall(c *syntax.CallExpr) (hook.Verdict, bool) {
 // `npx supabase@x` runs the same CLI as `supabase` does.
 var runners = map[string]bool{
 	"npx": true, "pnpx": true, "pnx": true, "pn": true, "bunx": true, "pnpm": true, "yarn": true, "bun": true, "npm": true,
+	"corepack": true,
+}
+
+// unreadable stands in for a word the reader could not work out. It matches
+// no subcommand or flag, and as a --db-url it has no host, which reads as
+// remote.
+const unreadable = "\x00"
+
+// runnerValueFlags are the runners' own options that take the next word as
+// their value, which may itself be the word `supabase`: a directory, a
+// workspace filter, or the package to install.
+var runnerValueFlags = map[string]bool{
+	"-C": true, "--dir": true, "--cwd": true, "--prefix": true, "--filter": true, "-F": true,
+	"--workspace": true, "-p": true, "--package": true,
+}
+
+// isRunnerValueFlag reports a word of runner whose value is the next word.
+// `-w` names a workspace for npm and is a switch for pnpm; `yarn workspace`
+// takes the workspace's name.
+func isRunnerValueFlag(runner, word string) bool {
+	switch word {
+	case "-w":
+		return runner == "npm" || runner == "npx"
+	case "workspace":
+		return runner == "yarn"
+	}
+	return runnerValueFlags[word]
 }
 
 // supabaseArgs returns the words following the supabase command word, and
 // false when c does not run the Supabase CLI. Through a runner, everything up
-// to the first `supabase` or `supabase@<version>` token is the runner's own.
-func supabaseArgs(c *syntax.CallExpr) ([]string, bool) {
-	name, operands := shellast.Invocation(c.Args, shellast.WordLit)
-	args := make([]string, len(operands))
-	for i, a := range operands {
-		args[i] = shellast.WordLit(a)
-	}
-
-	cmd := shellast.CommandName(name)
-	if cmd == "supabase" {
-		return args, true
-	}
-	if !runners[cmd] {
+// to the first `supabase`, `supabase@<version>` or path to the binary is the
+// runner's own.
+func supabaseArgs(c *shell.Call) ([]string, bool) {
+	name := c.Name()
+	if name != "supabase" && !runners[name] {
 		return nil, false
 	}
-	for i, a := range args {
-		if a == "supabase" || strings.HasPrefix(a, "supabase@") {
+	args := make([]string, len(c.Args)-1)
+	for i, a := range c.Args[1:] {
+		args[i] = readable(a)
+	}
+	if name == "supabase" {
+		return args, true
+	}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case isRunnerValueFlag(name, a):
+			i++
+		case strings.HasPrefix(a, "-") || strings.HasPrefix(a, "@"):
+			// An option with its value attached, or a scoped package's name.
+		case a == "supabase" || strings.HasPrefix(a, "supabase@") || strings.HasSuffix(a, "/supabase"):
 			return args[i+1:], true
 		}
 	}
 	return nil, false
+}
+
+// readable returns a word as the rule reads it. One the reader could not work
+// out still shows the flag it starts with (`--db-url="$URL"`), so that much is
+// kept and its value alone is unreadable.
+func readable(a shell.Arg) string {
+	if a.Literal {
+		return a.Text
+	}
+	text := strings.TrimLeft(a.Text, `"'`)
+	if flag, _, attached := strings.Cut(text, "="); attached && strings.HasPrefix(flag, "--") && !strings.ContainsAny(flag, "$`") {
+		return flag + "=" + unreadable
+	}
+	return unreadable
 }
 
 // valueFlags take the following token as their value when not written with
@@ -156,8 +197,12 @@ var valueFlags = map[string]bool{
 	"--workdir": true, "--profile": true, "--network-id": true, "--dns-resolver": true,
 	"--output": true, "-o": true, "--output-format": true, "--log-level": true, "--agent": true,
 	// Target selection, which may sit between the subcommand words.
-	"--project-ref": true, "--db-url": true, "--password": true, "-p": true,
+	"--project-ref": true, "--db-url": true, "--password": true, "-p": true, "--schema": true, "-s": true,
 }
+
+// aliases are other spellings of a command group. Only `migrations` is
+// documented; the rest cost nothing to read the same way.
+var aliases = map[string]string{"migrations": "migration", "project": "projects", "branch": "branches"}
 
 // commandPath joins the first two positional words: "db reset", "projects
 // delete". Every guarded command is exactly two deep.
@@ -172,7 +217,19 @@ func commandPath(args []string) string {
 			i++
 		}
 	}
+	if len(words) > 0 && aliases[words[0]] != "" {
+		words[0] = aliases[words[0]]
+	}
 	return strings.Join(words, " ")
+}
+
+// isTrue reads a boolean flag's attached value as the CLI does. A value the
+// CLI would refuse reads as def.
+func isTrue(val string, def bool) bool {
+	if on, err := strconv.ParseBool(val); err == nil {
+		return on
+	}
+	return def
 }
 
 // remoteTarget describes the remote database args point at, and reports false
@@ -188,17 +245,20 @@ func remoteTarget(args []string, def defaultTarget) (string, bool) {
 		}
 		switch name {
 		case "--linked":
-			if !attached || val == "true" {
+			// Unreadable, it may be on: local is what has to be shown.
+			if !attached || isTrue(val, true) {
 				return "the linked project", true
 			}
 		case "--project-ref":
-			return "project " + val, true
+			return "project " + strings.ReplaceAll(val, unreadable, "(unreadable)"), true
 		case "--db-url":
-			if host, remote := dbURLHost(val); remote {
+			host, remote := dbURLHost(val)
+			if remote {
 				return host, true
 			}
+			local = true
 		case "--local":
-			local = !attached || val == "true"
+			local = !attached || isTrue(val, false)
 		}
 	}
 
@@ -216,7 +276,7 @@ func remoteTarget(args []string, def defaultTarget) (string, bool) {
 
 // dbURLHost returns a --db-url's host for the reason, never the whole URL,
 // which carries the password. A URL that cannot be read -- most often a
-// variable the hook cannot expand -- counts as remote: the guard fails safe.
+// variable the hook cannot expand -- counts as remote.
 func dbURLHost(raw string) (string, bool) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" {
@@ -229,10 +289,15 @@ func dbURLHost(raw string) (string, bool) {
 	return "the database at " + u.Hostname(), true
 }
 
+// hasHelp reports a call that only prints usage. A flag's value is stepped
+// over, so `--password -h` is a password.
 func hasHelp(args []string) bool {
-	for _, a := range args {
-		if a == "--help" || a == "-h" {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--help" || a == "-h":
 			return true
+		case valueFlags[a]:
+			i++
 		}
 	}
 	return false

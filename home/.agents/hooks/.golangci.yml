@@ -69,11 +69,11 @@ linters:
           - gosec
         text: G204
 
-      # The repository waiver reads a directory's remotes with git itself, so
-      # insteadOf and pushurl resolve as they will for the push. The program is
-      # fixed; the directory and remote name are arguments, never a shell.
-      # Its test builds a throwaway repository with git the same way.
-      - path: internal/rules/dangerousgit/repos(_test)?\.go
+      # The push rule reads a directory's checked-out branch, and the repository
+      # waiver its remotes, with git itself, so insteadOf and pushurl resolve
+      # as they will for the push. The program is fixed; the directory and
+      # remote name are arguments, never a shell.
+      - path: internal/rules/dangerousgit/(push|waiver)\.go
         linters:
           - gosec
         text: G204

@@ -141,43 +141,82 @@ registered as a single PreToolUse hook in `.claude/settings.base.json`,
 `.factory/settings.base.json`, and `.gemini/config/hooks.json`. Droid sends the
 same payload under its own tool names (`Execute` -> `Bash`, `Create` -> `Write`),
 and Antigravity sends camelCase `toolCall` payloads (`run_command`, `read_file`,
-`write_file`, `edit_file`) and expects `decision` (`allow`/`force_ask`/`deny`) +
-`overwrite`; `internal/hook` translates both on decode/encode so the rules see
+`write_file`, `edit_file`) and expects `decision` (`allow`/`force_ask`/`deny`);
+`internal/hook` translates both on decode/encode so the rules see
 one vocabulary. Droid's `ApplyPatch` carries patch text with no `file_path`, so it is
 left out of the matcher: edits made through it bypass the guard and the quality
 hook. Each guard is a pure function in `internal/rules/<name>/`; the
 registry in `internal/rules/rules.go` decides which tools each one inspects and
-reduces their verdicts worst-wins (any deny blocks, else any ask prompts, else
-allow). A rule that panics is contained and counted as a deny, so one broken
-guard cannot silence the rest.
+reduces their verdicts worst-wins (any deny blocks, else any ask prompts). A
+rule that panics is contained and counted as a deny, so one broken guard cannot
+silence the rest.
+
+The guards are tripwires, not provers. Each one asks or denies when it
+recognises its operation written out in the tool call, and otherwise has
+nothing to say; none of them approves anything. When no guard fires the binary
+prints nothing, and the harness decides as it would with no hook: its
+permission rules, and in Claude Code's auto mode the classifier, which reads
+the call in context and through interpreters and script files a shell reader
+cannot follow. This matters on the wire: a hook that answers `allow` approves
+the call past both of those, so "nothing to say" must be no output. (Antigravity
+is still answered `allow`; what its silence means is not documented.) Two
+consequences shape every rule:
+
+- A guard never asks because it could not read a command. A word held in a
+  variable the command does not set, `python -c`, a script file, text piped to
+  `sh`: those are the harness's to judge.
+- Finding the operation is best-effort, but an exemption has to be proven. A
+  repository waiver, an AWS `allow` profile and a local Supabase target apply
+  only when the command shows them; in doubt the plain operation still asks.
+
+`internal/shell` is the one reader the Bash rules share. It turns a command
+into its calls -- program and arguments, with wrappers (`env`, `sudo`,
+`timeout`, `xargs`, `dotenv ... --`) removed -- each with the directory it runs
+in and the variables the command set before it. It follows what an agent writes
+without thinking: `NAME=value`, `cd dir &&`, `~`, `$HOME`, `${DIR:?}`, a brace
+list (`{a,b}`), and the literal script given to `bash -c`, `eval`, `trap`,
+`git rebase -x`, `find -exec` or a quoted here-document fed to a shell. Where
+it cannot be sure a step ran -- the right side of `&&`, a branch, a loop body,
+a background job, a function that changes directory -- it keeps its best
+reading for finding operations and marks the call (`Call.VarsUnknown`, an empty
+`Dir`) so no exemption is built on it. A variable counts as the command's
+environment only when it is exported or set in front of the call. Commands are
+parsed as bash, then as zsh (Claude Code runs them in zsh), and text neither
+parser accepts is split into words by hand, in which case no config waiver
+applies.
 
 `internal/rules/testdata/decisions.json` records the decision the full rule set
 reaches on a corpus of payloads -- the cross-rule behaviour unit tests cannot
-see. Regenerate with `make golden` and review the diff: a change there is a
-change to what the guards allow.
+see; `allow` there is the guard staying silent. Regenerate with `make golden`
+and review the diff: a change there is a change to what the guards stop.
 
 Machine-specific settings live in `~/.agents/hooks/config.json`, read by
 `internal/config`. This repository is public, so that file is gitignored and
 `config.json.example` records the shape; unlike the source tree it *is* stowed,
-since the binary reads it from `~/.agents/hooks/`. Today it holds
-`dangerousRm.allowedRoots`, absolute (or `~/`-prefixed) directories under which
-a recursive `rm` runs without prompting -- strictly under, so the root itself
-still asks. Roots must be at least two directories deep, and one bad entry
-rejects the whole file: a half-applied allowlist would be worse than none.
+since the binary reads it from `~/.agents/hooks/`. One bad entry rejects the
+whole file: a half-applied exemption would be worse than none.
 `awsCli.profiles` maps an AWS CLI profile to `allow`, `readOnly`, `ask` or
-`deny`; a profile it does not name, or one `block-aws-cli` cannot determine,
-asks. `dangerousGit.repos` maps a GitHub repository (`owner/name`) to the grant
-operations (`pushMain`, `prMerge`, `releaseCreate`, `workflowRun`) that run
-unprompted against it, with only their plain form waived as for a grant. The
-repository is read from the call (`gh -R`) or from the remotes of the repository
-the call runs in, via `git remote get-url` so `insteadOf` and `pushurl` apply;
-a push to a URL or path, a gh call with a pull request URL, a call behind a
-wrapper, and any command with another call off a short allowlist (`cd`, git
-`add`/`commit`/`status`, read-only gh) or with output to a file get no waiver,
-since the remotes are read before the command runs.
+`deny`. `deny` and `ask` apply whenever the command names the profile. `allow`
+applies only when the command shows it beyond doubt: `--profile`, or
+`AWS_PROFILE` exported or set in front of the call. Any other call -- an
+unlisted profile, or one `block-aws-cli` cannot read -- is handled as
+`readOnly`: reads run and writes ask.
+`credentialFiles.relaxedRoots` lists projects whose own vocabulary (a
+`credentials` module, a secrets service) trips the name heuristics; env files
+and keys stay denied there. `dangerousGit.repos` maps a GitHub repository
+(`owner/name`) to the grant operations (`pushMain`, `prMerge`, `releaseCreate`,
+`workflowRun`) that run unprompted against it, with only their plain form
+waived as for a grant. The repository is read from the call (`gh -R`) or from
+the remotes of the directory the call runs in, via `git remote get-url` so
+`insteadOf` and `pushurl` apply. There is no waiver for a push to a URL or
+path (`--repo` included), a gh call with a pull request URL, a call whose
+directory the reader could not follow, a git call with `-c` or `--git-dir`, a
+command that also changes where calls go (`git config`, `git remote add` or
+`set-url`, `gh repo set-default`; listing remotes is fine), or one with
+`GIT_DIR`, `GIT_CONFIG_*`, `GH_REPO` and the like set.
 A broken file is reported on stderr and the guards run with no exemptions
 rather than blocking the session -- which also drops any `deny`, so those calls
-fall back to asking.
+fall back to the default.
 `$AGENT_HOOKS_CONFIG` overrides the location.
 
 A session grant (`internal/grant`) waives some of `block-dangerous-git`'s
@@ -202,8 +241,7 @@ after the session in `~/.local/state/agent-guard-grants/`, good for an hour. It
 is not single-use, since one invocation can merge several targets or dispatch
 several workflows, and it names operations, not targets: within the hour the
 session can run them against any repo. Only the plain form is waived -- a
-forced push, a deleting refspec, or a command in a nested script that lost its
-expansions still asks. The agent runs as the user and could write that file
+forced push or a deleting refspec still asks. The agent runs as the user and could write that file
 itself, so `protect-grants` asks before any tool call that names the directory
 or runs the grant mode. Droid has no registration and always asks.
 
@@ -233,13 +271,16 @@ the `gofumpt`/`gci` formatters `make fmt` applies.
 
 | Rule | Applies to | Purpose |
 |------|-----------|---------|
-| `block-credential-files` | Read, Edit, Write, Bash, Grep | Deny access to credential files |
-| `block-aws-cli` | Bash | Ask before an `aws` call that could reach real AWS, unless the config's per-profile policy allows it (all calls, or reads only) or denies it |
+| `block-credential-files` | Read, Edit, Write, Bash, Grep | Deny reading, copying, sourcing or overwriting a secret file: env files, private keys, cloud credentials, the user's registry tokens, Terraform state. Naming one (`ls .env*`, `rm`, `git status`), searching for the word, and copying one onto another secret name (`cp ../main/.env .env`) are left alone, as is anything under `/tmp` |
+| `block-aws-cli` | Bash | Ask before an `aws` call that writes or returns a secret, unless the command shows a profile the config marks `allow`; deny under a `deny` profile. Reads and local endpoints run |
 | `block-supabase-remote` | Bash | Deny Supabase CLI commands that wipe a remote database or delete a project; ask before other remote writes |
-| `block-dangerous-git` | Bash | Ask before git pushes that could reach main, push a version-named ref (which may be a tag), or rewrite remote history, git calls whose config or environment names a command, an interactive rebase, and outward-facing gh operations (`pr merge`, `pr close`, writing `gh api`); deny `gh repo delete` and `gh api` DELETE. Local discards (`reset --hard`, `clean`, `branch -D`, `tag -d`) run unprompted. A session grant waives `pr merge`, `workflow run`, `release create` or a push naming main |
+| `block-dangerous-git` | Bash | Ask before a push to main or master (named, or checked out when the push names no branch), a forced, deleting or tag push, and outward-facing gh operations (`pr merge`, `release create`, `workflow run`, a writing `gh api` other than comments and reviews); deny `gh repo delete`. Local history (`rebase`, `reset --hard`, `branch -D`) is not guarded. A session grant or a listed repository waives `pr merge`, `workflow run`, `release create` or a push to main |
 | `protect-grants` | Edit, Write, Bash | Ask before a call that names the session grant store or runs `agent-guard-bin grant` |
-| `block-dangerous-rm` | Bash | Ask before a recursive `rm` |
-| `enforce-root` | Bash | Deny a top-level `cd`, which silently desyncs later commands |
+| `block-dangerous-rm` | Bash | Deny a recursive delete of `/`, the home directory, or a directory directly under either; ask before one that takes a repository's `.git`. Every other `rm` is the harness's to judge |
+
+Nothing confines a top-level `cd`: Claude Code is told to return to the project
+directory after each command through `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`
+in `settings.base.json`.
 
 `statusline.sh` is separate, registered as the `statusLine` command.
 

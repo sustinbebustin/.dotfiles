@@ -1,9 +1,4 @@
 {
-  "dangerousRm": {
-    "allowedRoots": [
-      "~/dev/example-project"
-    ]
-  },
   "dangerousGit": {
     "repos": {
       "octo/example-project": [

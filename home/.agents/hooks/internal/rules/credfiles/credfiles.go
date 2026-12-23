@@ -1,198 +1,72 @@
-// Package credfiles guards credential files. Read/Edit/Write/Grep are checked
-// by their path argument; for Bash, every command argument and every
-// redirection target is classified, so `cat .env`, `cp ~/.aws/credentials
-// /tmp`, `source .env`, and `tr a b < .env` are all caught.
+// Package credfiles keeps secret files out of the session: env files, private
+// keys, cloud and registry credentials. A file tool aimed at one is denied, and
+// so is a shell command that plainly reads, copies, sources or overwrites one.
 //
-// What that does not reach: a path that only ever appears as a variable
-// assignment value or in a loop or case word list is not inspected, because
-// the walk visits call arguments and redirects rather than every Word.
+// For Bash it is a tripwire over the calls package shell reads. A call is
+// judged by its literal arguments, taken as paths: `cat .env`, `rg KEY
+// backend/.env*`, `git show HEAD:.env`, `source .envrc`, `< .env`. Four things
+// are left alone on purpose:
 //
-// Paths that are acted on fall into two tiers. Credential material -- env files, private keys,
-// ~/.aws/credentials, .netrc, anything under ~/.ssh or ~/.gnupg -- is denied
-// outright. Config files that merely tend to carry a token (.npmrc, ~/.kube,
-// Terraform state) are sent to the human as an ask, because they are also
-// edited routinely and a hard block would be wrong more often than right.
+//   - Commands that only name a file (ls, stat, test, rm, find, git status):
+//     listing `.env*` reads none of them.
+//   - Words that are code or a pattern and not a path: the script of sed, awk,
+//     jq or an interpreter's -e/-c, and the pattern of grep or rg, wherever
+//     the command's own options put it (see flagSpecs). `shadow` in a CSS
+//     query and `process.env` in a search are not files.
+//   - A copy, move or link that lands on a name that is itself a secret
+//     (`cp ../main/.env .env`): the content reaches no one, and the new file
+//     is guarded like the old.
+//   - Anything the reader cannot work out (see package shell). The harness's
+//     own checks see those.
 //
-// Example variants (.env.example, .sample, .template) and public key material
-// (*.pub, known_hosts, authorized_keys, certificates) stay allowed so the
-// documented shape of a config remains readable. The example markers do not
-// carry inside a credential directory; see classify. So do the system apt
-// keyrings, mws's generated port lease, and quoted regex words that only look
-// like a path, including a wholly quoted `^`-anchored one (see
-// isAnchoredRegex). A Bash word holding whitespace is also classified field by
-// field (see wordTier), so a sentence for echo is not one file name.
-//
-// In a test fixture directory (fixtures, __fixtures__, testdata) the name-word
-// heuristics are relaxed as in a configured relaxed root; see inFixtureDir.
-// The accepted cost: a real secret saved there under a vocabulary name
-// (fixtures/credentials.json) is not caught by its name.
-//
-// For Bash, an operand that names a file only to keep it out of a search -- an
-// rg exclusion glob, a negated find name test -- is skipped, and so is a sed
-// script made only of s commands; see unreadOperands. Any other
-// sed script is classified piece by piece, since it can open a file it names
-// (`1r .env`, `s/x/cat .env/e`). The cost is accepted: a sed address that
-// mentions an env-like word (`sed -n '/process.env.X/p'`) is denied too.
-//
-// Skipped on the same footing are words a command takes as a program or as
-// text, never as a file to open: rg's pattern, the query expression of jq, gh
-// and aws, esbuild's --define, a git commit message, a git pathspec that
-// excludes, and the operands of the git subcommands that print names only
-// (unread.go). None applies when
-// the command may have redefined the name it is keyed on. The accepted cost is
-// the one a sed s command already carried: such a word can print a file name
-// for a later command to open (`jq -rn '".env"' | xargs cat`). Where the word
-// is the secret's own name (`git ls-files .env`), it is skipped only while the
-// output goes to the terminal.
-//
-// A word holding a variable is relaxed, in a fixture directory or relaxed
-// root, only when the command pins that variable to one literal value (see
-// shellast.Census.WordText); what is classified stays the word's literal text.
+// What counts as a secret is decided by isSecret from the path alone, and by
+// isHomeToken for the per-user token files, which are ordinary config when the
+// same name sits in a project.
 package credfiles
 
 import (
 	"fmt"
-	"os"
 	"path"
-	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
-	"mvdan.cc/sh/v3/syntax"
-
 	"agent-hooks/internal/hook"
-	"agent-hooks/internal/shellast"
+	"agent-hooks/internal/shell"
 )
 
 // Name identifies this rule to the dispatcher.
 const Name = "block-credential-files"
 
-// tier is how sensitive a path is: nothing to act on, worth a human's
-// approval, or never allowed.
-type tier int
-
-const (
-	tierNone tier = iota
-	tierSensitive
-	tierSecret
-)
-
 // Check inspects whichever surface the tool exposes: a path for the file tools,
-// the whole command for Bash.
+// the calls of the command for Bash.
 func Check(req *hook.Request) hook.Verdict {
-	relaxed := relaxedIn(req)
 	switch req.ToolName {
-	case "Read", "Edit", "Write", "Grep":
-		return checkPath(req.ToolName, req.FilePath, relaxed(req.FilePath))
-	case "Bash":
-		return checkBash(req, relaxed)
-	}
-	return hook.Allowed()
-}
-
-// relaxedIn returns whether a path named in req lies in a test fixture
-// directory (see inFixtureDir) or under one of the configured relaxed roots,
-// where the name-word heuristics are skipped (see classifyIn).
-//
-// Only a plain path is relaxed. Its cleaned text is what the shell hands the
-// command only when nothing in it expands or separates: a brace list climbs
-// out (`testdata/{x,..}/secrets.json` reaches ./secrets.json while path.Clean
-// keeps `{x,..}` as one component), a glob can match a symlink, and a word
-// that is code for eval or ssh (`cd${IFS}/testdata/;cat${IFS}secrets.json`)
-// names other files than its own parents suggest.
-func relaxedIn(req *hook.Request) func(string) bool {
-	underRoot := underRelaxedRoot(req)
-	return func(p string) bool {
-		return plainPath(p) && (inFixtureDir(p) || underRoot(p))
-	}
-}
-
-// plainPath reports whether p holds none of the characters the shell
-// expands, separates commands with, or splits words on.
-func plainPath(p string) bool {
-	return !strings.ContainsAny(p, "{}*?[]$`;&|<>()!\\") && strings.IndexFunc(p, unicode.IsSpace) < 0
-}
-
-// fixtureDirs are the directories test fixtures conventionally live in. A
-// fixture is fake by construction, and its name says what it stands in for
-// (app-token.json, client-credentials.json), so the name words prove nothing
-// there.
-var fixtureDirs = map[string]bool{"fixtures": true, "__fixtures__": true, "testdata": true}
-
-// inFixtureDir reports whether p, once cleaned, has a fixtureDirs directory
-// among its parents. Cleaning first keeps `fixtures/../secrets.json` out.
-func inFixtureDir(p string) bool {
-	return touchesAnyDir(path.Dir(path.Clean(strings.TrimSpace(p))), fixtureDirs)
-}
-
-// underRelaxedRoot returns whether a path named in req lies under one of the
-// configured relaxed roots. A relative path must lie under one from every
-// directory the tool may run in (see workDirs); one that cannot be placed is
-// never relaxed.
-func underRelaxedRoot(req *hook.Request) func(string) bool {
-	roots := req.Config.RelaxedCredRoots
-	if len(roots) == 0 {
-		return func(string) bool { return false }
-	}
-	home, _ := os.UserHomeDir()
-	dirs := workDirs(req)
-	return func(p string) bool {
-		targets, ok := resolve(strings.TrimSpace(p), dirs, home)
-		if !ok {
-			return false
+	case "Read", "Edit", "Write":
+		if secret(req, req.FilePath, req.Cwd, true) {
+			return deniedTool(req.ToolName, req.FilePath)
 		}
-		for _, abs := range targets {
-			if !underARoot(abs, roots) {
-				return false
+	case "Grep":
+		// Given no path, Grep searches the directory it runs in.
+		target := req.FilePath
+		if strings.TrimSpace(target) == "" {
+			target = "."
+		}
+		if secret(req, target, req.Cwd, true) {
+			return deniedTool(req.ToolName, target)
+		}
+		if req.Glob != "" && isSecret(req.Glob, false) {
+			return deniedTool(req.ToolName, req.Glob)
+		}
+	case "Bash":
+		calls := req.Calls()
+		for i := range calls {
+			if v, hit := checkCall(req, &calls[i]); hit {
+				return v
 			}
 		}
-		return true
 	}
-}
-
-func underARoot(abs string, roots []string) bool {
-	for _, root := range roots {
-		if abs == root || strings.HasPrefix(abs, root+"/") {
-			return true
-		}
-	}
-	return false
-}
-
-// workDirs returns the directories a relative path in req may be relative to:
-// the cwd, and for Bash every directory a cd in the command may move to. nil
-// means unknown.
-func workDirs(req *hook.Request) []string {
-	if file, ok := req.Shell.File(); ok {
-		dirs, _ := shellast.WorkDirs(file, req.Cwd)
-		return dirs
-	}
-	if !path.IsAbs(req.Cwd) {
-		return nil
-	}
-	return []string{path.Clean(req.Cwd)}
-}
-
-// resolve turns p into the absolute, cleaned paths it may name: "~" expands to
-// home, and a relative path joins each of dirs. ok is false when the needed
-// base is unknown.
-func resolve(p string, dirs []string, home string) ([]string, bool) {
-	switch {
-	case p == "~" || strings.HasPrefix(p, "~/"):
-		if home == "" {
-			return nil, false
-		}
-		return []string{path.Clean(home + p[1:])}, true
-	case path.IsAbs(p):
-		return []string{path.Clean(p)}, true
-	case len(dirs) == 0:
-		return nil, false
-	}
-	out := make([]string, len(dirs))
-	for i, d := range dirs {
-		out[i] = path.Join(d, p)
-	}
-	return out, true
+	return hook.Allowed()
 }
 
 // verbs describes what each tool would do to the file, so the reason names the
@@ -204,952 +78,848 @@ var verbs = map[string]string{
 	"Grep":  "Searching",
 }
 
-func checkPath(tool, p string, relaxed bool) hook.Verdict {
-	verb, ok := verbs[tool]
-	if !ok {
-		verb = "Accessing"
-	}
-	switch classifyIn(p, relaxed) {
-	case tierSecret:
-		return hook.Denied(fmt.Sprintf("%s credential files is blocked for security. Use the .example/.sample/.template variant, or load the value through your secret manager. (path: %s)", verb, p))
-	case tierSensitive:
-		return hook.Asked(fmt.Sprintf("%s %s needs approval: this file commonly holds an auth token. Allow only if you know this copy carries no secret.", verb, p))
-	}
-	return hook.Allowed()
+func deniedTool(tool, p string) hook.Verdict {
+	return hook.Denied(fmt.Sprintf("%s credential files is blocked. Use the .example/.sample/.template "+
+		"variant, or load the value through your secret manager. (path: %s)", verbs[tool], p))
 }
 
-// classify decides the tier of a path from its basename and its directory
-// components. Directory components matter because the filename alone is often
-// innocuous -- `credentials`, `config` -- and only the enclosing `.aws` or
-// `.ssh` makes it a secret.
-func classify(p string) tier { return classifyIn(p, false) }
-
-// classifyIn is classify with the name-word heuristics optionally relaxed. In
-// a relaxed root the words a file is named after -- secret, credential, token,
-// id_*, a bare `credentials` -- no longer make it a secret, because there they
-// are the project's own vocabulary (an AWS emulator's Secrets Manager models,
-// an SDK's credentials package). Everything that is credential material by
-// location or format stays denied: the secret directories, env files, key
-// extensions and the unambiguous dotfile names.
-func classifyIn(p string, relaxed bool) tier {
-	if p == "" {
-		return tierNone
-	}
-	// A URL's query and fragment are not part of the path it names, and a `?`
-	// there would otherwise read as a glob (`trees/master?recursive=1`). Only
-	// a word that is a URL through and through counts: a script handed to ssh
-	// or `python -c` can hold a URL and then a secret path in one word.
-	if wholeURL.MatchString(p) {
-		if q := strings.IndexAny(p, "?#"); q >= 0 {
-			p = p[:q]
-		}
-	}
-	cleaned := path.Clean(strings.TrimSpace(p))
-	base := path.Base(cleaned)
-	switch base {
-	case "", ".", "..", "/":
-		return tierNone
-	}
-	// Public key material is exempt wherever it sits; that is what keeps
-	// ~/.ssh/id_rsa.pub readable despite the directory around it.
-	if isPublicMaterial(base) {
-		return tierNone
-	}
-	// A credential directory outranks the example markers. Nothing inside
-	// ~/.ssh or ~/.aws is a template, so honouring the marker there would make
-	// `cp id_rsa id_rsa.template` a one-command way out of the rule.
-	if touchesAnyDir(cleaned, secretDirs) {
-		return tierSecret
-	}
-	if isSafeVariant(base) || isPublicKeyring(cleaned) || generatedEnvFiles[base] || isPattern(base) {
-		return tierNone
-	}
-	if looksLikeEnv(base) || globNamesEnv(base) || hasSecretExt(base) {
-		return tierSecret
-	}
-	if relaxed {
-		if isUnambiguousSecretName(base) || globNamesSecret(base, unambiguousSecretNames) {
-			return tierSecret
-		}
-	} else if isSecretName(base) || globNamesSecret(base, secretNames) {
-		return tierSecret
-	}
-	if isSensitiveName(base) || touchesAnyDir(cleaned, sensitiveDirs) {
-		return tierSensitive
-	}
-	return tierNone
-}
-
-// wholeURL matches a word that is a single URL: a scheme, then nothing a shell
-// command line would separate words or statements with.
-var wholeURL = regexp.MustCompile("^[A-Za-z][A-Za-z0-9+.-]*://[^\\s'\";&|<>()`]*$")
-
-// looksLikeEnv reports whether base names an env file: `.env`, `.envrc`,
-// `.env.local`, `.env-staging`, `prod.env`, `app.env.local`. The comparison is
-// case-insensitive; `PROD.ENV` holds the same secrets on the case-preserving
-// filesystems this runs on.
-//
-// The leading-dot `.env*` prefix deliberately covers direnv's `.envrc` and any
-// other `.env`-prefixed dotfile: those carry secrets just like `.env` does, so
-// matching the exact name `.env` alone would leave a hole.
-func looksLikeEnv(base string) bool {
-	lower := strings.ToLower(base)
-	if strings.HasPrefix(lower, ".env") {
+// secret reports whether p, named by a call running in dir, is a secret file.
+// bare says the word is surely a file or directory the call reads: then one
+// that lands inside a credential directory counts whatever it is called, as
+// `deploykey` does after `cd ~/.ssh`, and so does the directory a token file
+// sits in (`cp -r ~/.kube`). For a command that may only be passing a word
+// along (`aws configure list` run from ~/.aws, `docker --config ~/.docker`) it
+// does not.
+func secret(req *hook.Request, p, dir string, bare bool) bool {
+	p = strings.TrimSpace(p)
+	abs, placed := resolve(p, dir, req.HomeDir())
+	if placed && (isHomeToken(abs, req.HomeDir()) || isSystemSecret(abs)) {
 		return true
 	}
-	if strings.HasSuffix(lower, ".env") {
-		return true
-	}
-	if strings.Contains(lower, ".env.") || strings.Contains(lower, ".env-") {
-		return true
-	}
-	return false
-}
-
-// envSamples are the env file names a pattern is tried against.
-var envSamples = []string{".env", ".envrc", ".env.local"}
-
-// minEnvGlobPrefix is the shortest literal prefix a pattern must have before
-// it is read as aiming at an env file: `.e`. `.*` names every dotfile, and is
-// as often a regex as a glob.
-const minEnvGlobPrefix = 2
-
-// globNamesEnv reports whether base is a filename pattern that matches an env
-// file without spelling the `.env` looksLikeEnv goes by: `cat .en*` and
-// `cat .e?v` read .env as surely as naming it.
-func globNamesEnv(base string) bool {
-	if i := strings.IndexAny(base, "*?["); i < minEnvGlobPrefix {
+	// A file in a temporary directory is scratch the session made. A secret
+	// can only get there through a copy, and the copy is what gets denied.
+	if placed && plainPath(p) && underARoot(abs, tempRoots) {
 		return false
 	}
-	lower := strings.ToLower(base)
-	for _, sample := range envSamples {
-		if ok, err := path.Match(lower, sample); err == nil && ok {
-			return true
-		}
+	relaxed := plainPath(p) && (inFixtureDir(p) || (placed && underARoot(abs, req.Config.RelaxedCredRoots)))
+	if isSecret(p, relaxed) {
+		return true
 	}
-	return false
-}
-
-// minGlobPrefix is the shortest literal prefix a pattern must have before it is
-// read as aiming at a credential name. Below it a pattern is too broad to say
-// anything: `c*` matches most of a source tree, not just `credentials`.
-const minGlobPrefix = 3
-
-// globNamesSecret reports whether base is a filename pattern whose literal part
-// can only be reaching for a credential file. `cat credential*` reads
-// ~/.aws/credentials as surely as naming it, but the truncated token matches
-// none of the name checks, which compare whole basenames.
-//
-// Only secretNames are measured against. The other secret checks already handle
-// their own patterns: a `.env*` or `id_*` pattern still carries the prefix they
-// match on, and an extension pattern like `*.pem` still ends in the extension.
-func globNamesSecret(base string, names map[string]bool) bool {
-	i := strings.IndexAny(base, "*?[")
-	if i < 0 {
+	if !bare || !placed {
 		return false
 	}
-	prefix := strings.ToLower(base[:i])
-	if len(prefix) < minGlobPrefix {
-		return false
-	}
-	for name := range names {
-		if strings.HasPrefix(name, prefix) {
+	return isHomeTokenDir(abs, req.HomeDir()) ||
+		(inSecretDir(abs) && !isSharedHalf(path.Base(abs)) && !isClientConfig(abs))
+}
+
+var tempRoots = []string{"/tmp", "/var/tmp", "/private/tmp"}
+
+// plainPath reports whether p holds none of the characters the shell expands
+// or separates words with. Only such a path is relaxed: a glob can match a
+// file outside the directory its text sits in.
+func plainPath(p string) bool {
+	return !strings.ContainsAny(p, "{}*?[]$`;&|<>()!\\") && strings.IndexFunc(p, unicode.IsSpace) < 0
+}
+
+func underARoot(abs string, roots []string) bool {
+	for _, root := range roots {
+		if abs == root || strings.HasPrefix(abs, root+"/") {
 			return true
 		}
 	}
 	return false
 }
 
-// secretNames are basenames that are credential material wherever they appear.
-// Every entry has to be a name nothing else plausibly carries, because checkBash
-// classifies each call argument without knowing whether it is a path: an
-// ordinary English word here denies it as a grep pattern too. That is why
-// `identity` -- OpenSSH's alternate default private key name -- is absent. It
-// lives in ~/.ssh, which secretDirs already denies wholesale, so listing it by
-// name added no real coverage while blocking every directory and search term
-// called identity.
-var secretNames = map[string]bool{
-	"credentials":      true, // aws, and the conventional name elsewhere
-	"credentials.json": true,
-	"credentials.yml":  true,
-	"credentials.yaml": true,
-	".credentials":     true,
-	".git-credentials": true,
-	".netrc":           true,
-	"_netrc":           true,
-	".authinfo":        true,
-	".pgpass":          true,
-	".my.cnf":          true,
-	".htpasswd":        true,
-	".dockercfg":       true,
-	"shadow":           true, // /etc/shadow
-	"master.key":       true, // rails
-	"secring.gpg":      true,
-	".s3cfg":           true,
-	".boto":            true,
-	".rclone.conf":     true,
-}
-
-// vocabularyNames are the secretNames that double as ordinary domain words, so
-// a relaxed root stops treating them as secrets (see classifyIn).
-var vocabularyNames = map[string]bool{
-	"credentials":      true,
-	"credentials.json": true,
-	"credentials.yml":  true,
-	"credentials.yaml": true,
-}
-
-// unambiguousSecretNames are the secretNames still denied in a relaxed root.
-var unambiguousSecretNames = func() map[string]bool {
-	m := make(map[string]bool, len(secretNames))
-	for name := range secretNames {
-		if !vocabularyNames[name] {
-			m[name] = true
-		}
-	}
-	return m
-}()
-
-func isUnambiguousSecretName(base string) bool {
-	return unambiguousSecretNames[strings.ToLower(base)]
-}
-
-// secretWords name a file after what it holds. They only count on data-ish
-// files: `token` on its own is an everyday grep argument, and `token.ts` is
-// source code, but `tokens.json` is a credential store.
-var secretWords = []string{
-	"secret", "credential", "password", "passwd", "apikey", "api_key",
-	"api-key", "token", "privatekey", "private_key", "private-key",
-}
-
-// dataExts are the formats a credential actually gets stored in.
-var dataExts = map[string]bool{
-	".json": true, ".yaml": true, ".yml": true, ".toml": true,
-	".ini": true, ".conf": true, ".cfg": true, ".txt": true,
-	".csv": true, ".xml": true, ".properties": true, ".plist": true,
-}
-
-// secretExts are formats that are key material by definition.
-var secretExts = map[string]bool{
-	".pem": true, ".key": true, ".p12": true, ".pfx": true, ".jks": true,
-	".keystore": true, ".ppk": true, ".kdbx": true, ".keytab": true,
-	".gpg": true, ".pkcs12": true, ".asc": true, ".ovpn": true,
-	".enc": true, // sops/ansible-vault ciphertext; the plaintext name it shadows
-}
-
-// sshKeyPrefixes are the OpenSSH default private key names, `id_<type>`; the
-// _sk security-key variants and renamed copies (`id_rsa.old`) share them.
-var sshKeyPrefixes = []string{"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_xmss"}
-
-// isSSHKeyName reports a private key by name: a default name, or any other
-// `id_` name with no extension, which is how deploy and CI keys are named
-// (`id_deploy`). An `id_` word with an extension or a `|` in it is a doc page
-// or a search pattern (`id_root-user.md`, `id_string|Exception`). The public
-// half ends in `.pub` and is exempted before this runs.
-func isSSHKeyName(lower string) bool {
-	for _, prefix := range sshKeyPrefixes {
-		if strings.HasPrefix(lower, prefix) {
-			return true
-		}
-	}
-	return strings.HasPrefix(lower, "id_") && path.Ext(lower) == "" && !strings.Contains(lower, "|")
-}
-
-func isSecretName(base string) bool {
-	lower := strings.ToLower(base)
-	if secretNames[lower] || isSSHKeyName(lower) {
-		return true
-	}
-	if !dataExts[fileExt(lower)] {
-		return false
-	}
-	for _, word := range secretWords {
-		if strings.Contains(lower, word) {
-			return true
-		}
-	}
-	return false
-}
-
-func hasSecretExt(base string) bool {
-	return secretExts[fileExt(base)]
-}
-
-// fileExt returns base's lowercased extension, or "" when what follows the last
-// dot is not one. checkBash classifies every argument, and a jq filter
-// (`... | .key`) or a regex (`cert-[0-9]+\.pem`) ends in what path.Ext reads as
-// an extension: a `|` anywhere, or whitespace or a backslash right before the
-// dot, marks the word as an expression rather than a file name.
-func fileExt(base string) string {
-	ext := path.Ext(base)
-	stem := strings.TrimSuffix(base, ext)
-	if strings.Contains(base, "|") || strings.HasSuffix(stem, `\`) ||
-		strings.TrimRightFunc(stem, unicode.IsSpace) != stem {
-		return ""
-	}
-	return strings.ToLower(ext)
-}
-
-// sensitiveNames hold tokens often enough to warrant a prompt, but are also
-// ordinary config that gets edited by hand.
-var sensitiveNames = map[string]bool{
-	".npmrc":       true,
-	"auth.ini":     true, // pnpm's token file, ~/.config/pnpm/auth.ini
-	".pypirc":      true,
-	".gemrc":       true,
-	".terraformrc": true,
-	"kubeconfig":   true,
-	".pip.conf":    true,
-}
-
-func isSensitiveName(base string) bool {
-	lower := strings.ToLower(base)
-	if sensitiveNames[lower] {
-		return true
-	}
-	// Terraform state inlines resource attributes, passwords included.
-	if strings.HasSuffix(lower, ".tfstate") || strings.HasSuffix(lower, ".tfstate.backup") {
-		return true
-	}
-	if strings.HasSuffix(lower, ".tfvars") || strings.HasSuffix(lower, ".tfvars.json") {
-		return true
-	}
-	return false
-}
-
-// secretDirs make every file beneath them credential material, whatever the
-// file is called.
-var secretDirs = map[string]bool{
-	".ssh":        true,
-	".aws":        true,
-	".gnupg":      true,
-	".azure":      true,
-	"gcloud":      true, // ~/.config/gcloud
-	".chef":       true,
-	".subversion": true,
-}
-
-// sensitiveDirs hold registry and cluster credentials next to plain config.
-var sensitiveDirs = map[string]bool{
-	".docker": true,
-	".kube":   true,
-}
-
-// touchesAnyDir reports whether any component of cleaned names a directory in
-// dirs. The last component counts too: `grep -r BEGIN ~/.ssh` and
-// `tar -czf /tmp/x.tgz ~/.aws` name the directory itself and read every key in
-// it, so checking only the parent components would miss the broadest read of
-// all.
-func touchesAnyDir(cleaned string, dirs map[string]bool) bool {
-	for part := range strings.SplitSeq(cleaned, "/") {
-		if dirs[strings.ToLower(part)] {
-			return true
-		}
-	}
-	return false
-}
-
-func isSafeVariant(base string) bool {
-	for _, marker := range []string{".example", ".sample", ".template", ".dist"} {
-		if strings.HasSuffix(base, marker) || strings.Contains(base, marker+".") {
-			return true
-		}
-	}
-	return false
-}
-
-// publicKeyringDirs are the system directories apt reads repository signing
-// keys from. They hold public keys only, in the .gpg and .asc formats that are
-// otherwise key material by extension.
-var publicKeyringDirs = []string{"/usr/share/keyrings/", "/etc/apt/keyrings/", "/etc/apt/trusted.gpg.d/"}
-
-func isPublicKeyring(cleaned string) bool {
-	for _, dir := range publicKeyringDirs {
-		if strings.HasPrefix(cleaned, dir) {
-			return true
-		}
-	}
-	return false
-}
-
-// generatedEnvFiles are env-named files a tool renders from tracked config, so
-// they hold nothing a checkout does not already show. mws writes its port
-// lease (MWS_SLOT, MWS_PORT_*, the .mws.toml [vars]) to .mws-ports.env. The
-// match is the exact name: a copy beside it (.mws-ports.env.local) is
-// hand-made and stays a secret.
-var generatedEnvFiles = map[string]bool{".mws-ports.env": true}
-
-// isPattern reports a word that is a search pattern rather than a file name: a
-// regex alternation (`UPDATE|process.env`) or escape (`^\.env`). A `|` or `\`
-// survives in the word only when quoted -- the shell splits an unquoted `|`
-// into a pipe and LitText strips an unquoted escape -- and no credential file
-// is named with either, so the real file behind the pattern is never what the
-// word names.
-func isPattern(base string) bool {
-	return strings.ContainsAny(base, `|\`)
-}
-
-// isPublicMaterial exempts the halves of a keypair that are meant to be shared,
-// plus the SSH bookkeeping files that sit beside private keys.
-func isPublicMaterial(base string) bool {
-	lower := strings.ToLower(base)
-	if strings.HasSuffix(lower, ".pub") {
-		return true
-	}
+// resolve turns p into the absolute, cleaned path it names: "~" expands to
+// home and a relative path joins dir. ok is false when the needed base is
+// unknown.
+func resolve(p, dir, home string) (string, bool) {
 	switch {
-	case strings.HasPrefix(lower, "known_hosts"), strings.HasPrefix(lower, "authorized_keys"):
-		return true
+	case p == "~" || strings.HasPrefix(p, "~/"):
+		if home == "" {
+			return "", false
+		}
+		return path.Clean(home + p[1:]), true
+	case path.IsAbs(p):
+		return path.Clean(p), true
+	case !path.IsAbs(dir):
+		return "", false
 	}
-	switch path.Ext(lower) {
-	case ".crt", ".cer", ".csr", ".pub":
-		return true
-	}
-	return false
+	return path.Join(dir, p), true
 }
 
-// checkBash inspects any command that references a credential path, whether as
-// a command argument (`cat .env`, `xxd .envrc`, `cp ~/.aws/credentials /tmp`,
-// `source .env`) or as a redirection target (`tr a b < .env`). There is
-// intentionally no allowlist of "reader" commands: enumerating every binary
-// that can read a file is a losing game, and there is no benign reason for a
-// command to name a secret.
-func checkBash(req *hook.Request, relaxed func(string) bool) hook.Verdict {
-	file, ok := req.Shell.File()
-	if !ok {
-		if req.Shell.Status() != shellast.Unparseable {
-			return hook.Allowed()
-		}
-		// Unparseable: fail CLOSED if the raw text names a credential path.
-		// Better to over-block a malformed command than to leak on a parse
-		// edge case the AST walk would have caught.
-		if worst, _ := rawWorstTier(req.Command); worst == tierSecret {
-			return hook.Denied("This command references a credential file but could not be parsed safely, so it is blocked. Use the .example/.sample/.template variant, or load the value through your secret manager.")
-		}
-		return hook.Allowed()
-	}
-
-	facts := gatherFacts(file, req.Command)
-	found := tierNone
-	var foundPath string
-	// foundInText reports that foundPath was read out of a longer text: a
-	// script or sentence in one word, or a sed program.
-	foundInText := false
-	consider := func(lit string, relaxed func(string) bool, program bool) {
-		if t, name, inText := wordTier(lit, relaxed); t > found {
-			found, foundPath, foundInText = t, name, inText || program
-		}
-	}
-	// WordLit drops a word's expansions, so `fixtures/$X/secrets.json` would
-	// read as a fixture whatever X climbs to. Such a word is relaxed only when
-	// the census pins every variable in it to one literal value, and then by
-	// where the whole path lies; what is classified stays its literal text.
-	considerWord := func(w *syntax.Word) {
-		lit := shellast.WordLit(w)
-		if shellast.IsLiteral(w) {
-			consider(lit, relaxed, false)
-			return
-		}
-		full, known := facts.vars.WordText(w)
-		consider(lit, func(string) bool { return known && relaxed(full) }, false)
-	}
-	syntax.Walk(file, func(n syntax.Node) bool {
-		if found == tierSecret {
-			return false
-		}
-		switch x := n.(type) {
-		case *syntax.CallExpr:
-			skip, programs := unreadOperands(x, facts)
-			for _, arg := range x.Args {
-				if !skip[arg] && !isAnchoredRegex(arg) {
-					considerWord(arg)
-				}
-			}
-			for _, p := range programs {
-				for _, piece := range programPieces(p) {
-					consider(piece, relaxed, true)
-				}
-			}
-		case *syntax.Redirect:
-			considerWord(x.Word)
-		}
-		return true
-	})
-	return bashVerdict(found, foundPath, foundInText)
+// namesOnly are the commands that take a file's name without showing what is
+// in it. A secret path handed to one of them is fine. The ssh key tools are
+// here because they use a private key and print at most its public half.
+var namesOnly = map[string]bool{
+	"ls": true, "find": true, "fd": true, "fdfind": true, "stat": true, "test": true, "[": true, "[[": true,
+	"rm": true, "rmdir": true, "touch": true, "chmod": true, "chown": true, "mkdir": true,
+	"echo": true, "printf": true, "print": true, "cd": true, "pushd": true, "basename": true,
+	"dirname": true, "realpath": true, "readlink": true, "which": true, "du": true, "tree": true,
+	"eza": true, "direnv": true, "file": true, "ssh-add": true, "ssh-keygen": true, "ssh-copy-id": true,
 }
 
-// wordTier classifies one command word and returns the worst tier found with
-// the text that reached it. A trailing `:` or `,` is prose punctuation and is
-// dropped; no credential file is named with one. inText reports that the word
-// is more than a name -- it holds whitespace or code -- so what was found is
-// one piece of it.
-//
-// A word holding whitespace -- a sentence for echo, a script for an
-// interpreter -- is classified field by field, so an example marker at its end
-// (`"... missing in .env.example:"`) neither hides an env file named earlier
-// (`"open('.env.prod') # .env.example"`) nor makes a sentence that merely
-// mentions one (`"   .env.example missing in infra:"`) read as a file. Every
-// other signal classify reads -- an env-file affix, a secret directory, a key
-// extension or name -- sits inside one field, so the fields see it. The one
-// that can span fields, a secret word in a name with a data extension
-// (`"my secret notes.txt"`), is also checked on the whole word.
-func wordTier(lit string, relaxed func(string) bool) (worst tier, name string, inText bool) {
-	trim := func(s string) string { return strings.TrimRight(s, ":,") }
-	note := func(t tier, s string) {
-		if t > worst {
-			worst, name = t, s
-		}
-	}
-	whole := trim(lit)
-	if strings.IndexFunc(lit, unicode.IsSpace) < 0 {
-		if !isCodeField(whole) {
-			note(classifyIn(whole, relaxed(whole)), whole)
-			// A brace list is several words to the command, and only the last
-			// reaches the basename checks above: `{x,.env}`.
-			if strings.Contains(whole, "{") {
-				for _, alt := range strings.FieldsFunc(whole, func(r rune) bool { return strings.ContainsRune("{},", r) }) {
-					note(classify(alt), alt)
-				}
-			}
-			return worst, name, false
-		}
-		for _, piece := range programPieces(whole) {
-			note(classify(piece), piece)
-		}
-		return worst, name, true
-	}
-	if isSecretName(whole) {
-		note(tierSecret, whole)
-	}
-	for field := range strings.FieldsSeq(lit) {
-		f := trim(field)
-		if !isCodeField(f) {
-			note(classifyIn(f, relaxed(f)), f)
-			continue
-		}
-		for _, piece := range programPieces(f) {
-			note(classify(piece), piece)
-		}
-	}
-	return worst, name, true
+// readers are the commands whose operands are surely files they show or
+// copy, so a bare name counts by the directory it lands in (see secret).
+var readers = map[string]bool{
+	"cat": true, "head": true, "tail": true, "less": true, "more": true, "bat": true, "tac": true,
+	"nl": true, "cut": true, "sort": true, "base64": true, "xxd": true, "od": true, "hexdump": true,
+	"strings": true, "tar": true, "zip": true, "scp": true, "rsync": true, "cp": true, "mv": true,
+	"grep": true, "egrep": true, "fgrep": true, "rg": true, "sed": true, "awk": true,
 }
 
-// isCodeField reports a word, or a field of a spaced word, that is code rather
-// than a name: it holds a statement separator, redirect, call or quote. Its suffix
-// says nothing about what it reads -- `readFileSync('.env.local');s.example`
-// and `cat<~/.ssh/id_rsa;:<x.pub` end in an example marker and a public key
-// extension -- so it is classified piece by piece instead (see
-// programPieces). A search pattern (`(process\.env|x)`) keeps the exemption
-// isPattern gives it, as the whole word did before it was split.
-func isCodeField(f string) bool {
-	return strings.ContainsAny(f, ";&<>()'\"`$") && !isPattern(f)
+// gitNamesOnly are the git subcommands that take a path without showing or
+// publishing what is in it. add and commit are absent: they put the file into
+// history.
+var gitNamesOnly = map[string]bool{
+	"status": true, "check-ignore": true, "ls-files": true, "rm": true, "restore": true,
+	"checkout": true, "stash": true, "reset": true, "clean": true, "mv": true,
+	"ls-tree": true, "rev-list": true, "update-index": true, "filter-repo": true,
 }
 
-// isAnchoredRegex reports a word that is wholly one quoted, plain string
-// starting with `^`: a search pattern anchored to the start of a line
-// (`'^./.dev.env'`), not a file name. Quoted, the `^` reaches the command as
-// written, and no credential file sits under a directory whose name starts
-// with one. Unquoted, zsh's extendedglob reads `^x` as a glob, so that word is
-// classified. So is one holding whitespace, an expansion or a command
-// separator: it may be code for eval, ssh or trap (`eval '^x; cat .env'`),
-// where the `^x` is just a failing command before the real one.
-func isAnchoredRegex(w *syntax.Word) bool {
-	if len(w.Parts) != 1 || !shellast.IsLiteral(w) {
-		return false
-	}
-	switch w.Parts[0].(type) {
-	case *syntax.SglQuoted, *syntax.DblQuoted:
-	default:
-		return false
-	}
-	text := shellast.WordLit(w)
-	return strings.HasPrefix(text, "^") && !strings.ContainsAny(text, ";&|<>()$`{}") &&
-		strings.IndexFunc(text, unicode.IsSpace) < 0
-}
+// optKind is what an option's value is to this rule.
+type optKind int
 
-// unreadOperands returns the words of c that name a file without anything
-// reading it, and so are not classified:
-//
-//   - the script a nested shell runs, which is a program rather than a path
-//     operand and is classified on its own as a derived request (`sh -c 'cat
-//     .env'` would otherwise name a file called "cat .env");
-//   - an exclusion glob given to rg (`-g '!.env'`) or a negated find name test
-//     (`-not -name .env`), which keep the file out of what the tool reads;
-//   - a sed script made only of plain s commands (`s/x/process.env.X/g`),
-//     which edits the pattern space and opens no file (see sedScripts);
-//   - the pattern rg searches for (see rgPatterns), the query expression of
-//     jq, gh and aws (see jqFilter, ghExpression, awsQuery) and esbuild's
-//     `--define:` (see esbuildDefines), which are programs in their own
-//     languages;
-//   - for git, a pathspec with exclude magic, a commit message, and the
-//     operands of the subcommands that print names only (see gitUnread).
-//
-// Each of these is a word the command does not open. Commands that seem to
-// read nothing at all (test, touch) get no exemption: the name proves nothing
-// about what runs, since a function, an alias or a binary of that name
-// elsewhere on PATH can take it. For the same reason nothing here applies to a
-// name the command itself may have redefined (see commandFacts.redefines).
-//
-// programs are the sed scripts that are not plain s commands. Such a script
-// can open a file named anywhere inside it (`1r .env`, `s/x/cat .env/e`),
-// which classifying the whole word misses, since its basename is whatever
-// follows the last slash; each is classified piece by piece instead (see
-// programPieces).
-//
-// A call of a wrapper function (see shellast.WrapperFuncs) is read as the
-// call it runs, so `a ecs list-tasks --query=...` behind `a() { aws "$@"; }`
-// gets what an aws call would.
-func unreadOperands(c *syntax.CallExpr, facts commandFacts) (skip map[*syntax.Word]bool, programs []string) {
-	skip = map[*syntax.Word]bool{}
-	if script, nested := shellast.ScriptWord(c); nested {
-		skip[script] = true
-	}
-	words := c.Args
-	if expanded, wrapped := facts.wrappers.Expand(c); wrapped {
-		words = expanded
-	}
-	name, rest := shellast.Invocation(words, shellast.WordLit)
-	cmd := shellast.CommandName(name)
-	if facts.redefines(cmd) {
-		return skip, nil
-	}
-	switch cmd {
-	case "rg":
-		rgExclusions(rest, skip)
-		facts.rgPatterns(rest, skip)
-	case "find":
-		findExclusions(rest, skip)
-	case "esbuild":
-		esbuildDefines(rest, skip)
-	case "sed":
-		programs = sedScripts(rest, skip)
-	case "jq":
-		facts.jqFilter(rest, skip)
-	case "gh":
-		ghExpression(rest, skip)
-	case "aws":
-		awsQuery(rest, skip)
-	case "git":
-		if len(c.Assigns) == 0 && !facts.setsGitEnv() {
-			gitUnread(rest, skip, facts.toTerminal(c))
-		}
-	}
-	// Whatever a word was skipped as, the shell must hand it over as that one
-	// argument: `rg {^,.env}` is a pattern and then a file.
-	for w := range skip {
-		if !shellast.IsOneArgument(w) {
-			delete(skip, w)
-		}
-	}
-	return skip, programs
-}
-
-// programPieces splits a sed program into the words a file name could be:
-// runs of the characters a path component is spelled with. Splitting at `/`
-// still catches a secret path, because each of its components is classified
-// on its own and the credential directories (.ssh, .aws) are secret by name.
-func programPieces(program string) []string {
-	return strings.FieldsFunc(program, func(r rune) bool {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-			return false
-		}
-		return !strings.ContainsRune("._-~*?", r)
-	})
-}
-
-// sedValueFlags are GNU sed's short options that take a value, attached or as
-// the next word. -i is not one: it takes the rest of its cluster as an
-// optional backup suffix, so `-ie` is -i with suffix e, not -i then -e.
-const sedValueFlags = "efl"
-
-// sedLongValue and sedLongPlain are GNU sed's long options with and without a
-// required value. --in-place takes its suffix only attached.
-var (
-	sedLongValue = map[string]bool{"--expression": true, "--file": true, "--line-length": true}
-	sedLongPlain = map[string]bool{
-		"--quiet": true, "--silent": true, "--debug": true, "--posix": true, "--regexp-extended": true,
-		"--separate": true, "--sandbox": true, "--unbuffered": true, "--null-data": true,
-		"--follow-symlinks": true, "--in-place": true, "--binary": true,
-	}
+const (
+	// optNone takes no value this rule cares about.
+	optNone optKind = iota
+	// optValue takes one word that is not a file the call shows: a count, a
+	// file type, a separator.
+	optValue
+	// optTwo takes two such words (`jq --arg name value`).
+	optTwo
+	// optCode takes the program or pattern, so no operand is one.
+	optCode
+	// optFile takes a file to read or send, or a glob of them, which leaves
+	// files out when it starts with `!`.
+	optFile
+	// optNamedFile takes a name and then a file to read (`jq --slurpfile v f`).
+	optNamedFile
+	// optPath carries a path attached to it (`--cert=x.pem`, `-d@body.json`).
+	optPath
 )
 
-// sedScript is one script a sed call runs: its text, and the word that is
-// nothing but that text (nil when the script shares a word with its option,
-// as in `-es/x/y/`).
-type sedScript struct {
-	word *syntax.Word
-	text string
+// flagSpec says how one command's options are read, so a value is not taken
+// for the pattern and the pattern is not taken for a file: in
+// `rg -C 2 process.env src`, 2 is the context and process.env the pattern.
+type flagSpec struct {
+	// script says the first operand is a program or a pattern, not a file:
+	// `jq .env`, `rg process.env`, `awk '/x/'`.
+	script bool
+	// values, code and files are the short options of each kind. One written
+	// last in a cluster takes the next word; otherwise the rest of the word
+	// is its value (`-nC2`, `-eKEY`).
+	values, code, files string
+	long                map[string]optKind
 }
 
-// sedScripts finds the scripts of a sed call with arguments args. A script
-// word made only of plain s commands (see isPlainSubstitution) goes into skip:
-// it is the program, not a file, so `process.env.X` inside it names nothing.
-// Every other script is returned as a program to classify piece by piece.
-//
-// The scripts are every -e value, or, when no -e or -f is given, the first
-// operand; GNU sed permutes, so an -e anywhere turns every operand into a
-// file. An option it does not know makes any word a possible script, so then
-// every word is returned as a program and none is skipped.
-func sedScripts(args []*syntax.Word, skip map[*syntax.Word]bool) []string {
-	var scripts []sedScript
-	var operands []*syntax.Word
-	unknown := func() []string {
-		programs := make([]string, len(args))
-		for i, w := range args {
-			programs[i] = shellast.WordLit(w)
-		}
-		return programs
+var grepSpec = flagSpec{
+	script: true, values: "ABCmdD", code: "ef",
+	long: map[string]optKind{
+		"--after-context": optValue, "--before-context": optValue, "--context": optValue,
+		"--max-count": optValue, "--label": optValue, "--binary-files": optValue, "--devices": optValue,
+		"--directories": optValue, "--exclude": optValue, "--exclude-dir": optValue, "--exclude-from": optValue,
+		"--include": optFile, "--file": optCode,
+	},
+}
+
+var agSpec = flagSpec{
+	script: true, values: "ABCmG",
+	long: map[string]optKind{
+		"--after": optValue, "--before": optValue, "--context": optValue, "--max-count": optValue,
+		"--depth": optValue, "--ignore": optValue, "--ignore-dir": optValue, "--file-search-regex": optValue,
+		"--path-to-ignore": optValue, "--pager": optValue,
+	},
+}
+
+var awkSpec = flagSpec{
+	script: true, values: "Fv", code: "f",
+	long: map[string]optKind{"--field-separator": optValue, "--assign": optValue, "--file": optCode},
+}
+
+// The three share few letters: -p is ssh's port and scp's "keep the times",
+// -B is ssh's interface and scp's batch mode.
+var (
+	sshSpec  = flagSpec{values: "BbcDEeFIiJLlmOopQRSWw"}
+	scpSpec  = flagSpec{values: "cDFiJloPSX"}
+	sftpSpec = flagSpec{values: "BbcDFiJloPRSsX"}
+)
+
+// envLoaderSpec reads the options of the env loaders (dotenv-cli, dotenvx,
+// env-cmd): the files they load, the variables they set.
+var envLoaderSpec = flagSpec{
+	values: "efrcvp",
+	long: map[string]optKind{
+		"--file": optValue, "--environments": optValue, "--rc-file": optValue, "--convention": optValue,
+	},
+}
+
+// usedNotShown are the options, of whatever command, whose value is a file
+// the command loads for itself or writes, and shows none of: a kubeconfig, the
+// key openssl or mkcert generates.
+var usedNotShown = map[string]bool{
+	"--kubeconfig": true, "-keyout": true, "-out": true, "-key-file": true, "--key-file": true,
+	"-cert-file": true, "--cert-file": true,
+}
+
+// flagSpecs holds the commands whose options are read. Any other command has
+// every literal word that is not an option taken as a path.
+var flagSpecs = map[string]flagSpec{
+	"grep": grepSpec, "egrep": grepSpec, "fgrep": grepSpec,
+	"rg": {
+		script: true, values: "ABCtTmjMrdE", code: "ef", files: "g",
+		long: map[string]optKind{
+			"--after-context": optValue, "--before-context": optValue, "--context": optValue,
+			"--type": optValue, "--type-not": optValue, "--type-add": optValue, "--type-clear": optValue,
+			"--max-count": optValue, "--threads": optValue, "--max-columns": optValue, "--replace": optValue,
+			"--max-depth": optValue, "--encoding": optValue, "--sort": optValue, "--sortr": optValue,
+			"--color": optValue, "--colors": optValue, "--path-separator": optValue, "--pre": optValue,
+			"--pre-glob": optValue, "--max-filesize": optValue, "--engine": optValue,
+			"--context-separator": optValue, "--field-match-separator": optValue,
+			"--field-context-separator": optValue, "--ignore-file": optValue, "--dfa-size-limit": optValue,
+			"--regex-size-limit": optValue, "--hyperlink-format": optValue,
+			"--glob": optFile, "--iglob": optFile, "--file": optCode,
+		},
+	},
+	"ag": agSpec, "ack": agSpec,
+	"sed": {
+		script: true, values: "l", code: "ef",
+		long: map[string]optKind{"--line-length": optValue, "--file": optCode},
+	},
+	"awk": awkSpec, "gawk": awkSpec,
+	"jq": {
+		script: true, values: "L", code: "f",
+		long: map[string]optKind{
+			"--arg": optTwo, "--argjson": optTwo, "--slurpfile": optNamedFile, "--rawfile": optNamedFile,
+			"--indent": optValue, "--from-file": optCode,
+		},
+	},
+	"yq": {
+		script: true, values: "Iop",
+		long: map[string]optKind{
+			"--indent": optValue, "--output-format": optValue, "--input-format": optValue,
+			"--front-matter": optValue, "--from-file": optCode,
+		},
+	},
+	"ssh": sshSpec, "scp": scpSpec, "sftp": sftpSpec,
+	// -o and friends write or describe; -T sends the file.
+	"curl": {
+		values: "oHXAeumwx", files: "T",
+		long: map[string]optKind{
+			"--output": optValue, "--header": optValue, "--request": optValue, "--user-agent": optValue,
+			"--referer": optValue, "--user": optValue, "--max-time": optValue, "--write-out": optValue,
+			"--proxy": optValue, "--upload-file": optFile,
+		},
+	},
+	// -x lists what to leave out of the archive.
+	"zip": {values: "x"},
+}
+
+// interpreters run the program an -e, -c or -r option carries, as do shells.
+var interpreters = map[string]bool{
+	"python": true, "python3": true, "node": true, "deno": true, "bun": true, "perl": true, "ruby": true,
+	"php": true, "bash": true, "sh": true, "zsh": true, "dash": true,
+}
+
+// printsCode are the interpreters whose -p evaluates its value and prints the
+// result. perl and ruby have a -p too, which takes none.
+var printsCode = map[string]bool{"node": true, "bun": true}
+
+// isCodeFlag reports an interpreter's option whose value is a program: -e, -c
+// or -r, alone or ending a cluster (`perl -pe`, `bash -lc`), and node's -p.
+func isCodeFlag(name, flag string) bool {
+	if len(flag) < 2 {
+		return false
 	}
-	hasScriptFlag := false
-	for i := 0; i < len(args); i++ {
-		tok := shellast.WordLit(args[i])
+	if printsCode[name] && (flag == "-p" || flag == "--print") {
+		return true
+	}
+	return !strings.HasPrefix(flag, "--") && strings.ContainsAny(flag[len(flag)-1:], "ecr")
+}
+
+// read returns what the option word text is, with the value written in the
+// same word, if any.
+func (s flagSpec) read(name, text string) (kind optKind, value string, attached bool) {
+	if flag, value, attached := strings.Cut(text, "="); usedNotShown[flag] {
+		return optValue, value, attached
+	}
+	if strings.HasPrefix(text, "--") {
+		flag, value, attached := strings.Cut(text, "=")
 		switch {
-		case tok == "--":
-			operands = append(operands, args[i+1:]...)
-			i = len(args)
-		case strings.HasPrefix(tok, "--"):
-			name, value, attached := strings.Cut(tok, "=")
-			switch {
-			case sedLongValue[name]:
-				hasScriptFlag = hasScriptFlag || name != "--line-length"
-				var word *syntax.Word
-				if !attached {
-					if i+1 >= len(args) {
-						return unknown()
-					}
-					i++
-					word, value = args[i], shellast.WordLit(args[i])
-				}
-				if name == "--expression" {
-					scripts = append(scripts, sedScript{word, value})
-				}
-			case !sedLongPlain[name]:
-				return unknown()
+		case flag == "--regexp" || flag == "--expression" || flag == "--eval":
+			return optCode, value, attached
+		case interpreters[name] && isCodeFlag(name, flag):
+			return optCode, value, attached
+		case strings.HasPrefix(flag, "--env-file"):
+			// A program loading an env file for itself prints none of it.
+			return optValue, value, attached
+		case strings.HasPrefix(flag, "--exclude"), flag == "--ignore-pattern", flag == "--ignore-path":
+			// What tar, rsync, grep or a linter is told to leave out is not read.
+			return optValue, value, attached
+		}
+		if long, known := s.long[flag]; known {
+			return long, value, attached
+		}
+		if attached {
+			return optPath, value, true
+		}
+		return optNone, "", false
+	}
+	if interpreters[name] {
+		if isCodeFlag(name, text) {
+			return optCode, "", false
+		}
+		return optNone, "", false
+	}
+	// curl's `-d@body.json` posts the file, as `-Ffile=@x;type=text/plain` does.
+	if _, file, ok := strings.Cut(text, "@"); ok && name == "curl" {
+		file, _, _ = strings.Cut(file, ";")
+		return optPath, file, true
+	}
+	for j := 1; j < len(text); j++ {
+		switch c := text[j : j+1]; {
+		case strings.Contains(s.code, c):
+			kind = optCode
+		case strings.Contains(s.files, c):
+			kind = optFile
+		case strings.Contains(s.values, c):
+			kind = optValue
+		default:
+			continue
+		}
+		return kind, text[j+1:], j+1 < len(text)
+	}
+	return optNone, "", false
+}
+
+// envLoaders run a command with an env file loaded, printing none of it.
+var envLoaders = map[string]bool{"dotenv": true, "dotenvx": true, "dotenv-cli": true, "env-cmd": true}
+
+// runners launch a package's binary: `npx dotenv` runs dotenv.
+var runners = map[string]bool{
+	"npx": true, "pnpx": true, "bunx": true, "pnpm": true, "yarn": true, "bun": true, "npm": true,
+}
+
+// envPrinters are the env loaders' subcommands that print what a file holds.
+var envPrinters = map[string]bool{"list": true, "get": true, "decrypt": true, "printenv": true, "keypair": true}
+
+// runnerDepth is how many words after a runner are searched for the tool it
+// launches: `pnpm exec dotenv`, `pnpm dlx vercel`.
+const runnerDepth = 3
+
+// envUse is what a call does with the env file it names.
+type envUse int
+
+const (
+	// envOther is any other call: the file is an operand like the rest.
+	envOther envUse = iota
+	// envLoaded hands the file to a tool that loads it for the command that
+	// follows and shows none of it: `dotenv -e .env.local tsx seed.ts`,
+	// `npx env-cmd -f .env next dev`. That command's own words are still read.
+	envLoaded
+	// envFetched writes the file from a host: `vercel env pull .env.local`.
+	envFetched
+)
+
+// usesEnv reads how a call uses the env file it names.
+func usesEnv(c *shell.Call) envUse {
+	var words []string
+	for _, a := range c.Args {
+		if !a.Literal || a.Text == "--" {
+			break
+		}
+		if !strings.HasPrefix(a.Text, "-") {
+			tool, _, _ := strings.Cut(path.Base(a.Text), "@")
+			words = append(words, tool)
+		}
+	}
+	if len(words) == 0 {
+		return envOther
+	}
+	depth := 1
+	if runners[words[0]] {
+		depth += runnerDepth
+	}
+	for i, tool := range words[:min(depth, len(words))] {
+		switch {
+		case envLoaders[tool]:
+			// `dotenv list` and `dotenvx get` print the values.
+			if slices.ContainsFunc(words[i+1:], func(w string) bool { return envPrinters[w] }) {
+				return envOther
 			}
-		case len(tok) > 1 && strings.HasPrefix(tok, "-"):
-			flag, value, ok := sedShortCluster(tok)
-			if !ok {
-				return unknown()
+			return envLoaded
+		case tool == "vercel" || tool == "vc":
+			if len(words) > i+2 && words[i+1] == "env" && words[i+2] == "pull" {
+				return envFetched
 			}
-			hasScriptFlag = hasScriptFlag || flag == 'e' || flag == 'f'
-			var word *syntax.Word
-			if flag != 0 && value == "" {
-				if i+1 >= len(args) {
-					return unknown()
-				}
+			return envOther
+		}
+	}
+	return envOther
+}
+
+// copiesTo are the commands whose last operand is where they write, which is
+// not read: `cp .env.example .env` creates the secret from a template.
+var copiesTo = map[string]bool{"cp": true, "mv": true, "ln": true, "install": true, "rsync": true}
+
+// checkCall denies a call that reads, copies or overwrites a secret file.
+func checkCall(req *hook.Request, c *shell.Call) (hook.Verdict, bool) {
+	for _, target := range c.Reads {
+		if target.Literal && secret(req, target.Text, c.Dir, true) {
+			return denied("reads", target.Text), true
+		}
+	}
+	for _, target := range c.Writes {
+		if target.Literal && secret(req, target.Text, c.Dir, true) {
+			return denied("writes over", target.Text), true
+		}
+	}
+	name := c.Name()
+	switch name {
+	case "find":
+		if pattern, reads := findReads(c.Args[1:]); reads {
+			return denied("finds and reads", pattern), true
+		}
+	case "fd", "fdfind":
+		if pattern, reads := fdReads(c.Args[1:]); reads {
+			return denied("finds and reads", pattern), true
+		}
+	}
+	use := usesEnv(c)
+	if name == "" || namesOnly[name] || use == envFetched || listsNames(c) {
+		return hook.Verdict{}, false
+	}
+	var paths []string
+	switch {
+	case copiesTo[name]:
+		paths = copySources(req, c)
+	case use == envLoaded:
+		paths = readOperands(name, envLoaderSpec, c.Args[1:])
+	default:
+		paths = operands(name, c.Args[1:])
+	}
+	for _, p := range paths {
+		if secret(req, p, c.Dir, readers[name]) {
+			return denied(name+" reads", p), true
+		}
+	}
+	return hook.Verdict{}, false
+}
+
+// listsNames reports a search that reads no local file: one told to print the
+// names of the files it would search (`rg --files -g '.env*'`), or one that
+// runs on GitHub.
+func listsNames(c *shell.Call) bool {
+	switch c.Name() {
+	case "rg":
+		return slices.ContainsFunc(c.Args[1:], func(a shell.Arg) bool { return a.Literal && a.Text == "--files" })
+	case "gh":
+		// `gh search code .env.local` searches GitHub for the words.
+		return len(c.Args) > 1 && c.Args[1].Literal && c.Args[1].Text == "search"
+	}
+	return false
+}
+
+// findReads returns the name pattern of a find call that selects secret files
+// and hands them to a command that reads them: `find . -name .env -exec cat {}
+// +`. Listing or deleting what it finds reads nothing.
+func findReads(args []shell.Arg) (pattern string, reads bool) {
+	var patterns []string
+	// The starting points come first, and can be the file itself.
+	for _, a := range args {
+		if !a.Literal || strings.HasPrefix(a.Text, "-") || a.Text == "(" || a.Text == "!" {
+			break
+		}
+		patterns = append(patterns, a.Text)
+	}
+	for i := 0; i+1 < len(args); i++ {
+		a, next := args[i], args[i+1]
+		if !a.Literal || !next.Literal {
+			continue
+		}
+		switch a.Text {
+		case "-name", "-iname", "-path", "-ipath", "-wholename":
+			patterns = append(patterns, next.Text)
+		case "-regex", "-iregex":
+			// A regex matches the whole path: `.*\.env` is any .env.
+			patterns = append(patterns, regexMarks.Replace(strings.TrimPrefix(next.Text, ".*")))
+		case "-exec", "-execdir", "-ok", "-okdir":
+			reads = reads || !namesOnly[path.Base(next.Text)]
+		}
+	}
+	for _, p := range patterns {
+		if reads && isSecret(p, false) {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// regexMarks are the characters that anchor or escape in a pattern naming one
+// file: `^\.env$` names .env.
+var regexMarks = strings.NewReplacer("^", "", "$", "", `\`, "")
+
+// fdReads is findReads for fd: `fd -H '^\.env$' -x cat`, `fd -e pem -X cat`.
+func fdReads(args []shell.Arg) (pattern string, reads bool) {
+	var patterns []string
+	for i := 0; i < len(args) && !reads; i++ {
+		a := args[i]
+		if !a.Literal {
+			continue
+		}
+		next, hasNext := "", i+1 < len(args) && args[i+1].Literal
+		if hasNext {
+			next = args[i+1].Text
+		}
+		switch a.Text {
+		case "-x", "--exec", "-X", "--exec-batch":
+			if !hasNext || namesOnly[path.Base(next)] {
+				return "", false
+			}
+			reads = true
+		case "-e", "--extension":
+			if hasNext {
+				patterns = append(patterns, "*."+strings.TrimPrefix(next, "."))
 				i++
-				word, value = args[i], shellast.WordLit(args[i])
-			}
-			if flag == 'e' {
-				scripts = append(scripts, sedScript{word, value})
 			}
 		default:
-			operands = append(operands, args[i])
+			if !strings.HasPrefix(a.Text, "-") {
+				patterns = append(patterns, a.Text, regexMarks.Replace(a.Text))
+			}
 		}
 	}
-	if !hasScriptFlag && len(operands) > 0 {
-		scripts = append(scripts, sedScript{operands[0], shellast.WordLit(operands[0])})
-	}
-	var programs []string
-	for _, s := range scripts {
-		if s.word != nil && shellast.IsLiteral(s.word) && isPlainSubstitution(s.text) {
-			skip[s.word] = true
-		} else {
-			programs = append(programs, s.text)
+	for _, p := range patterns {
+		if reads && isSecret(p, false) {
+			return p, true
 		}
 	}
-	return programs
+	return "", false
 }
 
-// sedShortCluster reads a short option cluster. flag is the value-taking
-// letter that ends it (0 when none) and value what follows it in the cluster,
-// "" when its value is the next word. ok is false for a letter GNU sed does
-// not have.
-func sedShortCluster(tok string) (flag byte, value string, ok bool) {
-	for j := 1; j < len(tok); j++ {
-		c := tok[j]
+// yqCommands are yq's subcommands, which come before its expression.
+var yqCommands = map[string]bool{"eval": true, "e": true, "eval-all": true, "ea": true}
+
+// operands returns the words of a call that name files it reads, as paths: the
+// literal arguments, with option values split from their flags, minus the
+// words that are code, patterns or exclusions.
+func operands(name string, args []shell.Arg) []string {
+	if name == "git" {
+		return gitOperands(args)
+	}
+	return readOperands(name, flagSpecs[name], args)
+}
+
+// yqDataExts are the extensions of the documents yq converts. Given one word
+// that ends in one and nothing else, yq prints that file: `yq -o json x.yaml`.
+var yqDataExts = map[string]bool{
+	".yaml": true, ".yml": true, ".json": true, ".toml": true, ".xml": true, ".properties": true,
+	".csv": true, ".tsv": true, ".ini": true,
+}
+
+// globAlternatives expands the first `{a,b}` list of a glob into the globs it
+// stands for; a glob with none is returned as it is.
+func globAlternatives(glob string) []string {
+	open := strings.Index(glob, "{")
+	if open < 0 {
+		return []string{glob}
+	}
+	width := strings.Index(glob[open:], "}")
+	if width < 0 {
+		return []string{glob}
+	}
+	var out []string
+	for alt := range strings.SplitSeq(glob[open+1:open+width], ",") {
+		out = append(out, glob[:open]+alt+glob[open+width+1:])
+	}
+	return out
+}
+
+// readOperands is operands for a command whose options spec describes.
+func readOperands(name string, spec flagSpec, args []shell.Arg) []string {
+	if name == "yq" && len(args) > 0 && args[0].Literal && yqCommands[args[0].Text] {
+		args = args[1:]
+	}
+	var out []string
+	add := func(text string) {
+		if isPathWord(text) {
+			out = append(out, text)
+		}
+	}
+	// pattern says the next operand is the program or the pattern; script is
+	// the word taken for it, and words counts the operands.
+	pattern, options := spec.script, true
+	script, words := "", 0
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !a.Literal {
+			// What it is cannot be read, but an operand still takes the
+			// pattern's place: in `grep "^$KEY=" .env` the file is .env.
+			if !options || !strings.HasPrefix(strings.TrimLeft(a.Text, `"'`), "-") {
+				pattern = false
+				words++
+			}
+			continue
+		}
+		text := a.Text
 		switch {
-		case c == 'i':
-			// The rest of the cluster is the backup suffix.
-			return 0, "", true
-		case strings.IndexByte(sedValueFlags, c) >= 0:
-			return c, tok[j+1:], true
-		case strings.IndexByte("nrEsuzb", c) < 0:
-			return 0, "", false
-		}
-	}
-	return 0, "", true
-}
-
-// sedSafeFlags are the s command flags that touch no file: not w (write), e
-// (execute) or anything else.
-const sedSafeFlags = "gpiImM0123456789"
-
-// isPlainSubstitution reports whether script is nothing but s commands whose
-// flags are all sedSafeFlags, one or more, separated by `;` or a newline with
-// blanks around them. Such commands read and write only the pattern space;
-// any other command, an address, or a w or e flag could reach a file.
-func isPlainSubstitution(script string) bool {
-	rest := script
-	for {
-		end, ok := plainSubstitutionEnd(strings.TrimLeft(rest, " \t"))
-		if !ok {
-			return false
-		}
-		rest = strings.TrimLeft(strings.TrimLeft(rest, " \t")[end:], " \t")
-		if rest == "" {
-			return true
-		}
-		if rest[0] != ';' && rest[0] != '\n' {
-			return false
-		}
-		rest = rest[1:]
-	}
-}
-
-// plainSubstitutionEnd reads one s command at the start of script and returns
-// the offset just past its flags, all of which must be sedSafeFlags. The
-// delimiter scan matches GNU sed's: a backslash escapes the next byte, and
-// nothing else (not even a bracket expression) hides a delimiter.
-func plainSubstitutionEnd(script string) (int, bool) {
-	if len(script) < 4 || script[0] != 's' {
-		return 0, false
-	}
-	delim := script[1]
-	if delim == '\\' || delim == '\n' {
-		return 0, false
-	}
-	seen := 0
-	k := 2
-	for ; k < len(script) && seen < 2; k++ {
-		switch script[k] {
-		case '\\':
-			k++
-		case '\n':
-			return 0, false
-		case delim:
-			seen++
-		}
-	}
-	if seen < 2 {
-		return 0, false
-	}
-	for k < len(script) && strings.IndexByte(sedSafeFlags, script[k]) >= 0 {
-		k++
-	}
-	return k, true
-}
-
-// rgGlobFlags are rg's flags whose value is a glob; a value with one leading
-// `!` excludes the files it matches. `!!x` is not a double negation to rg but
-// it is not an exclusion of x either, so only a single `!` counts.
-var rgGlobFlags = []string{"-g", "--glob", "--iglob"}
-
-func rgExclusions(args []*syntax.Word, skip map[*syntax.Word]bool) {
-	excludes := func(glob string) bool {
-		return strings.HasPrefix(glob, "!") && !strings.HasPrefix(glob, "!!")
-	}
-	for i, w := range args {
-		tok := shellast.WordLit(w)
-		for _, flag := range rgGlobFlags {
-			if tok == flag && i+1 < len(args) && excludes(shellast.WordLit(args[i+1])) {
-				skip[args[i+1]] = true
+		case text == "" && name == "sed" && i > 0 && args[i-1].Literal && args[i-1].Text == "-i":
+			// BSD sed's `-i ''`: an empty backup suffix, not the script.
+			continue
+		case options && text == "--":
+			options = false
+			continue
+		case options && strings.HasPrefix(text, "-") && text != "-":
+			kind, value, attached := spec.read(name, text)
+			if !attached && i+1 < len(args) && args[i+1].Literal {
+				value = args[i+1].Text
 			}
-			if value, ok := strings.CutPrefix(tok, flag+"="); ok && excludes(value) {
-				skip[w] = true
+			switch kind {
+			case optCode:
+				pattern = false
+				if !attached {
+					i++
+				}
+			case optValue:
+				if !attached {
+					i++
+				}
+				// zip's -x takes every word up to the next option.
+				for name == "zip" && i+1 < len(args) && !strings.HasPrefix(args[i+1].Text, "-") {
+					i++
+				}
+			case optTwo:
+				i += 2
+			case optNamedFile:
+				i += 2
+				if i < len(args) && args[i].Literal {
+					add(args[i].Text)
+				}
+			case optFile:
+				if !attached {
+					i++
+				}
+				if !strings.HasPrefix(value, "!") {
+					for _, glob := range globAlternatives(value) {
+						add(glob)
+					}
+				}
+			case optPath:
+				add(value)
+			case optNone:
 			}
+			continue
+		case pattern:
+			pattern = false
+			script = text
+			words++
+			continue
 		}
-	}
-}
-
-// findNameTests are find's tests whose operand is a file name pattern.
-var findNameTests = map[string]bool{
-	"-name": true, "-iname": true, "-path": true, "-ipath": true,
-	"-wholename": true, "-iwholename": true,
-}
-
-// findBranching are the find operators that can undo a negation: a group can
-// be negated again from outside (`-not \( -not -name .env \)`), and an `-o` or
-// `,` branch runs its actions on exactly the files the negation dropped. An
-// expression holding any of them is left fully classified.
-var findBranching = map[string]bool{"-o": true, "-or": true, ",": true, "(": true, ")": true}
-
-func isFindNot(tok string) bool { return tok == "-not" || tok == "!" }
-
-// findExclusions skips the operand of a name test negated exactly once in an
-// expression that is a plain AND chain. There a negated test drops the file
-// from every action after it; an action before it already reads every file,
-// which no name in the command could reveal.
-func findExclusions(args []*syntax.Word, skip map[*syntax.Word]bool) {
-	toks := make([]string, len(args))
-	for i, w := range args {
-		toks[i] = shellast.WordLit(w)
-		if findBranching[toks[i]] {
-			return
-		}
-	}
-	for i := 1; i+1 < len(toks); i++ {
-		if findNameTests[toks[i]] && isFindNot(toks[i-1]) && (i < 2 || !isFindNot(toks[i-2])) {
-			skip[args[i+1]] = true
-		}
-	}
-}
-
-// esbuildDefines skips esbuild's `--define:NAME=VALUE` words: NAME is an
-// identifier the bundler replaces in the code it builds and VALUE the
-// expression put in its place, so `--define:process.env.NODE_ENV=...` names
-// no file.
-func esbuildDefines(args []*syntax.Word, skip map[*syntax.Word]bool) {
-	for _, w := range args {
-		if strings.HasPrefix(shellast.WordLit(w), "--define:") {
-			skip[w] = true
-		}
-	}
-}
-
-// textHint is added to a denial whose name was read out of a script or
-// sentence. There the name may be code and no file at all (`doc.key`,
-// `process.env.HOME`), which the guard cannot tell from the command text, so
-// the denial stands and says how to do the same work where it is not judged
-// as a shell word.
-const textHint = " If %q is code or prose inside that script or message and not a file, nothing is wrong with it, " +
-	"but the guard cannot tell from here: make a file edit with the Edit tool, or Write the script to a file " +
-	"and run the file."
-
-// bashVerdict turns the worst tier found in a command, and the name p that
-// reached it, into the verdict. inText reports that p was one piece of a
-// longer word (see textHint).
-func bashVerdict(t tier, p string, inText bool) hook.Verdict {
-	switch t {
-	case tierSecret:
-		reason := fmt.Sprintf("Blocked: command references the credential file %q. Reading, copying, sourcing, or redirecting a secret is not allowed. Use the .example/.sample/.template variant, or load the value through your secret manager.", p)
-		if inText {
-			reason += fmt.Sprintf(textHint, p)
-		}
-		return hook.Denied(reason)
-	case tierSensitive:
-		return hook.Asked(fmt.Sprintf("This command references %q, which commonly holds an auth token. Approve only if you know this copy carries no secret.", p))
-	}
-	return hook.Allowed()
-}
-
-// rawWorstTier is the fail-closed fallback for commands the shell parser
-// rejects. It splits on whitespace and shell metacharacters and classifies each
-// resulting token, returning the highest tier found and the token that reached
-// it. A command with nothing to act on yields tierNone and an empty path.
-func rawWorstTier(cmd string) (worst tier, worstPath string) {
-	fields := strings.FieldsFunc(cmd, func(r rune) bool {
-		switch r {
-		case ' ', '\t', '\n', '\r', ';', '|', '&', '<', '>', '(', ')', '"', '\'', '=':
-			return true
+		words++
+		// curl posts `@file` and `field=@file;type=...`, reads a form field
+		// from `field=<file`, and fetches `file://` URLs; dd reads `if=file`.
+		switch name {
+		case "curl":
+			if i := strings.IndexAny(text, "@<"); i == 0 || (i > 0 && text[i-1] == '=') {
+				text, _, _ = strings.Cut(text[i+1:], ";")
+			}
+		case "dd":
+			text = strings.TrimPrefix(text, "if=")
 		default:
-			return false
+			if _, file, ok := strings.Cut(text, "=@"); ok {
+				text = file
+			}
 		}
-	})
-	for _, f := range fields {
-		if t := classify(f); t > worst {
-			worst, worstPath = t, f
+		add(strings.TrimPrefix(strings.TrimPrefix(text, "@"), "file://"))
+	}
+	if name == "yq" && words == 1 && yqDataExts[path.Ext(script)] {
+		add(script)
+	}
+	return out
+}
+
+// copyValueOptions are the long options of the copy commands that take the
+// next word, which is a pattern, a mode or a program and never a source:
+// `rsync --exclude '.env*'` leaves env files where they are.
+var copyValueOptions = map[string]bool{
+	"--exclude": true, "--include": true, "--exclude-from": true, "--include-from": true, "--filter": true,
+	"--files-from": true, "--rsh": true, "--rsync-path": true, "--chmod": true, "--chown": true,
+	"--link-dest": true, "--compare-dest": true, "--copy-dest": true, "--backup-dir": true, "--suffix": true,
+	"--log-file": true, "--partial-dir": true, "--temp-dir": true, "--max-size": true, "--min-size": true,
+	"--timeout": true, "--port": true, "--info": true, "--debug": true, "--out-format": true,
+	"--mode": true, "--owner": true, "--group": true,
+}
+
+// copyValueLetters are their short options that do the same, per command.
+var copyValueLetters = map[string]string{
+	"rsync": "efTBM", "install": "mogS", "cp": "S", "mv": "S", "ln": "S",
+}
+
+// copySources returns the files a cp, mv, ln, install or rsync call reads:
+// every operand but the last, which is where it writes. When that place is
+// itself a secret by name (`cp ../main/.env .env`, `mv .env .env.bak`) the
+// call reads nothing as far as the session goes: the content is shown to no
+// one and the new file is guarded like the old. A place that cannot be read,
+// a directory, or another host proves no such thing.
+func copySources(req *hook.Request, c *shell.Call) []string {
+	name := c.Name()
+	var words []shell.Arg
+	// into is set by -t, which names the directory first and makes every
+	// operand a source. rsync's -t is another option.
+	into, options := false, true
+	args := c.Args[1:]
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		text := a.Text
+		if !a.Literal {
+			text = strings.TrimLeft(text, `"'`)
+		}
+		switch {
+		case options && a.Literal && text == "--":
+			options = false
+		case options && strings.HasPrefix(text, "--target-directory"):
+			into = true
+			if !strings.Contains(text, "=") {
+				i++
+			}
+		case options && strings.HasPrefix(text, "--"):
+			if copyValueOptions[text] {
+				i++
+			}
+		case options && strings.HasPrefix(text, "-") && text != "-":
+			last := text[len(text)-1:]
+			switch {
+			case name != "rsync" && strings.Contains(text, "t"):
+				into = true
+				if last == "t" {
+					i++
+				}
+			case strings.Contains(copyValueLetters[name], last):
+				i++
+			}
+		default:
+			words = append(words, a)
 		}
 	}
-	return worst, worstPath
+	if !into && len(words) > 0 {
+		place := words[len(words)-1]
+		words = words[:len(words)-1]
+		if place.Literal && isPathWord(place.Text) && !strings.Contains(place.Text, ":") &&
+			secret(req, place.Text, c.Dir, true) {
+			return nil
+		}
+	}
+	var out []string
+	for _, w := range words {
+		if w.Literal && isPathWord(w.Text) {
+			out = append(out, w.Text)
+		}
+	}
+	return out
+}
+
+// gitTextFlags take a value that is prose or a pattern, never a path the call
+// shows.
+var gitTextFlags = map[string]bool{
+	"-m": true, "--message": true, "--author": true, "--grep": true, "-S": true, "-G": true,
+	"--format": true, "--pretty": true, "-n": true,
+}
+
+// gitSummaryFlags make diff, show and log print file names and counts in place
+// of content.
+var gitSummaryFlags = map[string]bool{
+	"--stat": true, "--name-only": true, "--name-status": true, "--numstat": true, "--shortstat": true,
+	"--quiet": true,
+}
+
+// isGitPatchFlag reports an option that makes log print content: -p, a
+// context width (-U3), a combined diff (-c, --cc) or a line range (-L), alone
+// or in a cluster (`-1p`, `-pU3`).
+func isGitPatchFlag(text string) bool {
+	switch {
+	case strings.HasPrefix(text, "--"):
+		return text == "--cc" || strings.HasPrefix(text, "--patch") || strings.HasPrefix(text, "--unified")
+	case !strings.HasPrefix(text, "-"):
+		return false
+	}
+	return strings.HasPrefix(text, "-L") || strings.ContainsAny(text, "pucU")
+}
+
+// isMessageCluster reports commit's short options ending in the message
+// flag, which takes the next word: `-am`, `-sam`.
+func isMessageCluster(text string) bool {
+	return len(text) > 2 && !strings.HasPrefix(text, "--") && strings.HasPrefix(text, "-") && strings.HasSuffix(text, "m")
+}
+
+// gitOperands returns the paths a git call shows or records. A `rev:path`
+// word names the path after the colon. A call that prints only names -- `log`
+// without -p, `diff --stat` -- has none. `git grep` is read as grep is.
+func gitOperands(args []shell.Arg) []string {
+	var out []string
+	sub := ""
+	patch, summary := false, false
+	// revPath adds the path of a `rev:path` word.
+	revPath := func(text string) {
+		if _, after, ok := strings.Cut(text, ":"); ok && !strings.Contains(text, "://") {
+			text = after
+		}
+		if isPathWord(text) {
+			out = append(out, text)
+		}
+	}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !a.Literal {
+			// `"$SHA":.env` still writes out the path it shows.
+			if j := strings.LastIndex(a.Text, ":"); sub != "" && j >= 0 && !strings.HasPrefix(strings.TrimLeft(a.Text, `"'`), "-") {
+				revPath(strings.Trim(a.Text[j+1:], `"'`))
+			}
+			continue
+		}
+		switch {
+		case sub == "" && (a.Text == "-C" || a.Text == "-c"):
+			i++
+		case gitTextFlags[a.Text], sub == "commit" && isMessageCluster(a.Text):
+			i++
+		case sub != "" && isGitPatchFlag(a.Text):
+			patch = true
+			// `-L1,5:file` names the file whose lines it prints.
+			if strings.HasPrefix(a.Text, "-L") {
+				revPath(a.Text)
+			}
+		case gitSummaryFlags[a.Text]:
+			summary = true
+		case strings.HasPrefix(a.Text, "-"):
+		case sub == "":
+			sub = a.Text
+			switch {
+			case gitNamesOnly[sub]:
+				return nil
+			case sub == "grep":
+				return operands("grep", args[i+1:])
+			}
+		default:
+			revPath(a.Text)
+		}
+	}
+	if !patch && (summary || sub == "log") {
+		return nil
+	}
+	return out
+}
+
+// isPathWord reports whether text could be a file's path: one word with none
+// of the characters that make it code, prose, an assignment or a URL. `[]`
+// and `].` mark a query expression (`Items[].Key`, `.tree[0].path`).
+func isPathWord(text string) bool {
+	return text != "" && !strings.ContainsAny(text, "$`;&|<>(){}!\\\"'=,") &&
+		!strings.Contains(text, "[]") && !strings.Contains(text, "].") &&
+		strings.IndexFunc(text, unicode.IsSpace) < 0 && !wholeURL.MatchString(text)
+}
+
+func denied(action, p string) hook.Verdict {
+	return hook.Denied(fmt.Sprintf("Blocked: this command %s the credential file %q. Reading, copying, sourcing "+
+		"or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template "+
+		"variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, "+
+		"rm and `git status` run. If %q is not a file here but a pattern or code, pass it through the "+
+		"command's own option for that (`rg -e`, `sed -e`) or put the script in a file.", action, p, p))
 }

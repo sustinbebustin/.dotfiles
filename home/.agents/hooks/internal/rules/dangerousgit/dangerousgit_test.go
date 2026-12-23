@@ -1,6 +1,9 @@
 package dangerousgit
 
 import (
+	"errors"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -8,756 +11,416 @@ import (
 	"agent-hooks/internal/hook"
 )
 
-func decide(cmd string) hook.Verdict {
-	return Check(hook.NewRequest("Bash", "", "", cmd))
+// repo is the fake checkout the tests run in.
+type repo struct {
+	// branch is what is checked out; "" is a detached HEAD or no repository.
+	branch string
+	// remotes maps a remote's name to its URLs; nil means they cannot be read.
+	remotes map[string][]string
+	// branches are the other branches that exist, local or remote-tracking,
+	// which `git checkout <name>` switches to. Any other name is a path.
+	branches []string
+	// missing are directories that do not exist yet.
+	missing []string
+	// pushRemotes are the values of remote.pushDefault and
+	// branch.<name>.pushRemote.
+	pushRemotes []string
 }
 
-// TestLocalDiscards pins that discarding local work runs unprompted wherever
-// git runs, and that the same shapes still ask once they could publish.
-func TestLocalDiscards(t *testing.T) {
-	cases := []struct {
-		name     string
-		cmd      string
-		decision string
-	}{
-		{"reset --hard", `git reset -q --hard HEAD~1`, "allow"},
-		{"reset --hard behind -C in a variable", `LD=/srv/wt/ld; git -C "$LD" reset -q --hard "$T"`, "allow"},
-		{"clean", `git clean -fdq packages docs`, "allow"},
-		{"branch -D", `git branch -D feat/x`, "allow"},
-		{"branch -D in a loop over -C", `for r in backend frontend; do git -C $r branch -D wt/agent-a1; done`, "allow"},
-		{"branch --delete --force", `git branch --delete --force feat/x`, "allow"},
-		{"tag -d", `git tag -d v1`, "allow"},
-
-		{"push to main", `git branch -D wt/x && git push origin main`, "ask"},
-		{"push deleting a remote tag", `git tag -d v1 && git push origin :refs/tags/v1`, "ask"},
-		{"push deleting a remote branch", `git branch -D feat/x && git push origin --delete feat/x`, "ask"},
-		{"an inline alias that pushes", `git -c alias.d='push origin main' d`, "ask"},
-		{"subcommand in a variable", `X="push --force origin main"; git $X --hard`, "ask"},
-		{"interactive rebase, whose editor runs commands", `git rebase -i HEAD~3`, "ask"},
-
-		// What used to hide behind the discard prompt: words before the
-		// subcommand that become a push. X='. push origin main --repo' makes
-		// `git -C $X clean` run `git -C . push origin main --repo clean`.
-		{"-C in an unquoted variable", `git -C $X clean -fd`, "deny"},
-		{"-C in an unquoted substitution", `git -C $(cat f) clean -fd`, "deny"},
-		{"-C with a glob", `git -C * clean -fd`, "deny"},
-		{"-C with a zsh split", `git -C $=X clean -fd`, "ask"},
-		{"-C in a quoted variable", `git -C "$X" clean -fd`, "allow"},
-		// Arithmetic can rebind IFS where the census does not look, and the
-		// loop item then splits into a push.
-		{"IFS rebound by an integer variable", `declare -i N; N=IFS=1; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
-		{"IFS rebound by a zsh integer", `integer N; N=IFS=1; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
-		{"IFS rebound in a test comparison", `[[ 1 -eq IFS=1 ]]; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
-		{"IFS rebound by test -eq", `[ 1 -eq IFS=1 ]; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
-		{"IFS rebound in a subscript", `: ${a[IFS=1]}; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
-		{"IFS rebound in an assigned subscript", `a[IFS=1]=z; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
-		{"IFS rebound in a slice", `: ${x:IFS=1}; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
-		{"IFS rebound in a C-style loop", `for ((IFS=1; 0; )); do :; done; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
-		{"IFS rebound through a value arithmetic evaluates", `a=IF; b=S=1; c=$a$b; (( c )); for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
-		{"IFS rebound in an unset subscript", `unset 'a[IFS=1]'; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
-		{"IFS rebound in a zsh subscript", `: $a[IFS=1]; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
-		{"IFS rebound in a -v subscript", `[[ -v a[IFS=1] ]]; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
-		{"IFS rebound through an indirect subscript", `n='a[IFS=1]'; : ${!n}; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
-		{"pure arithmetic leaves the loop readable", `: $((1+2)); for r in backend frontend; do git -C $r status; done`, "allow"},
-		{"arithmetic on a counter leaves the loop readable", `n=0; for r in backend frontend; do n=$((n+1)); [ $n -ge 5 ] && break; git -C $r status; done`, "allow"},
-		{"arithmetic on a name holding text", `n=IFS=1; (( n )); for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
-		{"arithmetic on a name read from input", `read n; [ $n -ge 1 ]; for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
-		{"arithmetic on an inherited name", `(( n )); for X in .1push1origin1main1--repo; do git -C $X status; done`, "deny"},
-		// zsh's numeric glob, under globsubst and nullglob, can drop the word.
-		{"loop item holding a zsh numeric glob", `for X in 'q<->'; do git -C $X status push; done`, "deny"},
-		// A config value or environment variable that names a command git runs.
-		{"-c core.fsmonitor", `git -c core.fsmonitor='git push origin HEAD:refs/heads/x; :' reset --hard`, "ask"},
-		{"-c core.pager", `git -c core.pager='gh repo delete o/r' status`, "ask"},
-		{"-c core.sshCommand", `git -c core.sshCommand='sh -c x' fetch`, "ask"},
-		{"-c in a variable", `git -c "$K" status`, "ask"},
-		{"--config-env", `V=push; git --config-env=alias.x=V x origin main`, "ask"},
-		{"--config-env, separate", `git --config-env alias.x=V x origin main`, "ask"},
-		{"--exec-path", `git --exec-path=/tmp/bin status`, "ask"},
-		{"GIT_CONFIG_COUNT", `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=push git x origin main`, "ask"},
-		{"GIT_CONFIG_PARAMETERS", `GIT_CONFIG_PARAMETERS="'alias.x=push'" git x origin main`, "ask"},
-		{"GIT_PAGER exported", `export GIT_PAGER='git push origin main'; git log`, "ask"},
-		{"GIT_EXTERNAL_DIFF through env", `env GIT_EXTERNAL_DIFF='git push origin main' git diff`, "ask"},
-		// Plain data keys run unprompted.
-		{"-c user identity", `git -c user.name=t -c user.email=t@e.invalid commit -qm x`, "allow"},
-		{"-c advice", `git -c advice.detachedHead=false checkout v1`, "allow"},
-		{"-c rerere", `git -C backend -c rerere.enabled=false rebase --continue`, "allow"},
+// fake replaces the places the rule reads a real repository from, and clears
+// the variables that would move git or gh elsewhere.
+func fake(t *testing.T, r *repo) {
+	t.Helper()
+	oldBranch, oldRemotes, oldExists, oldRef, oldTarget := currentBranch, readRemotes, dirExists, branchExists, pushTarget
+	t.Cleanup(func() {
+		currentBranch, readRemotes, dirExists, branchExists, pushTarget = oldBranch, oldRemotes, oldExists, oldRef, oldTarget
+	})
+	currentBranch = func(string) (string, bool) { return r.branch, r.branch != "" }
+	// The branch named tracks-main pushes to main; the rest push to their own name.
+	pushTarget = func(_, branch string) (string, bool) { return "main", branch == "tracks-main" }
+	readRemotes = func(string) (repoRemotes, error) {
+		if r.remotes == nil {
+			return repoRemotes{}, errors.New("not a repository")
+		}
+		return repoRemotes{urls: r.remotes, pushRemotes: r.pushRemotes}, nil
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := decide(tc.cmd); got.Decision.String() != tc.decision {
-				t.Errorf("decision = %q, want %q (reason: %s)", got.Decision, tc.decision, got.Reason)
+	dirExists = func(dir string) bool { return !slices.Contains(r.missing, dir) }
+	branchExists = func(_, name string) bool { return slices.Contains(r.branches, name) }
+	for _, name := range os.Environ() {
+		if k, _, _ := strings.Cut(name, "="); strings.HasPrefix(k, "GIT_") || strings.HasPrefix(k, "GH_") {
+			t.Setenv(k, "") // registers the restore of the original value
+			if err := os.Unsetenv(k); err != nil {
+				t.Fatalf("unsetting %s: %v", k, err)
 			}
-		})
-	}
-}
-
-// TestGrants pins what a session's grant covers: the plain form of each
-// operation it names, read exactly, and nothing else that asks.
-func TestGrants(t *testing.T) {
-	merge := grant.Ops{grant.PRMerge}
-	deploy := grant.Ops{grant.PRMerge, grant.WorkflowRun, grant.ReleaseCreate, grant.PushMain}
-	cases := []struct {
-		name     string
-		granted  grant.Ops
-		cmd      string
-		decision string
-	}{
-		{"merge as the skill writes it", merge, `(cd frontend && gh pr merge 4 --merge --delete-branch --admin)`, "allow"},
-		{"plain merge", merge, `gh pr merge 4`, "allow"},
-		{"merge with an expanded number", merge, `gh pr merge "$n" --admin`, "allow"},
-		{"merge with an expansion in its name", merge, `gh pr merge"$x" 4`, "ask"},
-		{"merge in a nested script", merge, `bash -c 'gh pr merge 4'`, "allow"},
-		{"merge in a nested script that lost an expansion", merge, `bash -c "gh pr merge $n"`, "ask"},
-		{"close is not a merge", merge, `gh pr close 4`, "ask"},
-		{"repo delete stays denied", merge, `gh pr merge 4 && gh repo delete o/r`, "deny"},
-
-		// A merge grant waives the merge alone.
-		{"merge grant: release", merge, `gh release create v1`, "ask"},
-		{"merge grant: workflow", merge, `gh workflow run roll.yml -f tag=v1`, "ask"},
-		{"merge grant: push to main", merge, `git push origin main`, "ask"},
-
-		// The deploy skill's own commands.
-		{"deploy: version PR merge", deploy, `gh pr merge 12 -R o/fe --merge`, "allow"},
-		{"deploy: workflow dispatch", deploy, `gh workflow run roll-api-prod.yml -R o/be --ref main -f tag=v1.2.3`, "allow"},
-		{"deploy: release", deploy, `gh release create v1.2.3 --target abc --title v1.2.3 --notes-file /tmp/n`, "allow"},
-		{"deploy: push the changelog", deploy, `git -C backend push origin main`, "allow"},
-		{"deploy: push to master", deploy, `git push origin master`, "allow"},
-
-		{"deploy: workflow with an expanded input", deploy, `gh workflow run prebuild.yml -f sha=$head`, "allow"},
-		{"deploy: release with an expanded target", deploy, `gh release create v1 --target "$(git rev-parse HEAD)"`, "allow"},
-
-		// Only the plain form of each is waived, and a command an expansion
-		// runs is still judged.
-		{"deploy: expansion that deletes a repo", deploy, `gh release create v1 --notes "$(gh repo delete o/r)"`, "deny"},
-		{"deploy: workflow in a nested script that lost an expansion", deploy, `bash -c "gh workflow run $w"`, "ask"},
-		{"deploy: force push to main", deploy, `git push --force origin main`, "ask"},
-		{"deploy: forced refspec to main", deploy, `git push origin +main`, "ask"},
-		{"deploy: deleting main", deploy, `git push origin :main`, "ask"},
-		{"deploy: bare push", deploy, `git push`, "ask"},
-		{"deploy: push with an expanded branch", deploy, `git push origin "$b"`, "ask"},
-		{"deploy: release delete", deploy, `gh release delete v1`, "ask"},
-		{"deploy: run cancel", deploy, `gh run cancel 9`, "ask"},
-		{"deploy: repo delete", deploy, `gh repo delete o/r`, "deny"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			req := hook.NewRequest("Bash", "", "", tc.cmd)
-			req.Granted = tc.granted
-			got := hook.Merge(checkWithNested(req))
-			if got.Decision.String() != tc.decision {
-				t.Fatalf("decision = %q, want %q (reason: %s)", got.Decision, tc.decision, got.Reason)
-			}
-		})
-	}
-}
-
-// checkWithNested runs Check over the command and the scripts it hands to a
-// nested shell, as the dispatcher does for this rule.
-func checkWithNested(req *hook.Request) []hook.Verdict {
-	verdicts := []hook.Verdict{Check(req)}
-	for _, sub := range req.Embedded() {
-		verdicts = append(verdicts, Check(sub))
-	}
-	return verdicts
-}
-
-func TestDecide(t *testing.T) {
-	cases := []struct {
-		name     string
-		cmd      string
-		decision string
-	}{
-		// gh api: explicit method flag.
-		// gh finds its command past flags (`gh pr -R o/r merge 12` merges), so
-		// a flag before a later word hides which command runs.
-		{"flag between pr and merge", `gh pr -R o/r merge 12`, "ask"},
-		{"flag= between pr and merge", `gh pr --repo=o/r merge 12`, "ask"},
-		{"flag between release and create", `gh release -R o/r create v1`, "ask"},
-		{"flag before the command", `gh -R o/r pr merge 12`, "ask"},
-		{"flag before api", `gh -R o/r api -X DELETE /repos/o/r`, "ask"},
-		{"version flag alone", `gh --version`, "allow"},
-		{"help flag after a group", `gh pr --help`, "allow"},
-		{"api plain read", `gh api /repos/o/r`, "allow"},
-		{"api -X POST", `gh api /x -X POST`, "ask"},
-		{"api -XPOST attached", `gh api /x -XPOST`, "ask"},
-		{"api --method POST", `gh api /x --method POST`, "ask"},
-		{"api --method=POST", `gh api /x --method=POST`, "ask"},
-		{"api --method PUT", `gh api /x --method PUT --input body.json`, "ask"},
-		{"api --method=patch lowercase", `gh api /x --method=patch`, "ask"},
-		{"api --method GET", `gh api /x --method GET`, "allow"},
-		{"api -X trailing with no value", `gh api /x -X`, "allow"},
-
-		// gh api: DELETE cannot be undone, so it is refused outright.
-		{"api -X DELETE", `gh api /x -X DELETE`, "deny"},
-		{"api --method=delete lowercase", `gh api /x --method=delete`, "deny"},
-		{"api last method wins: DELETE", `gh api /x -X POST -X DELETE`, "deny"},
-
-		// gh api: request parameters imply POST when no method is given.
-		{"api -f field", `gh api /repos/o/r/issues -f title=bug`, "ask"},
-		{"api --raw-field", `gh api /repos/o/r/issues --raw-field title=bug`, "ask"},
-		{"api -F typed field", `gh api /repos/o/r/issues -F draft=true`, "ask"},
-		{"api --field", `gh api /repos/o/r/issues --field draft=true`, "ask"},
-		{"api --field= attached", `gh api /x --field=draft=true`, "ask"},
-		{"api --raw-field= attached", `gh api /x --raw-field=title=bug`, "ask"},
-		{"api -f attached", `gh api /x -ftitle=bug`, "ask"},
-
-		// A request body implies POST the same way parameters do.
-		{"api --input file", `gh api /x --input body.json`, "ask"},
-		{"api --input= attached", `gh api /x --input=body.json`, "ask"},
-		{"api --input from stdin", `gh api /x --input -`, "ask"},
-
-		// An explicit read method turns parameters into a query string.
-		{"api GET with fields is a read", `gh api /search/issues --method GET -f q=repo:o/r`, "allow"},
-		{"api --method=GET with fields is a read", `gh api /search/issues --method=GET -f q=x`, "allow"},
-		{"api --input with explicit GET is a read", `gh api /x --input body.json --method GET`, "allow"},
-		{"api mutating method still wins over fields", `gh api /x --method PATCH -f a=b`, "ask"},
-
-		// gh api graphql: a document that cannot hold a mutation is a read, though
-		// GraphQL only travels by POST.
-		{"graphql query", `gh api graphql -f query='{ viewer { login } }'`, "allow"},
-		{"graphql named query with variables", `gh api graphql -F owner=o -f name=r -f query='query($owner:String!,$name:String!){ repository(owner:$owner,name:$name){ id } }' --jq .data`, "allow"},
-		{"graphql --raw-field query", `gh api graphql --raw-field query='{ viewer { login } }'`, "allow"},
-		{"graphql --raw-field= query", `gh api graphql --raw-field=query='{ viewer { login } }'`, "allow"},
-		{"graphql query after the flags", `gh api -f query='{ viewer { login } }' graphql`, "allow"},
-		{"graphql mutation", `gh api graphql -f query='mutation { closeIssue(input:{issueId:"x"}) { clientMutationId } }'`, "ask"},
-		{"graphql mutation beside a query", `gh api graphql -f query='query A { viewer { login } } mutation B { x }' -f operationName=B`, "ask"},
-		{"graphql second query field is a mutation", `gh api graphql -f query='{ viewer { login } }' -f query='mutation { x }'`, "ask"},
-		{"graphql subscription", `gh api graphql -f query='subscription { x }'`, "ask"},
-		{"graphql query from a file", `gh api graphql -F query=@q.graphql`, "ask"},
-		{"graphql typed query field", `gh api graphql -F query='{ viewer { login } }'`, "ask"},
-		{"graphql typed query beside a raw one", `gh api graphql -f query='{ viewer { login } }' -F query=@m.graphql`, "ask"},
-		{"graphql query from a variable", `gh api graphql -f query="$Q"`, "ask"},
-		{"graphql query from a substitution", `gh api graphql -f query="$(cat q.graphql)"`, "ask"},
-		{"graphql query partly from a variable", `gh api graphql -f query="{ viewer { login } } $Q"`, "ask"},
-		{"graphql body from a file", `gh api graphql --input body.json`, "ask"},
-		{"graphql body beside a query", `gh api graphql -f query='{ viewer { login } }' --input body.json`, "ask"},
-		{"graphql with no query", `gh api graphql -f owner=o`, "ask"},
-		{"graphql endpoint from a variable", `gh api "$E" -f query='{ viewer { login } }'`, "ask"},
-		{"graphql-looking field on a REST endpoint", `gh api repos/o/r/issues -f query='{ viewer { login } }'`, "ask"},
-		{"graphql endpoint after --", `gh api -f query='{ viewer { login } }' -- graphql`, "ask"},
-		{"graphql two endpoints", `gh api graphql repos/o/r/issues -f query='{ viewer { login } }'`, "ask"},
-		{"graphql explicit DELETE", `gh api graphql -X DELETE -f query='{ viewer { login } }'`, "deny"},
-		{"graphql explicit POST", `gh api graphql -X POST -f query='{ viewer { login } }'`, "allow"},
-		{"graphql explicit PATCH", `gh api graphql -X PATCH -f query='{ viewer { login } }'`, "ask"},
-
-		// Read-only flags near the field flags must not trip the match.
-		{"api --jq is not a field", `gh api /x --jq '.name'`, "allow"},
-		{"api -q is not a field", `gh api /x -q '.name'`, "allow"},
-		{"api --paginate is not a field", `gh api /x --paginate`, "allow"},
-		{"api -H header is not a field", `gh api /x -H 'Accept: application/json'`, "allow"},
-
-		// Shorthands bundle, and only the last letter takes a value.
-		{"api -if bundle", `gh api /x -if title=bug`, "ask"},
-		{"api -iX bundle", `gh api /x -iX DELETE`, "deny"},
-		{"api -iXDELETE bundle attached", `gh api /x -iXDELETE`, "deny"},
-		{"api -X=POST drops the equals", `gh api /x -X=POST`, "ask"},
-		{"api -f=k=v drops the equals", `gh api /x -f=title=bug`, "ask"},
-		{"graphql -if bundle", `gh api graphql -if query='{ viewer { login } }'`, "allow"},
-		{"graphql -f=query= drops the equals", `gh api graphql -f=query='mutation { x }'`, "ask"},
-		{"api -iX GET bundle is a read", `gh api /x -iX GET -f q=x`, "allow"},
-
-		// A value is not the flag it looks like.
-		{"api -q consumes the next token", `gh api /x -q -f`, "allow"},
-		{"api --jq consumes the next token", `gh api /x --jq -f`, "allow"},
-		{"api -H consumes the next token", `gh api /x -H -f`, "allow"},
-		{"api -- ends the flags", `gh api /x -- -f a=b`, "allow"},
-
-		// The real call the gh-fix-ci skill makes.
-		{"skill job-log fetch stays allowed", `gh api "/repos/o/r/actions/jobs/123/logs"`, "allow"},
-
-		// gh api: an expansion inside a quoted endpoint is still that one
-		// operand, so the call reads whatever the expansion holds.
-		{"api endpoint with a quoted variable", `gh api "repos/o/r/contents/$f?ref=abc" --jq .content`, "allow"},
-		{"api endpoint with a loop variable", `for f in a.rs b.rs; do gh api "repos/o/r/contents/src/$f?ref=abc" --jq .content | base64 -d; done`, "allow"},
-		{"api endpoint with a positional parameter", `g(){ gh api "repos/o/r/contents/$1?ref=$B" --jq .content | base64 -d; }; g src/x.ts`, "allow"},
-		{"api endpoint with a substitution", `gh api "repos/o/r/commits/$(git rev-parse HEAD)" --jq .sha`, "allow"},
-		{"api endpoint after a header", `gh api -H 'Accept: application/vnd.github.raw' "repos/$r/contents/package.json?ref=$T"`, "allow"},
-		{"api endpoint with a quoted variable and a default", `gh api "repos/o/r/commits/${S:-main}"`, "allow"},
-		// What a variable was assigned earlier is not trusted: a trap, a
-		// stored function or a NUL in the value can make it something else.
-		// Where quoting the word is all the call lacks, the stop is a deny
-		// that says so (see TestGhAPIQuoteHint).
-		{"api endpoint with an assigned unquoted variable", `S=9b4fccf; gh api repos/o/r/git/trees/$S?recursive=1 --jq '.tree[].path'`, "deny"},
-		{"api endpoint that is an assigned variable", `V=repos/x; gh api $V`, "ask"},
-		{"api variable rewritten by a trap", `trap 'V=-XDELETE' DEBUG; V=repos/x; gh api $V`, "ask"},
-		{"api variable holding a NUL", `V=$'repos/x\0-fq=1'; gh api $V`, "ask"},
-		// A default or alternative that is "$@" or an array is several words
-		// even inside double quotes.
-		{"api endpoint defaulting to the arguments", `set -- a -XPOST; gh api "repos/${u:-$@}"`, "ask"},
-		{"api endpoint defaulting to an array", `a=(b -XPOST); gh api "repos/${u:-${a[@]}}"`, "ask"},
-		{"api header defaulting to the arguments", `set -- a -XPOST; gh api repos/x -H "${u:-$@}"`, "ask"},
-		{"api jq filter with a quoted variable", `gh api "repos/o/r/tags" --jq ".[] | select(.name == \"$n\")"`, "allow"},
-		{"api GET field with a quoted variable", `gh api /search/issues --method GET -f q="repo:$r"`, "allow"},
-		// A for-loop variable is one of the loop's items; written out plainly,
-		// each is one word, so the endpoint still starts as it is written.
-		{"api endpoint with an unquoted loop variable", `for r in actions/checkout oven-sh/setup-bun; do gh api repos/$r/releases/latest --jq .tag_name; done`, "allow"},
-		{"api loop item that splits", `for r in "o/r -XDELETE"; do gh api repos/$r; done`, "deny"},
-		{"api loop item that globs", `for r in *; do gh api repos/$r; done`, "deny"},
-		{"api loop variable as the whole word", `for r in -XDELETE; do gh api /x $r; done`, "ask"},
-		{"api loop variable after its loop", `for r in a b; do :; done; gh api repos/$r`, "deny"},
-		{"api loop variable reassigned in the body", `for r in a b; do r="x -XDELETE"; gh api repos/$r; done`, "deny"},
-		{"api loop variable with a zsh subscript", `for r in a b; do gh api repos/$r[1]; done`, "ask"},
-		{"api loop variable with a zsh substitution", `for v in a; do gh api repos/x$v:s/a/b\ -XPOST/; done`, "deny"},
-		{"api loop item holding a NUL", `for v in $'a\0-XDELETE'; do gh api repos/a$v; done`, "deny"},
-		{"api loop variable rewritten by a trap", `trap 'r="x -XDELETE"' DEBUG; for r in a b; do gh api repos/$r; done`, "deny"},
-		{"api loop variable as a header value", `for v in a:b c:d; do gh api repos/x -H $v; done`, "allow"},
-		{"api loop variable with IFS rebound", `IFS=/; for r in a/-XDELETE; do gh api repos/$r; done`, "deny"},
-		// Unquoted, an unknown value splits into words, and any of them can be a flag.
-		{"api endpoint with an unquoted variable", `gh api repos/$r/releases/latest --jq .tag_name`, "deny"},
-		{"api endpoint with an unquoted substitution", `gh api repos/o/r/commits/$(git rev-parse HEAD)`, "deny"},
-		// With nothing literal in front, the expansion can itself be a flag.
-		{"api endpoint that is all variable", `gh api "$E"`, "ask"},
-		{"api endpoint starting with a variable", `gh api "$x/repos/o/r"`, "ask"},
-		{"api word that is a dash and a variable", `gh api /x "-$x"`, "ask"},
-		{"api word that is two dashes and a variable", `gh api /x "--$x" -X DELETE`, "deny"},
-		{"api extra arguments in a variable", `gh api /x $FLAGS`, "ask"},
-		{"api extra arguments from the caller", `a(){ gh api /x "$@"; }; a -X DELETE`, "ask"},
-		{"api extra arguments in an array", `gh api /x "${A[@]}"`, "ask"},
-		// A method the guard cannot read may be DELETE.
-		{"api method in a variable", `gh api /x -X "$M"`, "ask"},
-		{"api method in a variable, attached", `gh api /x -X"$M"`, "ask"},
-		{"api --method in a variable", `gh api /x --method "$M"`, "ask"},
-		{"api --method= in a variable", `gh api /x --method="$M"`, "ask"},
-		{"api method assigned DELETE", `M=DELETE; gh api /x -X $M`, "ask"},
-		{"api header in an unquoted variable", `gh api /x -H $h`, "deny"},
-		// What the call does is judged as before.
-		{"api expanded endpoint with a field", `gh api "repos/$r/issues" -f title=bug`, "ask"},
-		{"api expanded endpoint with DELETE", `gh api "repos/$r" -X DELETE`, "deny"},
-		{"api expanded endpoint with an expanded method", `gh api "repos/$r" -X "$M"`, "ask"},
-		{"api expanded endpoint running a denied call", `gh api "repos/$(gh repo delete o/r)/x"`, "deny"},
-		{"api spelled with a variable", `gh ap"$i" /x`, "ask"},
-		{"api in a variable", `gh "$a" "repos/$r"`, "ask"},
-		{"api spelled with a glob", `gh a* /x -X DELETE`, "ask"},
-		// The same for git: the word where the subcommand goes decides
-		// everything read after it.
-		{"git subcommand in a variable", `X="push --force origin main"; git $X`, "ask"},
-		{"git subcommand in a quoted variable", `git "$sub" origin main`, "ask"},
-		{"git subcommand from the caller", `g(){ git -C /x "$@"; }; g push origin main`, "ask"},
-		{"git subcommand spelled with a glob", `git pus* --force origin main`, "ask"},
-		{"git subcommand written out after -C", `git -C /srv/x status --short`, "allow"},
-		// zsh reads a subscript or modifier written after an unbraced $NAME
-		// as part of the expansion, and `[@]` is several words even in quotes.
-		{"api endpoint with a zsh array subscript", `x=(o/r -XDELETE); gh api "repos/$x[@]"`, "ask"},
-		{"api endpoint with zsh's argv array", `f(){ gh api "/repos/$argv[@]"; }; f o/r -XDELETE`, "ask"},
-		{"api header value with a zsh array subscript", `x=(a:b -XDELETE); gh api /repos/o/r -H "$x[@]"`, "ask"},
-		{"api pinned variable with a zsh subscript", `V=a-XDELETE; gh api "$V[2,-1]" /repos/o/r`, "ask"},
-		{"api pinned variable with a zsh subscript, later word", `V=a-XDELETE; gh api /repos/o/r "$V[2,-1]"`, "ask"},
-		{"api pinned variable with a zsh tail modifier", `V=x/-XDELETE; gh api "$V:t" /repos/o/r`, "ask"},
-		{"api pinned variable with a zsh case modifier", `V=-xdelete; gh api "$V:u" /repos/o/r`, "ask"},
-		{"api pinned variable with a zsh substitution", `V=aDELETE; gh api "$V:s/a/-X/" /repos/o/r`, "ask"},
-		{"api variable rewritten through its tied array", `CDPATH=/a; cdpath=(-XDELETE); gh api "$CDPATH" /repos/o/r`, "ask"},
-		{"api zsh splitting flag in quotes", `gh api "repos/$=x"`, "ask"},
-		// An unquoted variable pinned to nothing is no argument at all, so the
-		// word after it takes its place.
-		{"api method value that vanishes", `E=''; gh api /x -X $E DELETE`, "ask"},
-		// A glob can match a file named like a flag.
-		{"api glob that can be a flag", `gh api /repos/o/r -X*`, "deny"},
-		{"api bare glob", `gh api /repos/o/r *`, "deny"},
-		{"api glob with a wildcard first", `gh api /repos/o/r ?XDELETE`, "deny"},
-		{"api glob as a flag value", `gh api /repos/o/r --jq .[0] -q -XDELETE`, "deny"},
-		{"api endpoint with a query string unquoted", `gh api repos/o/r/pulls?state=open --jq '.[].number'`, "allow"},
-		{"api endpoint with gh placeholders unquoted", `gh api repos/{owner}/{repo}/pulls`, "allow"},
-		// DELETE spelled out beside an expansion is still DELETE when the
-		// expansion is empty.
-		{"api DELETE with a trailing variable", `gh api /x -X DELETE"$e"`, "deny"},
-		{"api DELETE attached, with a trailing variable", `gh api /x -XDELETE"$e"`, "deny"},
-		{"api --method=DELETE with a trailing variable", `gh api /x --method=DELETE"$e"`, "deny"},
-		{"api DELETE with a leading variable", `gh api /x -X "$e"DELETE`, "deny"},
-		{"api --method DELETE with a variable inside", `gh api /x --method "DELETE$e"`, "deny"},
-
-		// gh subcommands a human decides case by case.
-		{"gh pr close", `gh pr close 12`, "ask"},
-		{"gh pr close --delete-branch", `gh pr close 12 --delete-branch`, "ask"},
-		{"gh issue delete", `gh issue delete 3 --yes`, "ask"},
-		{"gh release delete", `gh release delete v1`, "ask"},
-		{"gh repo rename", `gh repo rename new-name`, "ask"},
-		{"gh repo archive", `gh repo archive o/r --yes`, "ask"},
-		{"gh repo edit", `gh repo edit o/r --visibility public --accept-visibility-change-consequences`, "ask"},
-		{"gh repo edit description", `gh repo edit --description x`, "ask"},
-		{"gh secret set", `gh secret set TOKEN --body x`, "ask"},
-		{"gh secret delete", `gh secret delete TOKEN`, "ask"},
-		{"gh secret remove alias", `gh secret remove TOKEN`, "ask"},
-		{"gh variable set", `gh variable set NAME --body x`, "ask"},
-		{"gh variable delete", `gh variable delete NAME`, "ask"},
-		{"gh variable remove alias", `gh variable remove NAME`, "ask"},
-		// Reading the same things runs unprompted.
-		{"gh repo view", `gh repo view o/r --json visibility`, "allow"},
-		{"gh repo unarchive", `gh repo unarchive o/r --yes`, "allow"},
-		{"gh secret list", `gh secret list`, "allow"},
-		{"gh variable list", `gh variable list`, "allow"},
-		{"gh variable get", `gh variable get NAME`, "allow"},
-		// Deleting a repository stays refused outright.
-		{"gh repo delete", `gh repo delete o/r`, "deny"},
-		{"gh repo delete --yes", `gh repo delete o/r --yes`, "deny"},
-		{"gh release create", `gh release create v1`, "ask"},
-		{"gh pr merge", `gh pr merge 4`, "ask"},
-		{"gh pr create", `gh pr create --fill`, "allow"},
-		{"gh pr view", `gh pr view --json number`, "allow"},
-		{"gh run view", `gh run view 1 --log`, "allow"},
-
-		// The first two words name the gh command. One that is not plain text
-		// could be any of them, a denied one included.
-		{"gh verb in a variable", `gh pr "$verb" 4`, "ask"},
-		{"gh repo verb in a variable", `gh repo "$verb" o/r --yes`, "ask"},
-		{"gh noun in a variable", `gh "$noun" delete o/r --yes`, "ask"},
-		{"gh whole command in a variable", `gh $cmd`, "ask"},
-		{"gh verb partly a variable", `gh repo del"$x" o/r`, "ask"},
-		{"gh verb from a command substitution", `gh pr $(echo merge) 4`, "ask"},
-		{"gh variable after the command's name", `gh pr view "$n" --json title`, "allow"},
-		{"gh one-word command", `gh status`, "allow"},
-		{"gh alone", `gh`, "allow"},
-
-		// The ticket workflow's gh calls run unprompted. Closing an issue is how
-		// a ticket resolves, and `gh issue reopen` undoes it.
-		{"gh issue create", `gh issue create --title t --body b --label needs-triage`, "allow"},
-		{"gh issue create sub-issue with blockers", `gh issue create --parent 1 --blocked-by 2,3 --title t --body b`, "allow"},
-		{"gh issue edit", `gh issue edit 4 --add-label ready-for-agent --add-blocked-by 2`, "allow"},
-		{"gh issue comment", `gh issue comment 4 --body done`, "allow"},
-		{"gh issue close", `gh issue close 4`, "allow"},
-		{"gh issue comment then close", `gh issue comment 4 --body done && gh issue close 4`, "allow"},
-		{"gh issue reopen", `gh issue reopen 4`, "allow"},
-		{"gh label create", `gh label create needs-triage`, "allow"},
-
-		// git push: a literally named feature branch runs unprompted.
-		{"push feature branch", `git push -u origin feat/x`, "allow"},
-		{"push feature branch -C", `git -C frontend push --set-upstream origin fix/y`, "allow"},
-		{"push HEAD to feature", `git push origin HEAD:feat/x`, "allow"},
-		{"push to refs/heads feature", `git push origin feat/x:refs/heads/feat/x`, "allow"},
-		{"push quoted branch", `git push -u origin "feat/x"`, "allow"},
-		{"push bundled quiet flags", `git push -uv origin feat/x`, "allow"},
-		{"push after --", `git push -u -- origin feat/x`, "allow"},
-		{"push feature then gh pr create", `git push -u origin feat/x && gh pr create --fill`, "allow"},
-
-		// git push: anything that could reach main, or that the guard cannot name.
-		{"push main", `git push origin main`, "ask"},
-		{"push master", `git push origin master`, "ask"},
-		{"push Main case", `git push origin Main`, "ask"},
-		{"push feature to main", `git push origin feat/x:main`, "ask"},
-		{"push to refs/heads/main", `git push origin HEAD:refs/heads/main`, "ask"},
-		{"push feature and main", `git push origin feat/x main`, "ask"},
-		{"push bare", `git push`, "ask"},
-		{"push remote only", `git push -u origin`, "ask"},
-		{"push HEAD", `git push -u origin HEAD`, "ask"},
-		{"push empty dst", `git push origin feat/x:`, "ask"},
-		{"push force", `git push -f origin feat/x`, "ask"},
-		{"push force bundled", `git push -uf origin feat/x`, "ask"},
-		{"push force-with-lease", `git push --force-with-lease origin feat/x`, "ask"},
-		{"push + refspec", `git push origin +feat/x`, "ask"},
-		{"push delete refspec", `git push origin :feat/x`, "ask"},
-		{"push --delete", `git push --delete origin feat/x`, "ask"},
-		{"push --all", `git push --all origin`, "ask"},
-		{"push --mirror", `git push --mirror origin`, "ask"},
-		{"push --tags", `git push --tags origin feat/x`, "ask"},
-		{"push push-option", `git push -o merge_request.merge_when_pipeline_succeeds origin feat/x`, "ask"},
-		{"push --repo", `git push --repo=origin feat/x`, "ask"},
-		{"push tag ref", `git push origin refs/tags/v1`, "ask"},
-		// A short name that is a tag pushes the tag, which can start a release.
-		// The guard cannot tell a tag from a branch, so a version name asks.
-		{"push bare tag", `git push origin v1.2.0`, "ask"},
-		{"push bare major tag", `git push origin v1`, "ask"},
-		{"push unprefixed version", `git push origin 1.2.3`, "ask"},
-		{"push prerelease tag", `git push origin v2.0.0-rc1`, "ask"},
-		{"push package tag", `git push origin pkg/v1.2.3`, "ask"},
-		{"push tag under a branch name", `git push origin v1.2.0:feat/x`, "ask"},
-		{"push branch onto a version name", `git push origin feat/x:v1.2.0`, "ask"},
-		{"push branch with a version-like word", `git push -u origin feat/v2-api`, "allow"},
-		{"push branch with a year", `git push -u origin fix/2024-cleanup`, "allow"},
-		{"push glob", `git push origin 'refs/heads/*:refs/heads/*'`, "ask"},
-		{"push brace expansion", `git push origin {feat/x,main}`, "ask"},
-		{"push brace in remote", `git push {origin,main} feat/x`, "ask"},
-		{"push variable branch", `git push origin "$BRANCH"`, "ask"},
-		{"push command substitution", `git push origin $(git branch --show-current)`, "ask"},
-		{"push partial expansion", `git push origin feat/$X`, "ask"},
-		{"push ref syntax", `git push origin main~1:feat/x`, "ask"},
-		{"push with -c config", `git -c remote.origin.push=HEAD:main push origin feat/x`, "ask"},
-		{"push second push to main", `git push -u origin feat/x && git push origin main`, "ask"},
-
-		// git push -C with a variable: unquoted it splits, and quoted a bash
-		// nameref to an array still expands to several words, so a push that
-		// would otherwise run is denied with the rewrite to a literal path.
-		{"push -C quoted var", `R=/x; git -C "$R" push -qu origin fix/cask`, "deny"},
-		{"push -C quoted braced var", `git -C "${W}" push -u origin feat/x`, "deny"},
-		{"push -C quoted nameref", `a=(x push origin main); declare -n R='a[@]'; git -C "$R" push origin feat/x`, "deny"},
-		{"push -C zsh split flag", `git -C "$=R" push origin feat/x`, "ask"},
-		{"push -C zsh split flag unquoted", `git -C $=R push origin feat/x`, "ask"},
-		{"push -C quoted var to main", `git -C "$R" push origin main`, "ask"},
-		{"push -C quoted var bare", `git -C "$R" push`, "ask"},
-		{"push -C quoted var variable branch", `git -C "$R" push origin "$B"`, "ask"},
-		{"push -C quoted positional list", `git -C "$@" push origin feat/x`, "ask"},
-		{"push -C quoted star", `git -C "$*" push origin feat/x`, "ask"},
-		{"push -C quoted array", `git -C "${a[@]}" push origin feat/x`, "ask"},
-		{"push -C quoted indirect list", `git -C "${!p@}" push origin feat/x`, "ask"},
-		{"push -C quoted command substitution", `git -C "$(pwd)" push origin feat/x`, "ask"},
-		{"push -c quoted var", `git -c "$X" push origin feat/x`, "ask"},
-		{"push -C unquoted var", `R=/x; git -C $R push -qu origin fix/cask`, "deny"},
-		// An expansion attached to a top-level flag hides where its value ends.
-		{"push attached -C var", `git -C$R push origin feat/x`, "ask"},
-		{"push attached quoted -C var", `git -C"$R" push origin feat/x`, "ask"},
-		{"push attached literal -C", `git -C/r push origin feat/x`, "ask"},
-		{"status with attached -C var", `git -C$R status`, "ask"},
-		{"status with literal -C", `git -C /r status`, "allow"},
-		// A command the bash-mode parser rejects (zsh syntax) is read as text.
-		{"unparseable zsh split push", `git -C "${=R}" push origin feat/x`, "ask"},
-		{"unparseable zsh flag push", `git -C "${(s: :)R}" push origin feat/x`, "ask"},
-		{"unparseable without push", `echo "${=R}"`, "allow"},
-		// R="x push origin main" makes this `git -C x push origin main status`.
-		{"unparseable zsh split before status", `git -C "${=R}" status`, "ask"},
-		{"push -C unquoted var to main", `git -C $R push origin main`, "ask"},
-		{"push -C unquoted var and variable branch", `git -C $R push origin $B`, "ask"},
-
-		// Other ways to write a remote branch.
-		{"inline alias", `git -c alias.p='push origin main' p`, "ask"},
-		{"inline alias upper", `git -c Alias.p=push p`, "ask"},
-		{"send-pack", `git send-pack origin main`, "ask"},
-		{"http-push", `git http-push https://x main`, "ask"},
-		{"subtree push", `git subtree push --prefix=d origin main`, "ask"},
-		{"gh repo sync", `gh repo sync o/fork --force`, "ask"},
-
-		// Discarding local work runs unprompted (see TestLocalDiscards).
-		{"git reset --hard", `git reset --hard origin/main`, "allow"},
-		{"git reset --soft", `git reset --soft HEAD~1`, "allow"},
-		{"git checkout branch", `git checkout main`, "allow"},
-
-		// git rebase: local and reflog-recoverable, so it runs unprompted unless
-		// it can run commands the guard never sees.
-		{"rebase onto trunk", `git rebase main`, "allow"},
-		{"rebase -C", `git -C backend rebase main`, "allow"},
-		{"rebase --onto", `git -C r rebase --onto main abc123 feat/child`, "allow"},
-		{"rebase --continue", `git add -A && GIT_EDITOR=true git -C backend rebase --continue`, "allow"},
-		{"rebase --abort", `git rebase --abort`, "allow"},
-		{"rebase --skip", `git rebase --skip`, "allow"},
-		{"rebase strategy option", `git rebase -Xignore-space-change main`, "allow"},
-		{"rebase attached strategy", `git rebase -srecursive main`, "allow"},
-		// An exec script is checked by every rule as a nested script (see the
-		// git-rebase-exec cases in the decision corpus), so the flag alone
-		// does not ask.
-		{"rebase --exec", `git rebase --exec 'make test' main`, "allow"},
-		{"rebase --exec=", `git rebase --exec='go vet ./...' main`, "allow"},
-		{"rebase -x", `git rebase -x 'make test' main`, "allow"},
-		{"rebase -x attached", `git rebase -xmake main`, "allow"},
-		{"rebase -x in a bundle", `git rebase -qx make main`, "allow"},
-		{"rebase -s takes the next word as its value", `git rebase -s -i main`, "allow"},
-		{"rebase -i", `git rebase -i HEAD~3`, "ask"},
-		{"rebase --interactive", `git rebase --interactive main`, "ask"},
-		{"rebase -i in a bundle", `git rebase -ri main`, "ask"},
-		{"rebase variable args", `git rebase $FLAGS main`, "ask"},
-		// A no-op sequence editor accepts the plan unchanged: an ordinary rebase.
-		{"rebase -i with a no-op sequence editor", `GIT_SEQUENCE_EDITOR=true git rebase -i --autosquash main`, "allow"},
-		{"rebase -i with a colon sequence editor", `GIT_SEQUENCE_EDITOR=: git rebase -i main`, "allow"},
-		{"rebase -i with a no-op editor through env", `env GIT_SEQUENCE_EDITOR=true git rebase -i main`, "allow"},
-		{"rebase -i with a real sequence editor", `GIT_SEQUENCE_EDITOR=vim git rebase -i main`, "ask"},
-		{"rebase -i with a computed sequence editor", `GIT_SEQUENCE_EDITOR=$E git rebase -i main`, "ask"},
-		{"rebase -i where a later prefix wins", `GIT_SEQUENCE_EDITOR=true GIT_SEQUENCE_EDITOR=vim git rebase -i main`, "ask"},
-		{"rebase -x with a no-op sequence editor", `GIT_SEQUENCE_EDITOR=true git rebase -i -x make main`, "allow"},
-		{"a no-op sequence editor on another call", `GIT_SEQUENCE_EDITOR=true true; git rebase -i main`, "ask"},
-		{"rebase -i with an absolute true", `GIT_SEQUENCE_EDITOR=/usr/bin/true git rebase -i main`, "allow"},
-		{"rebase -i with a script named true", `GIT_SEQUENCE_EDITOR=./true git rebase -i main`, "ask"},
-		{"rebase -i with a command line ending in /true", `GIT_SEQUENCE_EDITOR="sed -i x /true" git rebase -i main`, "ask"},
-		{"rebase -i where env -u drops the editor", `GIT_SEQUENCE_EDITOR=true env -u GIT_SEQUENCE_EDITOR git rebase -i main`, "ask"},
-		{"rebase -i where env -i drops the editor", `GIT_SEQUENCE_EDITOR=true env -i PATH=/usr/bin git rebase -i main`, "ask"},
-		{"rebase -i where sudo resets the environment", `GIT_SEQUENCE_EDITOR=true sudo git rebase -i main`, "ask"},
-		{"rebase variable -C path", `git -C "$F" -c rerere.enabled=false rebase --continue`, "allow"},
-
-		// git merge: local and undone by `git reset --hard ORIG_HEAD`, so it
-		// runs unprompted. Publishing the result is a push, still guarded.
-		{"merge branch", `git merge --no-ff feat/x -m "feat(x): add y"`, "allow"},
-		{"merge --no-commit", `git merge --no-ff --no-commit worktree-agent-ab12`, "allow"},
-		{"merge -C variable", `git -C "$B" merge --no-ff fix/y -m "fix: z" && git -C "$B" log --oneline -1`, "allow"},
-		{"merge -C unquoted variable", `git -C $B merge --no-ff fix/y`, "deny"},
-		{"merge --abort", `git merge --abort`, "allow"},
-		{"merge then push main", `git merge feat/x && git push origin main`, "ask"},
-
-		// Discarding uncommitted work is unguarded, including behind `git -C`.
-		{"git checkout --", `git checkout -- a.php`, "allow"},
-		{"git restore", `git restore a.php`, "allow"},
-		{"git stash drop", `git stash drop`, "allow"},
-		{"git stash clear", `git stash clear`, "allow"},
-		{"git -C checkout --", `git -C frontend checkout -- a.php`, "allow"},
-		{"git -C restore", `git -C frontend restore a.php`, "allow"},
-		{"git status", `git status`, "allow"},
-
-		// git branch delete, forced or not, changes only local refs.
-		{"git branch -d", `git branch -d feat/x`, "allow"},
-		{"git branch -d several", `git -C backend branch -d feat/a feat/b`, "allow"},
-		{"git branch -d variable", `wt=.claude/worktrees/a && b=$(git -C "$wt" branch --show-current) && git worktree remove $wt && git branch -d $b`, "allow"},
-		{"git branch -df", `git branch -df feat`, "allow"},
-		{"git branch -d then -D", `git branch -d a && git branch -D b`, "allow"},
-
-		// Spellings of the command name that are still git.
-		{"absolute path", `/usr/bin/git push`, "ask"},
-		{"behind sudo", `sudo git push`, "ask"},
-		{"behind sudo with flags", `sudo -u deploy git push`, "ask"},
-		{"behind env", `env GIT_DIR=.git git push`, "ask"},
-		{"backslash quoted", `\git push`, "ask"},
-		{"gh behind sudo", `sudo gh repo delete o/r`, "deny"},
-		{"gh behind timeout", `timeout 20 gh repo delete o/r`, "deny"},
-		{"force push behind timeout", `timeout 30 git push --force origin main`, "ask"},
-		{"push behind gtimeout with flags", `gtimeout -k 5 30 git push origin main`, "ask"},
-		{"feature push behind timeout", `timeout 30 git push -u origin feat/x`, "allow"},
-		{"sudo of something else", `sudo ls -la`, "allow"},
-
-		// Nesting still walked.
-		{"nested in subshell", `(cd /r && gh api /x -f a=b)`, "ask"},
-		{"behind &&", `true && gh api /x -f a=b`, "ask"},
-		{"after semicolon", `echo hi; gh api /x -f a=b`, "ask"},
-		{"in a pipeline", `gh api /x -f a=b | jq .`, "ask"},
-		{"in a command substitution", `echo $(gh repo delete o/r)`, "deny"},
-		{"deny after an ask", `gh pr close 4; gh api /x -X DELETE`, "deny"},
-
-		// A brace list is several words by the time the command runs.
-		{"brace list spells the subcommand", `gh {pr,close} 3`, "ask"},
-		{"brace list spells the command", `{git,push}`, "ask"},
-		{"brace list spells push and its target", `git {push,origin,main}`, "ask"},
-		{"brace list adds main to a push", `git push origin {feat/x,main}`, "ask"},
-		{"brace list spells a method flag", `gh api /repos/o/r {-X,DELETE}`, "deny"},
-		{"brace list spells repo delete", `gh repo {delete,o/r}`, "deny"},
-		{"brace sequence spells a flag", `git push origin feat/x -{f..f}`, "ask"},
-		{"brace list too long to follow", `git log feat/x{1..100000}`, "ask"},
-		{"brace list of paths", `git add src/{a,b}.go`, "allow"},
-		{"brace list of feature branches", `git push origin {feat/x,feat/y}`, "allow"},
-		{"quoted braces are text", `git commit -m 'add {push,main} handling'`, "allow"},
-		{"gh placeholders are not a list", `gh api repos/{owner}/{repo}/pulls`, "allow"},
-		{"long brace list away from git", `echo {1..100000}`, "allow"},
-
-		// A GraphQL read is proven only from words the shell passes on as written.
-		{"graphql query split by a brace list", `gh api graphql -f query={"{ viewer { login } }","mut"}ation`, "ask"},
-		{"graphql unquoted braces", `gh api graphql -f query=\{viewer\{login\}\}`, "ask"},
-		{"graphql keyword behind an unknown escape", `gh api graphql -f query=$'mutat\ion { x }'`, "ask"},
-		{"graphql keyword behind an octal escape", `gh api graphql -f query=$'mut\541tion { x }'`, "ask"},
-		{"graphql query in ANSI-C quotes", `gh api graphql -f query=$'{ viewer { login } }'`, "ask"},
-
-		// -p takes a value, which is not a flag of its own.
-		{"api -p value is not a method", `gh api repos/o/r -X DELETE -pXGET`, "deny"},
-		{"api -p value does not make a read", `gh api repos/o/r/issues -f title=x -pXGET`, "ask"},
-		{"api -p consumes the next token", `gh api repos/o/r -X DELETE -p -XGET`, "deny"},
-		{"api -p preview on a read", `gh api repos/o/r -p corsair`, "allow"},
-		{"graphql mutation behind -p", `gh api graphql -pXGET -f query='mutation { x }'`, "ask"},
-
-		// zsh runs syntax the bash-mode parser rejects, so gh named in a command
-		// it cannot read asks.
-		{"gh in an unparseable command", `gh repo delete o/r --yes; : =(true)`, "ask"},
-		{"gh read in an unparseable command", `gh pr view 3; : =(true)`, "ask"},
-		{"unparseable command without gh", `ls high; : =(true)`, "allow"},
-
-		// The same goes for git with a subcommand the guard would have judged,
-		// or with an expansion that zsh may split into one.
-		{"unparseable git reset --hard", `git reset --hard; : =(true)`, "allow"},
-		{"unparseable git branch -D", `git branch -D feat/x; : =(true)`, "allow"},
-		{"unparseable git rebase", `git rebase -i main; : =(true)`, "ask"},
-		{"unparseable git send-pack", `git send-pack origin main; : =(true)`, "ask"},
-		{"unparseable git alias", `git -c alias.p='reflog expire --all' p; : =(true)`, "ask"},
-		{"unparseable git split subcommand", `git -C "${=R}" reset --hard`, "ask"},
-		{"unparseable git log", `git log --oneline; : =(true)`, "allow"},
-		{"unparseable git beside a longer word", `git status && cleanup --tags pushed; : =(true)`, "allow"},
-		{"unparseable git diff naming a guarded word", `git diff main -- docs/push.md; : =(true)`, "ask"},
-		// zsh strips the quoting before git sees the word.
-		{"unparseable push spelled with a backslash", `git p\ush origin main; : =(true)`, "ask"},
-		{"unparseable push spelled with empty quotes", `git pu''sh origin main; : =(true)`, "ask"},
-		{"unparseable git spelled with a backslash", `gi\t push origin main; : =(true)`, "ask"},
-		{"graphql unquoted glob in another argument", `gh api graphql -f query='{ viewer { login } }' --jq .data[]`, "ask"},
-		{"in an if body", `if true; then git push; fi`, "ask"},
-		{"in a for body", `for r in a b; do git push $r; done`, "ask"},
-		{"in a while body", `while read -r l; do git push; done`, "ask"},
-		{"in a function body", `deploy() { git push; }; deploy`, "ask"},
-		{"in a case branch", `case $x in a) git push;; esac`, "ask"},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := decide(tc.cmd)
-			if got.Decision.String() != tc.decision {
-				t.Fatalf("decide(%q) = %q, want %q (reason: %s)", tc.cmd, got.Decision, tc.decision, got.Reason)
-			}
-		})
-	}
-}
-
-// TestGhAPIQuoteHint covers the `gh api` calls that stop only because a word
-// is unquoted: they are denied with the rewrite, since quoting is something
-// the agent can do without a human. A call that would still stop once quoted
-// keeps asking.
-func TestGhAPIQuoteHint(t *testing.T) {
-	cases := []struct {
-		name     string
-		cmd      string
-		decision string
-		// names are the words the reason has to point at.
-		names []string
-	}{
-		{"unquoted variable in the endpoint", `gh api repos/$r/releases/latest --jq .tag_name`, "deny", []string{"repos/$r/releases/latest"}},
-		{"assigned variable and a glob character", `S=9b4fccf; gh api repos/o/r/git/trees/$S?recursive=1 --jq '.tree[].path'`, "deny", []string{"repos/o/r/git/trees/$S?recursive=1"}},
-		{"unquoted substitution in the endpoint", `gh api repos/o/r/commits/$(git rev-parse HEAD)`, "deny", []string{"repos/o/r/commits/$(git rev-parse HEAD)"}},
-		{"unquoted flag value", `gh api /x -H $h`, "deny", []string{"$h"}},
-		{"glob in a flag value", `gh api /repos/o/r --jq .data[]`, "deny", []string{".data[]"}},
-		{"two unquoted words", `gh api repos/$r/tags --jq .[0].name`, "deny", []string{"repos/$r/tags", ".[0].name"}},
-
-		{"a word that could be a flag even quoted", `gh api /x $FLAGS`, "ask", nil},
-		{"an endpoint that is all variable", `gh api $V`, "ask", nil},
-		{"a method in a variable", `gh api /x -X $M`, "ask", nil},
-		{"a zsh subscript, which splits in quotes too", `gh api repos/$r[1]`, "ask", nil},
-		{"a write beside the unquoted word", `gh api repos/$r/issues -f title=bug`, "ask", nil},
-		{"a DELETE beside the unquoted word", `gh api repos/$r -X DELETE`, "deny", nil},
-		{"already quoted", `gh api "repos/$r/releases/latest" --jq .tag_name`, "allow", nil},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := decide(tc.cmd)
-			if got.Decision.String() != tc.decision {
-				t.Fatalf("decision = %q, want %q (reason: %s)", got.Decision, tc.decision, got.Reason)
-			}
-			hinted := strings.Contains(got.Reason, "double quotes")
-			if want := len(tc.names) > 0; hinted != want {
-				t.Errorf("reason mentions double quotes = %v, want %v (reason: %s)", hinted, want, got.Reason)
-			}
-			for _, name := range tc.names {
-				if !strings.Contains(got.Reason, name) {
-					t.Errorf("reason = %q, want it to name %q", got.Reason, name)
-				}
-			}
-		})
-	}
-}
-
-// TestLossyNestedGit pins that a nested script which lost the outer shell's
-// expansions gets no benefit of the doubt: `bash -c "git -C $R push ..."`
-// arrives as `git -C push ...`, where push reads as -C's value.
-func TestLossyNestedGit(t *testing.T) {
-	cases := []struct {
-		cmd      string
-		decision string
-	}{
-		{`git -C push origin feat/x`, "ask"},
-		{`git -C reset --hard`, "ask"},
-		{`git push -u origin feat/`, "ask"},
-		// `bash -c "git $X clean"` arrives as `git clean`, and X may have
-		// held `-C . push origin main --repo`. As for gh, any git call asks.
-		{`git clean -fd`, "ask"},
-		{`git status`, "ask"},
-		{`git`, "ask"},
-		// `bash -c "gh api graphql -f query='$Q'"` arrives with the query gone.
-		{`gh api graphql -f query=''`, "ask"},
-		{`gh api graphql -f query='{ viewer { login } }'`, "ask"},
-		// `bash -c "gh repo $verb o/r"` arrives with the verb gone, so a call
-		// that reads as unguarded may not be.
-		{`gh repo o/r --yes`, "ask"},
-		{`gh delete o/r`, "ask"},
-		{`gh pr view`, "ask"},
-		{`gh`, "allow"},
-	}
-	for _, tc := range cases {
-		req := hook.NewRequest("Bash", "", "", tc.cmd)
-		req.Origin = hook.NestedLossy
-		if got := Check(req).Decision.String(); got != tc.decision {
-			t.Errorf("lossy Check(%q) = %s, want %s", tc.cmd, got, tc.decision)
 		}
 	}
 }
 
-// TestNonBashIsIgnored pins that a payload from another tool is not a shell
-// command, even when it has a command field.
-func TestNonBashIsIgnored(t *testing.T) {
-	got := Check(hook.NewRequest("Read", "", "", "git push origin main"))
-	if got.Decision != hook.Allow {
-		t.Fatalf("Read payload = %q, want allow", got.Decision)
+func bash(cmd string) *hook.Request {
+	req := hook.NewRequest("Bash", "", "", cmd)
+	req.Cwd, req.Home = "/repo", "/home/u"
+	return req
+}
+
+func TestPush(t *testing.T) {
+	cases := []struct {
+		name   string
+		cmd    string
+		branch string
+		want   hook.Decision
+	}{
+		// A feature branch is the everyday push.
+		{"named feature branch", `git push origin feat/x`, "feat/x", hook.Allow},
+		{"upstream to a feature branch", `git push -u origin feat/x`, "main", hook.Allow},
+		{"bare push on a feature branch", `git push`, "feat/x", hook.Allow},
+		{"HEAD on a feature branch", `git push -u origin HEAD`, "feat/x", hook.Allow},
+		{"bare push behind a pipe", `git push 2>&1 | tail -3`, "feat/x", hook.Allow},
+		{"bare push after add and commit", `git add -A && git commit -m wip && git push`, "feat/x", hook.Allow},
+		{"a branch named for a version of an api", `git push origin feat/v2-api`, "feat/v2-api", hook.Allow},
+		{"dry run of nothing risky", `git push --dry-run origin feat/x`, "feat/x", hook.Allow},
+		{"push outside any repository fails by itself", `git push`, "", hook.Allow},
+
+		// Protected branches.
+		{"main by name", `git push origin main`, "feat/x", hook.Ask},
+		{"master by name", `git push origin master`, "feat/x", hook.Ask},
+		{"main as the destination", `git push origin feat/x:main`, "feat/x", hook.Ask},
+		{"main as a full ref", `git push origin HEAD:refs/heads/main`, "feat/x", hook.Ask},
+		{"bare push on main", `git push`, "main", hook.Ask},
+		{"remote only on main", `git push origin`, "main", hook.Ask},
+		{"HEAD on main", `git push origin HEAD`, "main", hook.Ask},
+		{"bare push on main behind a pipe", `git push 2>&1 | tail -3`, "main", hook.Ask},
+		{"bare push on main in a subshell", `(cd /repo && git push)`, "main", hook.Ask},
+		{"bare push on main with -C", `git -C /repo push`, "main", hook.Ask},
+
+		// The branch a bare push writes after an earlier switch in the command.
+		{"switch to main then push", `git switch main && git pull && git push`, "feat/x", hook.Ask},
+		{"checkout main then push", `git checkout main && git merge feat/x && git push`, "feat/x", hook.Ask},
+		{"new branch off main then push", `git checkout -b feat/y && git push -u origin HEAD`, "main", hook.Allow},
+		{"switch -c off main then push", `git switch -c feat/y main && git push`, "main", hook.Allow},
+		{"switch to a branch then push", `git switch feat/y && git push`, "main", hook.Allow},
+		{"checkout of a branch then push", `git checkout feat/y && git push`, "main", hook.Allow},
+		{"checkout of a file leaves main checked out", `git checkout README.md && git push`, "main", hook.Ask},
+		{"checkout of paths leaves main checked out", `git checkout -- src && git push`, "main", hook.Ask},
+		{"switch to an unreadable branch then push", `git switch "$B" && git push`, "feat/x", hook.Ask},
+		{"switch back then push", `git switch - && git push`, "feat/x", hook.Ask},
+		{"restore from a commit leaves main checked out", `git checkout origin/main -- package-lock.json && git push`, "main", hook.Ask},
+		{"restore of a path from HEAD leaves main checked out", `git checkout HEAD README.md && git push`, "main", hook.Ask},
+		{"restore of a deleted file leaves main checked out", `git checkout GONE.md && git push`, "main", hook.Ask},
+		{"a switch in another directory", `git -C ../other checkout feat/y && git push`, "main", hook.Ask},
+		{"a switch in a subshell elsewhere", `(cd ../other && git checkout -b feat/z) && git push`, "main", hook.Ask},
+		{"tracking checkout of main", `git checkout --track origin/main && git push`, "feat/x", hook.Ask},
+		{"short tracking checkout of main", `git checkout -t origin/main && git push`, "feat/x", hook.Ask},
+		{"new branch named main, attached", `git checkout -Bmain origin/main && git push`, "feat/x", hook.Ask},
+		{"switch creating main, attached", `git switch --create=main && git push`, "feat/x", hook.Ask},
+		{"switch creating main, short attached", `git switch -cmain && git push`, "feat/x", hook.Ask},
+		{"branch renamed to main", `git branch -M main && git push -u origin HEAD`, "feat/x", hook.Ask},
+		{"new branch, attached", `git checkout -bfeat/z && git push`, "main", hook.Allow},
+
+		// A repository that is not there yet has no branch to read.
+		{"clone then push inside it", `git clone https://github.com/acme/app new && cd new && git commit -am x && git push`, "", hook.Ask},
+		{"clone then push with -C", `git clone https://github.com/acme/app new && git -C new push`, "", hook.Ask},
+		{"init then push", `git init && git add . && git commit -m x && git push -u origin HEAD`, "", hook.Ask},
+		{"another git dir", `git --git-dir=../onmain/.git push`, "feat/x", hook.Ask},
+		{"another git dir by variable", `GIT_DIR=../onmain/.git git push`, "feat/x", hook.Ask},
+		{"another directory through env", `env -C ../onmain git push`, "feat/x", hook.Ask},
+		{"one-off config does not hide the branch", `git -c user.name=x push`, "feat/x", hook.Allow},
+
+		// Refspec and option spellings.
+		{"main under heads/", `git push origin heads/main`, "feat/x", hook.Ask},
+		{"main under heads/ as the destination", `git push origin HEAD:heads/main`, "feat/x", hook.Ask},
+		{"every branch by pattern", `git push origin 'refs/heads/*'`, "feat/x", hook.Ask},
+		{"every ref by pattern", `git push origin 'refs/*:refs/*'`, "feat/x", hook.Ask},
+		{"a tag under tags/", `git push origin tags/foo`, "feat/x", hook.Ask},
+		{"abbreviated force with lease", `git push --force-w origin feat/x`, "feat/x", hook.Ask},
+		{"abbreviated delete", `git push --del origin feat/x`, "feat/x", hook.Ask},
+		{"abbreviated mirror", `git push --mir`, "feat/x", hook.Ask},
+		{"abbreviated all", `git push --al origin`, "feat/x", hook.Ask},
+		{"abbreviated tags", `git push --tag`, "feat/x", hook.Ask},
+		{"force with an unreadable lease", `git push --force-with-lease="$B:$S" origin feat/x`, "feat/x", hook.Ask},
+		{"an option that takes the next word", `git push --recurse-submodules check origin`, "main", hook.Ask},
+		{"an unreadable source onto main", `git push origin "$SHA":main`, "feat/x", hook.Ask},
+		{"an unreadable source onto main, quoted whole", `git push origin "$SHA:main"`, "feat/x", hook.Ask},
+		{"a substitution onto main, quoted whole", `git push origin "$(git rev-parse HEAD):refs/heads/main"`, "feat/x", hook.Ask},
+		{"a tag whose name cannot be read", `git push origin "refs/tags/$V"`, "feat/x", hook.Ask},
+		{"a tag made by the command", `git tag cli-v1.2.3 && git push origin cli-v1.2.3`, "feat/x", hook.Ask},
+		{"an annotated tag made by the command", `git tag -a release-2026-12-23 -m cut && git push origin release-2026-12-23`, "feat/x", hook.Ask},
+		{"a branch after listing tags", `git tag -l && git push origin feat/x`, "feat/x", hook.Allow},
+		{"checkout of main with a trailing terminator", `git checkout main -- && git push`, "feat/x", hook.Ask},
+		{"a bare push whose upstream is main", `git push`, "tracks-main", hook.Ask},
+		{"an unreadable source onto a feature branch", `git push origin "$SHA":feat/x`, "feat/x", hook.Allow},
+		{"a push option that spells force", `git push -oforce origin feat/x`, "feat/x", hook.Allow},
+		{"a dry run to main", `git push -n origin main`, "feat/x", hook.Allow},
+		{"help", `git push --help`, "main", hook.Allow},
+		{"a long dry run to main", `git push --dry-run --force origin main`, "feat/x", hook.Allow},
+		{"a branch under a version-like folder", `git push origin release/1.2`, "feat/x", hook.Allow},
+		{"a branch whose last part is a version", `git push origin feat/v2`, "feat/x", hook.Allow},
+		{"an option git itself has before the subcommand", `git --attr-source HEAD push origin main`, "feat/x", hook.Ask},
+
+		// The directory decides the branch; unknown, the push asks.
+		{"bare push after an unreadable cd", `cd "$D" && git push`, "feat/x", hook.Ask},
+		{"named branch after an unreadable cd", `cd "$D" && git push origin feat/x`, "feat/x", hook.Allow},
+
+		// Forced, deleting and broad pushes ask whatever the branch.
+		{"force", `git push --force origin feat/x`, "feat/x", hook.Ask},
+		{"force with lease", `git push --force-with-lease origin feat/x`, "feat/x", hook.Ask},
+		{"force with lease and a value", `git push --force-with-lease=feat/x:abc origin feat/x`, "feat/x", hook.Ask},
+		{"short force", `git push -f origin feat/x`, "feat/x", hook.Ask},
+		{"short force in a cluster", `git push -uf origin feat/x`, "feat/x", hook.Ask},
+		{"forced refspec", `git push origin +feat/x`, "feat/x", hook.Ask},
+		{"delete flag", `git push origin --delete feat/x`, "feat/x", hook.Ask},
+		{"short delete", `git push -d origin feat/x`, "feat/x", hook.Ask},
+		{"delete refspec", `git push origin :feat/x`, "feat/x", hook.Ask},
+		{"mirror", `git push --mirror`, "feat/x", hook.Ask},
+		{"all branches", `git push --all origin`, "feat/x", hook.Ask},
+		{"tags", `git push --tags`, "feat/x", hook.Ask},
+		{"follow-tags is not tags", `git push --follow-tags origin feat/x`, "feat/x", hook.Allow},
+		{"a tag by keyword", `git push origin tag v1.2.3`, "feat/x", hook.Ask},
+		{"a tag by name", `git push origin v1.2.3`, "feat/x", hook.Ask},
+		{"a tag by ref", `git push origin refs/tags/nightly`, "feat/x", hook.Ask},
+		{"subtree push", `git subtree push --prefix dist origin gh-pages`, "feat/x", hook.Ask},
+
+		// However the call is launched.
+		{"behind env", `env GIT_TRACE=1 git push origin main`, "feat/x", hook.Ask},
+		{"behind a prefix assignment", `GIT_SSH_COMMAND='ssh -v' git push origin main`, "feat/x", hook.Ask},
+		{"behind timeout", `timeout 60 git push origin main`, "feat/x", hook.Ask},
+		{"by path", `/usr/bin/git push origin main`, "feat/x", hook.Ask},
+		{"in a nested shell", `bash -c 'git push origin main'`, "feat/x", hook.Ask},
+		{"in a nested shell with flags", `bash -lc "cd /repo && git push origin main"`, "feat/x", hook.Ask},
+		{"through eval", `eval "git push origin main"`, "feat/x", hook.Ask},
+		{"behind sudo with clustered options", `sudo -Eu root git push origin main`, "feat/x", hook.Ask},
+		{"behind env and an option terminator", `env -- X=1 git push origin main`, "feat/x", hook.Ask},
+		{"in a shell with valued options", `bash -euo pipefail -c 'git push --force origin feat/x'`, "feat/x", hook.Ask},
+		{"in a heredoc fed to a shell", "bash <<'EOF'\ngit push --force origin feat/x\nEOF", "feat/x", hook.Ask},
+		{"in a rebase exec", `git rebase -qx 'git push --force origin main' main`, "feat/x", hook.Ask},
+		{"after options before the subcommand", `git -c push.default=current --no-pager push origin main`, "feat/x", hook.Ask},
+		{"branch in a variable set by the command", `B=main; git push origin "$B"`, "feat/x", hook.Ask},
+		{"in a zsh-only command", `for f in ${(@f)"$(git diff --name-only)"}; do echo $f; done; git push origin main`, "feat/x", hook.Ask},
+		{"in a command no parser accepts", `echo ${^A}; git push origin main`, "feat/x", hook.Ask},
+
+		// Not this rule's business: unreadable, local, or not a push at all.
+		{"an unreadable refspec", `git push origin "$BRANCH"`, "feat/x", hook.Allow},
+		{"an unreadable subcommand", `git "$SUB" origin main`, "feat/x", hook.Allow},
+		{"the words in a message", `git commit -m "git push origin main"`, "feat/x", hook.Allow},
+		{"the words echoed", `echo git push origin main`, "feat/x", hook.Allow},
+		{"the words in a search", `rg -n "git push --force" docs`, "feat/x", hook.Allow},
+		{"a heredoc body", "cat <<'EOF'\ngit push origin main\nEOF", "feat/x", hook.Allow},
+		{"local history rewrite", `git rebase -i main && git reset --hard HEAD~1 && git branch -D old`, "feat/x", hook.Allow},
+		{"read-only git through xargs", `git diff --name-only main | xargs git diff --stat`, "feat/x", hook.Allow},
+		{"fetch and pull", `git fetch origin main && git pull --rebase origin main`, "feat/x", hook.Allow},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake(t, &repo{
+				branch:   tc.branch,
+				remotes:  map[string][]string{"origin": {"git@github.com:acme/app.git"}},
+				branches: []string{"feat/y"},
+				missing:  []string{"/repo/new", "/elsewhere"},
+			})
+			got := Check(bash(tc.cmd))
+			if got.Decision != tc.want {
+				t.Errorf("%s\n  = %s (%s), want %s", tc.cmd, got.Decision, got.Reason, tc.want)
+			}
+		})
+	}
+}
+
+func TestGh(t *testing.T) {
+	cases := []struct {
+		name string
+		cmd  string
+		want hook.Decision
+	}{
+		{"pr merge", `gh pr merge 12 --squash --delete-branch`, hook.Ask},
+		{"pr merge in a subshell", `(cd frontend && gh pr merge 580 --merge --delete-branch --admin) 2>&1 | tail -5`, hook.Ask},
+		{"pr merge behind a repo flag", `gh -R acme/app pr merge 12`, hook.Ask},
+		{"pr merge in a nested shell", `sh -c 'gh pr merge 12'`, hook.Ask},
+		{"pr close", `gh pr close 12`, hook.Ask},
+		{"release create", `gh release create v1.0.0 --generate-notes`, hook.Ask},
+		{"release delete", `gh release delete v1.0.0`, hook.Ask},
+		{"workflow run", `gh workflow run deploy.yml -f env=prod`, hook.Ask},
+		{"run rerun", `gh run rerun 123`, hook.Ask},
+		{"secret set", `gh secret set TOKEN --body x`, hook.Ask},
+		{"variable delete", `gh variable delete NAME`, hook.Ask},
+		{"repo edit", `gh repo edit --visibility public`, hook.Ask},
+		{"repo delete", `gh repo delete acme/app --yes`, hook.Deny},
+		{"issue delete", `gh issue delete 4`, hook.Ask},
+
+		{"api write by method", `gh api -X DELETE repos/acme/app/git/refs/heads/x`, hook.Ask},
+		{"api write by attached method", `gh api --method=PUT repos/acme/app/pulls/1/merge`, hook.Ask},
+		{"api write by field", `gh api repos/acme/app/issues -f title=x`, hook.Ask},
+		{"api write by bundled method", `gh api /repos/acme/app/issues/1 -iX PATCH`, hook.Ask},
+		{"api write by attached method", `gh api -XPOST repos/acme/app/dispatches`, hook.Ask},
+		{"api write by bundled field", `gh api /repos/acme/app/issues -if title=bug`, hook.Ask},
+		{"api write by attached field", `gh api -fa=b /repos/acme/app/issues`, hook.Ask},
+		{"api delete of a repository", `gh api --method=DELETE /repos/acme/app`, hook.Deny},
+		{"api delete of a repository, bundled", `gh api repos/acme/app -iX DELETE`, hook.Deny},
+		{"api graphql mutation", `gh api graphql -f query='mutation { closeIssue(input: {}) { clientMutationId } }'`, hook.Ask},
+		{"api read", `gh api repos/acme/app/pulls/1 --jq .title`, hook.Allow},
+		{"api read with an explicit method and field", `gh api -X GET search/issues -f q=is:open`, hook.Allow},
+		{"api graphql query", `gh api graphql -f query='query { viewer { login } }'`, hook.Allow},
+		{"api with an unreadable method", `gh api -X "$M" repos/acme/app`, hook.Allow},
+		{"api delete of an unreadable repository", `gh api "repos/$O/$R" -X DELETE`, hook.Ask},
+		{"api write to an unreadable endpoint", `gh api "repos/$O/$R/pulls/5/merge" -X PUT`, hook.Ask},
+		{"api write after an unreadable header", `gh api -H "X: $T" repos/o/r/pulls/5/merge -X PUT`, hook.Ask},
+		{"api write by an unreadable long field", `gh api repos/o/r/issues --field=title="$T"`, hook.Ask},
+		{"api write by an unreadable short field", `gh api repos/o/r/issues -ftitle="$T"`, hook.Ask},
+		{"api graphql mutation with a variable in it", `gh api graphql -f query="mutation { x(id: \"$ID\") { y } }"`, hook.Ask},
+		{"api graphql from a file", `gh api graphql -F query=@merge.graphql`, hook.Ask},
+		{"api graphql with a body file", `gh api graphql --input body.json`, hook.Ask},
+		{"api graphql with a body on stdin", "gh api graphql --input - <<'EOF'\n{\"query\":\"mutation { mergePullRequest(input: {}) { clientMutationId } }\"}\nEOF", hook.Ask},
+		{"api delete of a repository by URL", `gh api -X DELETE https://api.github.com/repos/o/r`, hook.Deny},
+		{"release new", `gh release new v1`, hook.Ask},
+
+		// Discussion through the API is what `gh pr comment` and `gh pr review` do.
+		{"api reply to a review comment", `gh api repos/acme/app/pulls/13/comments/4895453445/replies --method POST -f body=done`, hook.Allow},
+		{"api review", `gh api -X POST repos/acme/app/pulls/2/reviews --input review.json`, hook.Allow},
+		{"api review comment", `gh api -X POST /repos/acme/app/pulls/2/comments --input c.json`, hook.Allow},
+		{"api issue comment", `gh api repos/acme/app/issues/7/comments -f body=hi`, hook.Allow},
+		{"api edit of a comment", `gh api -X PATCH repos/acme/app/pulls/comments/4983794217 -f body="$NEW"`, hook.Allow},
+		{"api delete of a comment", `gh api -X DELETE repos/acme/app/issues/comments/12`, hook.Allow},
+		{"api edit of a pull request", `gh api -X PATCH repos/acme/app/pulls/12 -f state=closed`, hook.Ask},
+		{"api merge is not discussion", `gh api -X PUT repos/acme/app/pulls/12/merge`, hook.Ask},
+		{"api dismissal of a review", `gh api -X PUT repos/acme/app/pulls/12/reviews/3/dismissals -f message=x`, hook.Ask},
+		{"api comment on an unreadable pull request", `gh api -X POST "repos/acme/app/pulls/$N/comments" --input c.json`, hook.Ask},
+		{"pr merge after an unreadable repository flag", `gh pr --repo="$R" merge 5`, hook.Ask},
+		{"pr merge help", `gh pr merge --help`, hook.Allow},
+		{"api graphql query that mentions the word", `gh api graphql -f query='query { repo(name:"mutation-lib") { id } }'`, hook.Allow},
+		{"api graphql named mutation", `gh api graphql -f query='mutation Close($id: ID!) { closeIssue(input: {issueId: $id}) { clientMutationId } }'`, hook.Ask},
+
+		{"pr view", `gh pr view 580 --json state,mergeCommit --jq .state`, hook.Allow},
+		{"pr create", `gh pr create --fill`, hook.Allow},
+		{"pr checks", `gh pr checks 12 --watch`, hook.Allow},
+		{"run view", `gh run view 123 --log-failed`, hook.Allow},
+		{"release view", `gh release view v1.0.0`, hook.Allow},
+		{"workflow list", `gh workflow list`, hook.Allow},
+		{"an unreadable verb", `gh pr "$VERB" 12`, hook.Allow},
+		{"the words in a body", `gh pr comment 12 --body "run gh pr merge when green"`, hook.Allow},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake(t, &repo{branch: "feat/x", remotes: map[string][]string{"origin": {"git@github.com:acme/app.git"}}})
+			got := Check(bash(tc.cmd))
+			if got.Decision != tc.want {
+				t.Errorf("%s\n  = %s (%s), want %s", tc.cmd, got.Decision, got.Reason, tc.want)
+			}
+		})
+	}
+}
+
+// TestWaivers pins what lifts a prompt: the session's grant, or the config
+// listing the repository the call provably writes to.
+func TestWaivers(t *testing.T) {
+	listed := map[string]grant.Ops{"acme/app": {grant.PushMain, grant.PRMerge, grant.ReleaseCreate, grant.WorkflowRun}}
+	app := map[string][]string{"origin": {"git@github.com:acme/app.git"}}
+	cases := []struct {
+		name        string
+		cmd         string
+		remotes     map[string][]string
+		pushRemotes []string
+		repos       map[string]grant.Ops
+		granted     grant.Ops
+		env         map[string]string
+		want        hook.Decision
+	}{
+		{name: "push to main in a listed repository", cmd: `git push origin main`, remotes: app, repos: listed, want: hook.Allow},
+		{name: "bare push on main in a listed repository", cmd: `git push 2>&1 | tail -3`, remotes: app, repos: listed, want: hook.Allow},
+		{name: "after a followed cd", cmd: `cd /repo/sub && git push origin main`, remotes: app, repos: listed, want: hook.Allow},
+		{name: "https remote", cmd: `git push origin main`, remotes: map[string][]string{"origin": {"https://github.com/Acme/App"}}, repos: listed, want: hook.Allow},
+		{name: "pr merge in a listed repository", cmd: `gh pr merge 12 --squash`, remotes: app, repos: listed, want: hook.Allow},
+		{name: "pr merge naming a listed repository", cmd: `gh pr merge 12 -R acme/app`, remotes: nil, repos: listed, want: hook.Allow},
+		{name: "release create in a listed repository", cmd: `gh release create v1 --generate-notes`, remotes: app, repos: listed, want: hook.Allow},
+		{name: "workflow run in a listed repository", cmd: `gh workflow run ci.yml`, remotes: app, repos: listed, want: hook.Allow},
+
+		// The config waives one operation in one repository, nothing else.
+		{name: "an unlisted repository", cmd: `git push origin main`, remotes: map[string][]string{"origin": {"git@github.com:acme/other.git"}}, repos: listed, want: hook.Ask},
+		{name: "a second remote that is unlisted", cmd: `git push`, remotes: map[string][]string{"origin": {"git@github.com:acme/app.git"}, "fork": {"git@github.com:me/app.git"}}, repos: listed, want: hook.Ask},
+		{name: "a push URL that is unlisted", cmd: `git push origin main`, remotes: map[string][]string{"origin": {"git@github.com:acme/app.git", "git@github.com:me/app.git"}}, repos: listed, want: hook.Ask},
+		{name: "a remote that is not GitHub", cmd: `git push origin main`, remotes: map[string][]string{"origin": {"git@gitlab.com:acme/app.git"}}, repos: listed, want: hook.Ask},
+		{name: "a URL in place of the remote", cmd: `git push git@github.com:acme/app.git main`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "remotes that cannot be read", cmd: `git push origin main`, remotes: nil, repos: listed, want: hook.Ask},
+		{name: "an operation the repository is not listed for", cmd: `gh pr merge 12`, remotes: app, repos: map[string]grant.Ops{"acme/app": {grant.PushMain}}, want: hook.Ask},
+		{name: "a forced push is never waived", cmd: `git push --force origin main`, remotes: app, repos: listed, granted: grant.Ops{grant.PushMain}, want: hook.Ask},
+		{name: "pr merge naming an unlisted repository", cmd: `gh pr merge 12 -R acme/other`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "pr merge by URL", cmd: `gh pr merge https://github.com/acme/other/pull/3`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "a flag value that may swallow -R", cmd: `gh pr merge 12 -t -R acme/app`, remotes: map[string][]string{"origin": {"git@github.com:acme/other.git"}}, repos: listed, want: hook.Ask},
+
+		// Anything that can move the call elsewhere fails the proof.
+		{name: "an unreadable cd", cmd: `cd "$D" && git push origin main`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "a remote repointed first", cmd: `git remote set-url origin git@github.com:acme/other.git && git push origin main`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "a config change first", cmd: `git config url.x.insteadOf y; git push origin main`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "a remote repointed for one call", cmd: `git -c remote.origin.pushurl=git@github.com:acme/other.git push origin main`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "another repository's git dir", cmd: `git --git-dir=../other/.git push origin main`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "another repository's git dir, spaced", cmd: `git --git-dir ../other/.git push origin main`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "a harmless option before the subcommand", cmd: `git --no-pager push origin main`, remotes: app, repos: listed, want: hook.Allow},
+		{name: "remotes listed first", cmd: `git remote -v | head -2 && git push origin main`, remotes: app, repos: listed, want: hook.Allow},
+		{name: "a remote url read first", cmd: `git remote get-url origin; git remote show origin; git remote; git push origin main`, remotes: app, repos: listed, want: hook.Allow},
+		{name: "a remote added first", cmd: `git remote add -f up git@github.com:acme/other.git && git push origin main`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "an unreadable remote call first", cmd: `git remote $X origin u && git push origin main`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "GIT_DIR set for the call", cmd: `GIT_DIR=/other/.git git push origin main`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "GH_REPO exported", cmd: `export GH_REPO=acme/other; gh pr merge 12`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "GH_REPO in the hook's environment", cmd: `gh pr merge 12`, remotes: app, repos: listed, env: map[string]string{"GH_REPO": "acme/other"}, want: hook.Ask},
+		{name: "a sourced file before the call", cmd: `source ./env.sh; gh pr merge 12`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "an unreadable git call in the command", cmd: `git "$X" y; git push origin main`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "a command no parser accepts", cmd: `echo ${^A}; git push origin main`, remotes: app, repos: listed, want: hook.Ask},
+
+		{name: "a push to another repository by flag", cmd: `git push --repo=https://github.com/acme/other.git`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "a push to another repository by spaced flag", cmd: `git push --repo https://github.com/acme/other.git`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "another directory through env", cmd: `env -C ../other git push origin main`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "another directory through sudo", cmd: `sudo -D ../other git push origin main`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "config injected by environment", cmd: `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.pushurl GIT_CONFIG_VALUE_0=git@github.com:acme/other.git git push origin main`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "a bare push with a push remote that is a URL", cmd: `git push`, remotes: app, pushRemotes: []string{"https://github.com/acme/other.git"}, repos: listed, want: hook.Ask},
+		{name: "a bare push with a push remote that is a listed remote", cmd: `git push`, remotes: app, pushRemotes: []string{"origin"}, repos: listed, want: hook.Allow},
+		{name: "GH_REPO exported in quotes", cmd: `export "GH_REPO=$X"; gh pr merge 5`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "the default repository changed first", cmd: `gh repo set-default acme/other && gh pr merge 5`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "a fork added as a remote first", cmd: `gh repo fork --remote && git push origin main`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "a repository viewed first", cmd: `gh repo view --json name && gh pr merge 5`, remotes: app, repos: listed, want: hook.Allow},
+		{name: "a cd that may not have run", cmd: `[ -d nope ] && cd ../listed; git push origin main`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "a cd in the background", cmd: `cd ../listed & git push origin main`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "a function that moves", cmd: `f() { cd ../other; }; f; git push origin main`, remotes: app, repos: listed, want: hook.Ask},
+		{name: "GH_REPO set for a nested shell", cmd: `GH_REPO=acme/other bash -c 'gh pr merge 1'`, remotes: app, repos: listed, want: hook.Ask},
+
+		// The grant names operations, not repositories.
+		{name: "grant waives a merge anywhere", cmd: `cd "$D" && gh pr merge 12`, granted: grant.Ops{grant.PRMerge}, want: hook.Allow},
+		{name: "grant waives a push to main", cmd: `git push origin main`, granted: grant.Ops{grant.PushMain}, want: hook.Allow},
+		{name: "grant for another operation", cmd: `gh pr merge 12`, granted: grant.Ops{grant.PushMain}, want: hook.Ask},
+		{name: "no grant and no config", cmd: `gh workflow run ci.yml`, remotes: app, want: hook.Ask},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake(t, &repo{branch: "main", remotes: tc.remotes, pushRemotes: tc.pushRemotes})
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			req := bash(tc.cmd)
+			req.Config.RepoOps = tc.repos
+			req.Granted = tc.granted
+			got := Check(req)
+			if got.Decision != tc.want {
+				t.Errorf("%s\n  = %s (%s), want %s", tc.cmd, got.Decision, got.Reason, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseRepoURL(t *testing.T) {
+	cases := map[string]string{
+		"git@github.com:Acme/App.git":           "acme/app",
+		"https://github.com/acme/app":           "acme/app",
+		"https://github.com/acme/app.git/":      "acme/app",
+		"ssh://git@github.com/acme/app.git":     "acme/app",
+		"ssh://git@github.com:22/acme/app":      "acme/app",
+		"git@gitlab.com:acme/app.git":           "",
+		"https://github.com.evil.io/acme/app":   "",
+		"https://github.com/acme/app/extra":     "",
+		"/srv/git/app.git":                      "",
+		"https://user@github.com/acme/app.git":  "",
+		"git@github.com:acme/app.git --mirror":  "",
+		"https://github.com/acme/app.git?x=1#y": "",
+	}
+	for url, want := range cases {
+		got, ok := parseRepoURL(url)
+		if got != want || ok != (want != "") {
+			t.Errorf("parseRepoURL(%q) = %q, %v; want %q", url, got, ok, want)
+		}
 	}
 }

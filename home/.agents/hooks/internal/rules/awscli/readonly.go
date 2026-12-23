@@ -1,9 +1,9 @@
 package awscli
 
 import (
-	"errors"
-	"fmt"
 	"strings"
+
+	"agent-hooks/internal/shell"
 )
 
 // globalValueFlags are the CLI's global options that take a value, so the word
@@ -11,13 +11,38 @@ import (
 var globalValueFlags = map[string]bool{
 	"--profile": true, "--region": true, "--output": true, "--query": true, endpointFlag: true,
 	"--color": true, "--ca-bundle": true, "--cli-read-timeout": true, "--cli-connect-timeout": true,
-	"--cli-binary-format": true,
+	"--cli-binary-format": true, "--cli-error-format": true,
 }
 
 // globalBoolFlags are the CLI's global options that take no value.
 var globalBoolFlags = map[string]bool{
 	"--debug": true, "--no-paginate": true, "--no-sign-request": true, "--no-verify-ssl": true,
 	"--no-cli-pager": true, "--cli-auto-prompt": true, "--no-cli-auto-prompt": true,
+}
+
+// canonical returns the global option flag stands for. The CLI accepts any
+// unambiguous prefix of one (`--prof`, `--endpoint-ur`), so a guard that only
+// knew the full spelling would miss the profile a call names. Anything else
+// comes back unchanged.
+func canonical(flag string) string {
+	if globalValueFlags[flag] || globalBoolFlags[flag] || len(flag) < 3 || !strings.HasPrefix(flag, "--") {
+		return flag
+	}
+	match := ""
+	for _, flags := range []map[string]bool{globalValueFlags, globalBoolFlags} {
+		for full := range flags {
+			if strings.HasPrefix(full, flag) {
+				if match != "" {
+					return flag
+				}
+				match = full
+			}
+		}
+	}
+	if match == "" {
+		return flag
+	}
+	return match
 }
 
 // operation is the service and operation an aws call names, such as
@@ -29,45 +54,43 @@ type operation struct {
 func (o operation) String() string { return o.service + " " + o.name }
 
 // findOperation returns the first two positional words, stepping over global
-// options. Anything it cannot read for certain -- an unknown word, an
-// unrecognised flag -- before the operation is an error, since it could change
-// what runs.
-func findOperation(toks []token) (operation, error) {
-	var words []string
-	for i := 0; i < len(toks) && len(words) < 2; i++ {
-		t := toks[i]
-		if !t.known {
-			return operation{}, errors.New("a variable or substitution comes before the operation, so it is not known")
+// options. It fails on anything it cannot read for certain before the
+// operation -- an unreadable word, an option it does not know -- since either
+// could change which words those are.
+func findOperation(args []shell.Arg) (operation, bool) {
+	words := make([]string, 0, 2)
+	for i := 0; i < len(args) && len(words) < 2; i++ {
+		a := args[i]
+		// An unreadable word is as written, quotes included: `--region="$R"`.
+		flag, _, attached := strings.Cut(strings.TrimLeft(a.Text, `"'`), "=")
+		flag = canonical(flag)
+		if !a.Literal && (!attached || !globalValueFlags[flag]) {
+			return operation{}, false
 		}
-		switch flag, _, hasValue := splitFlag(t.text); {
+		switch {
 		case globalValueFlags[flag]:
-			if hasValue {
+			if attached {
 				continue
 			}
-			// An unknown word here may be several: a value, then the service.
+			// The value is one word even when it cannot be read: `--profile "$P"`.
 			i++
-			if i >= len(toks) || !toks[i].known {
-				return operation{}, fmt.Errorf("the value of %s is a variable or substitution, so what follows "+
-					"it may not be the operation", flag)
-			}
-		case globalBoolFlags[t.text]:
-		case strings.HasPrefix(t.text, "-"):
-			return operation{}, fmt.Errorf("the option %s comes before the operation, and the hook does not know "+
-				"whether it takes a value", t.text)
+		case globalBoolFlags[flag]:
+		case strings.HasPrefix(a.Text, "-"):
+			return operation{}, false
 		default:
-			words = append(words, t.text)
+			words = append(words, a.Text)
 		}
 	}
 	if len(words) < 2 {
-		return operation{}, errors.New("no operation was found after the service")
+		return operation{}, false
 	}
-	return operation{service: words[0], name: words[1]}, nil
+	return operation{service: words[0], name: words[1]}, true
 }
 
 // readOnlyPrefixes start operations that only read. The CLI's naming is
 // consistent enough that a prefix is a better list than one maintained by hand
 // per service; the exceptions are in sensitiveReads.
-var readOnlyPrefixes = []string{"describe-", "list-", "get-", "head-"}
+var readOnlyPrefixes = []string{"describe-", "list-", "get-", "head-", "batch-get-", "search-", "lookup-"}
 
 // readOnlyExtras are reads whose names do not start with a read-only prefix.
 var readOnlyExtras = map[string]bool{
@@ -80,8 +103,16 @@ var readOnlyExtras = map[string]bool{
 	// The policy simulator evaluates policies and changes none.
 	"iam simulate-principal-policy": true,
 	"iam simulate-custom-policy":    true,
-	// Image manifests, the batch form of a get-.
-	"ecr batch-get-image": true,
+	"dynamodb query":                true,
+	"dynamodb scan":                 true,
+	// Signs in through the browser and checks a template; neither changes a
+	// resource.
+	"sso login":                        true,
+	"sso logout":                       true,
+	"cloudformation validate-template": true,
+	// Prints the profile's settings with the keys masked.
+	"configure list":          true,
+	"configure list-profiles": true,
 }
 
 // sensitiveReads match a read-only prefix but return secrets, mint
@@ -94,8 +125,16 @@ var sensitiveReads = map[string]bool{
 	"ssm get-parameters-by-path":            true,
 	"ssm get-parameter-history":             true,
 	"lightsail get-instance-access-details": true,
+	"lightsail get-bucket-access-keys":      true,
 	"apigateway get-api-key":                true,
 	"apigateway get-api-keys":               true,
+	"appsync list-api-keys":                 true,
+	"cognito-idp describe-user-pool-client": true,
+	"glue get-connection":                   true,
+	"glue get-connections":                  true,
+	"codepipeline get-job-details":          true,
+	"gamelift get-compute-access":           true,
+	"s3control get-data-access":             true,
 	// Credentials and tokens.
 	"sts get-session-token":                     true,
 	"sts get-federation-token":                  true,
@@ -114,6 +153,13 @@ var sensitiveReads = map[string]bool{
 	"s3api get-object-torrent": true,
 }
 
+// sensitiveWords mark an operation that hands back a credential whatever the
+// service: get-cluster-session-credentials, get-compute-auth-token,
+// get-relational-database-master-user-password, list-user-pool-client-secrets.
+// `secret` alone is left out: secretsmanager list-secrets and describe-secret
+// return names and metadata.
+var sensitiveWords = []string{"credentials", "password", "-token", "client-secret", "secret-value", "api-key"}
+
 // isReadOnly reports whether op only reads AWS state and returns nothing
 // secret. Every cognito-identity get-* is excluded: get-id creates an identity
 // and get-credentials-for-identity mints credentials.
@@ -122,7 +168,13 @@ func isReadOnly(op operation) bool {
 	if sensitiveReads[key] || (op.service == "cognito-identity" && strings.HasPrefix(op.name, "get-")) {
 		return false
 	}
-	if readOnlyExtras[key] {
+	for _, word := range sensitiveWords {
+		if strings.Contains(op.name, word) {
+			return false
+		}
+	}
+	// `aws <service> wait <condition>` polls a describe- call until it holds.
+	if readOnlyExtras[key] || op.name == "wait" {
 		return true
 	}
 	for _, p := range readOnlyPrefixes {

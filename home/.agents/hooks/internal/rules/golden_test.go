@@ -35,10 +35,6 @@ type goldenCase struct {
 	// diff that introduced them.
 	Decision string `json:"decision"`
 	Reason   string `json:"reason,omitempty"`
-	// Command and Note are a rewrite's replacement command and what the model
-	// is told about it, carried by a rewrite or an ask that outranked one.
-	Command string `json:"command,omitempty"`
-	Note    string `json:"note,omitempty"`
 }
 
 func loadGolden(t *testing.T) []goldenCase {
@@ -57,8 +53,12 @@ func loadGolden(t *testing.T) []goldenCase {
 	return cases
 }
 
+// goldenHome stands in for the home directory, so `~` in a payload resolves
+// the same on every machine the corpus is checked on.
+const goldenHome = "/home/me"
+
 // decide runs the whole rule set over one recorded payload, the same way the
-// binary does.
+// binary does. "allow" in the corpus is the guard saying nothing.
 func decide(stdin string) hook.Verdict {
 	req, err := hook.Read(strings.NewReader(stdin))
 	if err != nil {
@@ -66,6 +66,7 @@ func decide(stdin string) hook.Verdict {
 		// is what the zero Request produces.
 		req = &hook.Request{}
 	}
+	req.Home = goldenHome
 	return rules.Apply(rules.All(), req)
 }
 
@@ -93,7 +94,6 @@ func TestDecisions(t *testing.T) {
 		for i := range cases {
 			v := decide(cases[i].Stdin)
 			cases[i].Decision, cases[i].Reason = v.Decision.String(), v.Reason
-			cases[i].Command, cases[i].Note = v.Command, v.Note
 		}
 		raw, err := json.MarshalIndent(cases, "", "  ")
 		if err != nil {
@@ -122,9 +122,6 @@ func TestDecisions(t *testing.T) {
 			if got.Reason != tc.Reason {
 				t.Fatalf("reason mismatch\n got: %q\nwant: %q", got.Reason, tc.Reason)
 			}
-			if got.Command != tc.Command || got.Note != tc.Note {
-				t.Fatalf("rewrite mismatch\n got: %q, %q\nwant: %q, %q", got.Command, got.Note, tc.Command, tc.Note)
-			}
 		})
 	}
 }
@@ -136,7 +133,7 @@ func TestEveryDecisionIsExercised(t *testing.T) {
 	for _, tc := range loadGolden(t) {
 		counts[tc.Decision]++
 	}
-	for _, want := range []string{"allow", "rewrite", "ask", "deny"} {
+	for _, want := range []string{"allow", "ask", "deny"} {
 		if counts[want] == 0 {
 			t.Errorf("no payload in the corpus produces %q", want)
 		}
@@ -144,8 +141,7 @@ func TestEveryDecisionIsExercised(t *testing.T) {
 }
 
 // TestReasonAccompaniesEveryBlock pins the wire contract at corpus scale: an ask
-// or a deny with no reason gives the user nothing to act on, and a rewrite
-// without its command and note runs nothing new and tells the model nothing.
+// or a deny with no reason gives the user nothing to act on.
 func TestReasonAccompaniesEveryBlock(t *testing.T) {
 	for _, tc := range loadGolden(t) {
 		blocks := tc.Decision == "ask" || tc.Decision == "deny"
@@ -155,12 +151,6 @@ func TestReasonAccompaniesEveryBlock(t *testing.T) {
 		if !blocks && tc.Reason != "" {
 			t.Errorf("%s: %s carries a reason (%q), which is dropped on the wire", tc.Name, tc.Decision, tc.Reason)
 		}
-		switch {
-		case tc.Decision == "rewrite" && (tc.Command == "" || tc.Note == ""):
-			t.Errorf("%s: rewrite without a command and a note", tc.Name)
-		case (tc.Decision == "allow" || tc.Decision == "deny") && tc.Command != "":
-			t.Errorf("%s: %s carries command %q, which only a rewrite or an ask applies", tc.Name, tc.Decision, tc.Command)
-		}
 	}
 }
 
@@ -168,24 +158,16 @@ func TestReasonAccompaniesEveryBlock(t *testing.T) {
 // Deriving it from rules.All() would make the test vacuous: the point is that a
 // rule quietly losing a tool, or the order changing, fails here rather than
 // silently going unguarded. Order matters because it decides how reasons join.
-//
-// nested is pinned for the same reason: a rule that loses it stops looking
-// inside `bash -c '...'`, and every payload that does not use a nested shell
-// goes on passing.
 var wiring = []struct {
-	name   string
-	tools  []string
-	nested bool
+	name  string
+	tools []string
 }{
-	{"block-credential-files", []string{"Read", "Edit", "Write", "Bash", "Grep"}, true},
-	{"block-aws-cli", []string{"Bash"}, true},
-	{"block-supabase-remote", []string{"Bash"}, true},
-	{"block-dangerous-git", []string{"Bash"}, true},
-	{"protect-grants", []string{"Edit", "Write", "Bash"}, true},
-	{"block-dangerous-rm", []string{"Bash"}, true},
-	// enforce-root is not nested: a `cd` inside a child shell is confined to
-	// it, which is the case the rule deliberately allows.
-	{"enforce-root", []string{"Bash"}, false},
+	{"block-credential-files", []string{"Read", "Edit", "Write", "Bash", "Grep"}},
+	{"block-aws-cli", []string{"Bash"}},
+	{"block-supabase-remote", []string{"Bash"}},
+	{"block-dangerous-git", []string{"Bash"}},
+	{"protect-grants", []string{"Edit", "Write", "Bash"}},
+	{"block-dangerous-rm", []string{"Bash"}},
 }
 
 func TestRegistryWiring(t *testing.T) {
@@ -200,9 +182,6 @@ func TestRegistryWiring(t *testing.T) {
 		}
 		if !slices.Equal(r.Tools, wiring[i].tools) {
 			t.Errorf("%s tools = %v, want %v", r.Name, r.Tools, wiring[i].tools)
-		}
-		if r.Nested != wiring[i].nested {
-			t.Errorf("%s nested = %v, want %v", r.Name, r.Nested, wiring[i].nested)
 		}
 	}
 }
