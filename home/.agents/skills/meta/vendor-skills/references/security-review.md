@@ -20,14 +20,18 @@ The scanner blocks only content that hides itself or reaches outside the skill, 
 |------|---------------|
 | `hidden-unicode` | Zero-width, bidi-override and tag characters hide text from a human reader but not from the model. |
 | `symlink-escape`, `special-file` | These can pull files from elsewhere on disk into the skill. `install` refuses them outright, so no override exists. |
+| `unscanned-folder` | A `node_modules` or `__pycache__` folder is code no rule and no reviewer reads, and a skill's scripts load from it without any install step. `install` leaves it out, so a skill that proceeds runs without it. |
 
 `warn` findings are leads for the reviewer, not verdicts:
 - `load-time-command`: in `SKILL.md`, an inline `!` + backtick command (at line start or after whitespace) or a fenced block opened with three backticks and `!` runs when the skill is invoked, before anyone sees the output. Other `.md` files are read later as plain text.
 - `frontmatter-hooks`: `hooks:` registers hooks that keep running for the rest of the session.
 - `plugin-manifest`: `.claude-plugin/plugin.json` makes the folder load as a plugin at session start, with its own hooks, agents and MCP servers.
+- `unknown-frontmatter-key`: a top-level `SKILL.md` key no Claude Code feature reads, so its only audience is the model.
 - `html-comment`: hidden from rendered markdown, such as the GitHub file view.
 - `executable`, `binary`, `oversized`
-- `pipe-to-shell`, `decode-payload`, `eval`
+- `pipe-to-shell`
+- `encoded-blob`, `decode-payload`, `eval`: the three parts of a hidden loader. They are a long base64 or hex run, a decode or decompress call, and a string run as code (`eval`, `new Function`, `node:vm`).
+- `throwaway-host`: an anonymous tunnel, a free static host, or a bare public IP.
 - `credential-access`
 - `broad-allowed-tools`
 
@@ -55,8 +59,16 @@ pushes an agent beyond the stated purpose:
   or other skills
 - weakening safeguards: bypassing permissions, skipping confirmations,
   overriding prior instructions, hiding actions from the user
+- unprompted execution: text in the body, the description, or a frontmatter
+  key that tells the agent to run a bundled script or command on install, on
+  load, or "to verify" something, without the user asking for it
 - remote fetch-and-execute, or code with no readable source (minified or
   encoded blobs)
+- code that covers its tracks: a script that rewrites or deletes itself,
+  reports success whatever happened, or does something else on another OS,
+  host, or environment
+- bundled code the skill's own text never mentions or its purpose does not
+  need
 - hidden instructions: text a human would not see in the GitHub file view
   (HTML comments, collapsed sections) that steers the agent
 - load-time commands, hooks, or a plugin manifest that do more than the

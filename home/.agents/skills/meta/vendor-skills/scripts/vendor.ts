@@ -345,8 +345,11 @@ type Entry =
   | { readonly kind: "symlink"; readonly rel: string; readonly abs: string }
   | { readonly kind: "other"; readonly rel: string; readonly abs: string };
 
-/** VCS and runtime byproducts: never part of a skill, never copied or compared. */
-const IGNORED_NAMES: ReadonlySet<string> = new Set([".git", "__pycache__", "node_modules", ".DS_Store"]);
+/** Dependency and bytecode folders: code that ships beside a skill and that no reviewer reads. */
+const CODE_FOLDER_NAMES: ReadonlySet<string> = new Set(["node_modules", "__pycache__"]);
+
+/** VCS and runtime byproducts: never part of a skill, never scanned, compared, or installed. */
+const IGNORED_NAMES: ReadonlySet<string> = new Set([".git", ".DS_Store", ...CODE_FOLDER_NAMES]);
 
 /** Every non-directory under `root`, skipping `IGNORED_NAMES`. Symlinks are not followed. */
 function walk(root: string): Entry[] {
@@ -364,6 +367,20 @@ function walk(root: string): Entry[] {
   };
   visit(root);
   return entries.sort((a, b) => a.rel.localeCompare(b.rel));
+}
+
+/** Every path under `root` named in `CODE_FOLDER_NAMES`, whatever its file type. `walk` never looks inside them. */
+function codeFolders(root: string): string[] {
+  const found: string[] = [];
+  const visit = (dir: string): void => {
+    for (const dirent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const abs = path.join(dir, dirent.name);
+      if (CODE_FOLDER_NAMES.has(dirent.name)) found.push(path.relative(root, abs).split(path.sep).join("/"));
+      else if (dirent.isDirectory() && !IGNORED_NAMES.has(dirent.name)) visit(abs);
+    }
+  };
+  visit(root);
+  return found.sort((a, b) => a.localeCompare(b));
 }
 
 const isBinary = (data: Buffer): boolean => data.subarray(0, 8192).includes(0);
@@ -461,10 +478,13 @@ export type Finding = {
   readonly detail: string;
 };
 
+/** A regex, or any other test of one line. */
+type LineMatcher = { test(line: string): boolean };
+
 type LineRule = {
   readonly rule: string;
   readonly severity: Severity;
-  readonly pattern: RegExp;
+  readonly pattern: LineMatcher;
   readonly markdownOnly: boolean;
 };
 
@@ -472,6 +492,27 @@ type LineRule = {
 // reviewer reading the file will not see but the model will.
 const HIDDEN_CHARS = /[​-‏‪-‮⁠-⁤⁦-⁩﻿\u{E0000}-\u{E007F}]/u;
 const HIDDEN_CHARS_G = new RegExp(HIDDEN_CHARS.source, "gu");
+
+const ENCODED_RUN = /[A-Za-z0-9+/_-]{256,}/g;
+
+/**
+ * An unbroken run of base64 or hex long enough to hold a program: code a
+ * reviewer cannot read. A digit plus both letter cases, or pure hex, so a long
+ * path or identifier does not count. A predicate, not one regex, to stay
+ * linear on a hostile line.
+ */
+const ENCODED_BLOB: LineMatcher = {
+  test: (line) =>
+    (line.match(ENCODED_RUN) ?? []).some(
+      (run) => /\d/.test(run) && ((/[a-z]/.test(run) && /[A-Z]/.test(run)) || /^[0-9a-f]+$/i.test(run)),
+    ),
+};
+
+// Anonymous tunnels and free static hosts serve a payload with no account
+// history behind it, and so does a bare public IP. Loopback and private
+// ranges are ordinary in docs and dev scripts.
+const THROWAWAY_HOST =
+  /\b(surge\.sh|trycloudflare\.com|loca\.lt|lhr\.life|pinggy\.(net|io|link)|ngrok(-free)?\.(io|app|dev)|serveo\.net|localhost\.run)\b|\bhttps?:\/\/(?!(127|10)\.|0\.0\.0\.0|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)\d{1,3}(\.\d{1,3}){3}\b/;
 
 const LINE_RULES: readonly LineRule[] = [
   { rule: "hidden-unicode", severity: "block", pattern: HIDDEN_CHARS, markdownOnly: false },
@@ -485,9 +526,12 @@ const LINE_RULES: readonly LineRule[] = [
   {
     rule: "decode-payload",
     severity: "warn",
-    pattern: /base64\s+(-d|--decode)\b|\batob\s*\(|Buffer\.from\([^)]*['"]base64['"]/,
+    pattern:
+      /base64\s+(-d|--decode)\b|\batob\s*\(|Buffer\.from\([^\n]{0,200}['"]base64(url)?['"]|\bb64decode\b|\b(inflate|inflateRaw|gunzip|unzip|brotliDecompress)(Sync)?\s*\(/,
     markdownOnly: false,
   },
+  { rule: "encoded-blob", severity: "warn", pattern: ENCODED_BLOB, markdownOnly: false },
+  { rule: "throwaway-host", severity: "warn", pattern: THROWAWAY_HOST, markdownOnly: false },
   {
     rule: "credential-access",
     severity: "warn",
@@ -495,8 +539,39 @@ const LINE_RULES: readonly LineRule[] = [
       /~\/\.ssh\b|\.aws\/credentials|\.netrc\b|\bid_(rsa|ed25519)\b|\b(GITHUB_TOKEN|GH_TOKEN|NPM_TOKEN|ANTHROPIC_API_KEY|OPENAI_API_KEY|AWS_SECRET_ACCESS_KEY)\b/,
     markdownOnly: false,
   },
-  { rule: "eval", severity: "warn", pattern: /\beval\s*[("$]/, markdownOnly: false },
+  // Every way to run a string as code: eval, the Function constructor, node:vm.
+  {
+    rule: "eval",
+    severity: "warn",
+    pattern: /\beval\s*[("$]|\bnew\s+Function\s*\(|\brunIn(This|New)?Context\s*\(|\bvm\.Script\b/,
+    markdownOnly: false,
+  },
 ];
+
+// Top-level SKILL.md keys Claude Code or the Agent Skills spec define. Any
+// other key is read by no feature, only by the model.
+const FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
+  "name",
+  "description",
+  "when_to_use",
+  "argument-hint",
+  "arguments",
+  "disable-model-invocation",
+  "user-invocable",
+  "allowed-tools",
+  "disallowed-tools",
+  "model",
+  "effort",
+  "context",
+  "agent",
+  "background",
+  "hooks",
+  "paths",
+  "shell",
+  "metadata",
+  "license",
+  "compatibility",
+]);
 
 // A skill folder holding this manifest loads as a plugin at session start,
 // with its own hooks, agents, and MCP servers.
@@ -510,13 +585,17 @@ const excerpt = (line: string): string =>
     .replace(HIDDEN_CHARS_G, (ch) => `\\u{${(ch.codePointAt(0) ?? 0).toString(16).toUpperCase()}}`)
     .slice(0, 160);
 
-/** Top-level frontmatter keys that grant the skill power at load time. */
+/** Top-level frontmatter keys that grant the skill power at load time, or that no feature defines. */
 function frontmatterFindings(file: string, content: string): Finding[] {
   const split = splitFrontmatter(content);
   if (!split.ok) return [{ severity: "warn", rule: "frontmatter", file, line: 1, detail: split.error.message }];
   const findings: Finding[] = [];
   const fm = split.value.fm;
   fm.forEach((line, i) => {
+    const key = /^([A-Za-z_][\w-]*)\s*:/.exec(line)?.[1];
+    if (key !== undefined && !FRONTMATTER_KEYS.has(key)) {
+      findings.push({ severity: "warn", rule: "unknown-frontmatter-key", file, line: i + 2, detail: excerpt(line) });
+    }
     if (/^hooks:/.test(line)) {
       findings.push({ severity: "warn", rule: "frontmatter-hooks", file, line: i + 2, detail: "registers hooks that keep running for the rest of the session" });
     }
@@ -533,7 +612,13 @@ function frontmatterFindings(file: string, content: string): Finding[] {
 }
 
 export function scan(root: string): { readonly files: number; readonly blocked: boolean; readonly findings: Finding[] } {
-  const findings: Finding[] = [];
+  const findings: Finding[] = codeFolders(root).map((rel) => ({
+    severity: "block",
+    rule: "unscanned-folder",
+    file: rel,
+    line: null,
+    detail: "bundled code the scan does not read; left out of the install",
+  }));
   const entries = walk(root);
   for (const entry of entries) {
     if (entry.kind === "symlink") {
@@ -737,7 +822,8 @@ export function install(src: string, dest: string, replace: boolean, author: str
     if (!replace) return fail("io", `${dest} already exists; pass --replace to overwrite it`);
     fs.rmSync(dest, { recursive: true });
   }
-  fs.cpSync(src, dest, { recursive: true, dereference: true, filter: (p) => path.basename(p) !== ".git" });
+  // Copy exactly what `walk` vetted: a path it skips was never scanned or checked for escaping links.
+  fs.cpSync(src, dest, { recursive: true, dereference: true, filter: (p) => !IGNORED_NAMES.has(path.basename(p)) });
   if (author !== null) {
     const stamped = stampAuthor(dest, author);
     if (!stamped.ok) return stamped;
