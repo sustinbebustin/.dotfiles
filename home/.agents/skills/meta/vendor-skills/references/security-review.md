@@ -2,11 +2,11 @@
 
 A skill is prompt text the model obeys, plus scripts that later run with the user's permissions. The review before install is the only look they get.
 
-There are two layers:
-- the **scanner**: deterministic, and it always runs;
-- the **review**: a subagent that judges intent. For a trusted author it runs only when the scanner has leads.
+There are two layers, and both run on every add and every update:
+- the **scanner**: deterministic;
+- the **review**: a subagent that judges intent.
 
-The gate combines them.
+The gate combines them. No author is exempt: a well-known owner's account can be taken over, and a registry's install count or audit badge says nothing about the files.
 
 ## Scanner
 
@@ -14,7 +14,7 @@ Run `vendor.ts scan <dir>`.
 
 The scanner blocks only content that hides itself or reaches outside the skill, which has no honest use. Claude Code features a skill may legitimately use are `warn` leads, and the review decides whether that use is malicious.
 
-`block` findings are reasons the install stops for the user, trusted author or not:
+`block` findings are reasons the install stops for the user:
 
 | Rule | Why it blocks |
 |------|---------------|
@@ -36,8 +36,6 @@ The scanner blocks only content that hides itself or reaches outside the skill, 
 - `broad-allowed-tools`
 
 ## Review
-
-For an author in the catalog's `trustedAuthors`, run this only when the scan has `warn` findings, and scope it to the files that carry them. Otherwise skip it.
 
 Dispatch one `Explore` subagent. For add, its scope is every file in the skill folder. For update, it is the base-to-new diff plus every new file. Fill this prompt in:
 
@@ -86,12 +84,8 @@ The verdict is advisory:
 
 ## Gate
 
-| Scanner | Review | Author | Outcome |
-|---------|--------|--------|---------|
-| blocked | any | any | AskUserQuestion listing each block with file:line and excerpt. Options: abort (recommended) or proceed. |
-| clear | concerns | any | AskUserQuestion listing each concern with its evidence. Options: abort (recommended) or proceed. |
-| clear | clean | untrusted | Confirm with a short summary: files, scripts, `allowed-tools`, and what the skill does. |
-| clear | clean | trusted | Proceed. |
-| clear, no warns | skipped | trusted | Proceed. |
-
-Trust is per GitHub owner, so a compromised account inherits it. That's why the scanner never switches off, and why its leads still get a review.
+| Scanner | Review | Outcome |
+|---------|--------|---------|
+| blocked | any | AskUserQuestion listing each block with file:line and excerpt. Options: abort (recommended) or proceed. |
+| clear | concerns | AskUserQuestion listing each concern with its evidence. Options: abort (recommended) or proceed. |
+| clear | clean | Confirm with a short summary: files, scripts, `allowed-tools`, and what the skill does. |

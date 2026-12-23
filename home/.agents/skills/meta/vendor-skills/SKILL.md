@@ -1,7 +1,7 @@
 ---
 name: vendor-skills
-description: Vendor third-party skills from GitHub into the skills tree. Covers add (security-reviewed), update (3-way merge that keeps local changes), delete, and trusted authors. Tracks each global one in vendored-skills.json.
-argument-hint: "add <github-url> [--project] [--adopt <dir>] | update [skill...] | delete <skill> | trust|untrust <author>"
+description: Vendor third-party skills from GitHub into the skills tree. Covers add and update (both security-reviewed; update is a 3-way merge that keeps local changes) and delete. Tracks each global one in vendored-skills.json.
+argument-hint: "add <github-url> [--project] [--adopt <dir>] | update [skill...] | delete <skill>"
 disable-model-invocation: true
 allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/vendor.ts *), Read, AskUserQuestion
 metadata:
@@ -40,9 +40,6 @@ Route on the first word of the arguments:
 - `add` -> [workflows/add.md](workflows/add.md). Also covers `--adopt`, which catalogues a skill that is already in the tree.
 - `update` -> [workflows/update.md](workflows/update.md).
 - `delete` -> [workflows/delete.md](workflows/delete.md).
-- `trust <author>` / `untrust <author>` -> run `vendor.ts catalog trust|untrust <author>` and report the resulting list.
-  - A trusted author skips the install confirmation, and skips the review subagent when the scan has no `warn` findings.
-  - The scanner still runs, and a scanner block still stops the install.
 - No mode given -> ask which mode.
 
 Add and update both gate on [references/security-review.md](references/security-review.md). Both also adapt npm, npx and yarn commands to pnpm per [references/package-manager.md](references/package-manager.md).

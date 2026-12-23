@@ -394,12 +394,16 @@ describe("Catalog", () => {
   };
 
   it("round-trips through serialize with sorted keys", () => {
-    const text = JSON.stringify({ version: 1, trustedAuthors: ["z", "a", "z"], skills: { b: entry, a: entry } });
+    const text = JSON.stringify({ version: 1, skills: { b: entry, a: entry } });
     const serialized = Catalog.serialize(unwrap(Catalog.parse(text)));
     const reparsed = JSON.parse(serialized);
     assert.deepEqual(Object.keys(reparsed.skills), ["a", "b"]);
-    assert.deepEqual(reparsed.trustedAuthors, ["a", "z"]);
     assert.deepEqual(unwrap(Catalog.parse(serialized)).skills["a"], entry);
+  });
+
+  it("holds no author allowlist, and drops one an older catalog carries", () => {
+    const text = JSON.stringify({ version: 1, trustedAuthors: ["octo"], skills: { a: entry } });
+    assert.deepEqual(Object.keys(JSON.parse(Catalog.serialize(unwrap(Catalog.parse(text))))), ["version", "skills"]);
   });
 
   it("keeps, replaces, or clears notes, and rejects --note with --clear-notes", () => {
@@ -412,7 +416,7 @@ describe("Catalog", () => {
   });
 
   it("names the bad field", () => {
-    const bad = JSON.stringify({ version: 1, trustedAuthors: [], skills: { a: { ...entry, sync: { ...entry.sync, commit: "x" } } } });
+    const bad = JSON.stringify({ version: 1, skills: { a: { ...entry, sync: { ...entry.sync, commit: "x" } } } });
     const parsed = Catalog.parse(bad);
     assert.equal(parsed.ok, false);
     if (!parsed.ok) assert.match(parsed.error.message, /skills\.a\.sync/);

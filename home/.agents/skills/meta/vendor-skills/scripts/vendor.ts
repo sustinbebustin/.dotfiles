@@ -907,13 +907,12 @@ export type CatalogEntry = {
 
 export type Catalog = {
   readonly version: 1;
-  readonly trustedAuthors: readonly string[];
   readonly skills: Readonly<Record<string, CatalogEntry>>;
 };
 
 export const CATALOG_FILE = "vendored-skills.json";
 
-const EMPTY_CATALOG: Catalog = { version: 1, trustedAuthors: [], skills: {} };
+const EMPTY_CATALOG: Catalog = { version: 1, skills: {} };
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -974,10 +973,7 @@ export const Catalog = {
       return fail("catalog", `not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
     }
     if (!isRecord(raw) || raw["version"] !== 1) return fail("catalog", "expected an object with version: 1");
-    const { trustedAuthors, skills } = raw;
-    if (!Array.isArray(trustedAuthors) || !trustedAuthors.every((a): a is string => typeof a === "string")) {
-      return fail("catalog", "trustedAuthors: expected an array of strings");
-    }
+    const { skills } = raw;
     if (!isRecord(skills)) return fail("catalog", "skills: expected an object");
     const parsed: Record<string, CatalogEntry> = {};
     for (const [name, entry] of Object.entries(skills)) {
@@ -985,14 +981,13 @@ export const Catalog = {
       if (!e.ok) return e;
       parsed[name] = e.value;
     }
-    return ok({ version: 1, trustedAuthors, skills: parsed });
+    return ok({ version: 1, skills: parsed });
   },
 
-  /** Stable output: sorted skill names and authors, so diffs stay small. */
+  /** Stable output: sorted skill names, so diffs stay small. */
   serialize(catalog: Catalog): string {
     const skills = Object.fromEntries(Object.entries(catalog.skills).sort(([a], [b]) => a.localeCompare(b)));
-    const trustedAuthors = [...new Set(catalog.trustedAuthors)].sort();
-    return `${JSON.stringify({ version: 1, trustedAuthors, skills }, null, 2)}\n`;
+    return `${JSON.stringify({ version: 1, skills }, null, 2)}\n`;
   },
 
   /** An entry's next localChanges: `--note`s replace the list, `--clear-notes` empties it, neither keeps it. */
@@ -1029,7 +1024,7 @@ const USAGE = `usage: node vendor.ts <command> [args]
   install <src> <dest> [--replace] [--author x]
                                             copy a skill folder as real files, then stamp the author
   author <skill-dir> <login>                set metadata.author in SKILL.md
-  catalog list | show <name> | remove <name> | mark-removed <name> | trust <author> | untrust <author>
+  catalog list | show <name> | remove <name> | mark-removed <name>
   catalog upsert <name> --fetch <out> --local <path> [--note text]... [--clear-notes]
                                             --note values replace every note; --clear-notes empties them;
                                             neither keeps them
@@ -1090,13 +1085,6 @@ function catalogCommand(args: readonly string[]): Result<unknown> {
       if (!entry.ok) return entry;
       const [name, e] = entry.value;
       return save({ ...catalog, skills: { ...catalog.skills, [name]: { ...e, status: { state: "removed-upstream", detectedAt: today() } } } });
-    }
-    case "trust":
-    case "untrust": {
-      if (target === undefined || !LOGIN_RE.test(target)) return fail("usage", `catalog ${action} needs a GitHub login`);
-      const trustedAuthors =
-        action === "trust" ? [...catalog.trustedAuthors, target] : catalog.trustedAuthors.filter((a) => a !== target);
-      return save({ ...catalog, trustedAuthors });
     }
     case "upsert": {
       if (target === undefined || values.fetch === undefined || values.local === undefined) {
