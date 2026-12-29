@@ -191,6 +191,94 @@ __install_current_tool() {
     [ ! -e "${LINUX_RELEASES_BIN_DIR}/tool" ]
 }
 
+@test "a latest row names a GitHub release download, which is where the newest version is looked up" {
+    local row name version arches url
+    for row in "${LINUX_RELEASES[@]}"; do
+        IFS='|' read -r name version arches url _ <<< "$row"
+        [[ "$version" != latest || "$url" == https://github.com/*/*/releases/download/* ]] || {
+            echo "${name} is latest but not a GitHub release download: ${url}"
+            return 1
+        }
+    done
+}
+
+@test "the latest version is the tag GitHub's releases/latest page redirects to, without its v" {
+    __final_url() {
+        printf '%s\n' "$1" > "${DOT_TEST_TMP}/asked"
+        echo "https://github.com/owner/tool/releases/tag/v2.3.4"
+    }
+    run __latest_linux_release_version "https://github.com/owner/tool/releases/download/v{v}/tool_{v}_{a}.tar.gz"
+    [ "$status" -eq 0 ]
+    [ "$output" = "2.3.4" ]
+    [ "$(cat "${DOT_TEST_TMP}/asked")" = "https://github.com/owner/tool/releases/latest" ]
+}
+
+@test "the latest lookup fails for a repo with no release, a tag that is no version, and a non-GitHub URL" {
+    __final_url() { echo "https://github.com/owner/tool/releases"; }
+    run __latest_linux_release_version "https://github.com/owner/tool/releases/download/v{v}/tool.tar.gz"
+    [ "$status" -eq 1 ]
+
+    __final_url() { echo "https://github.com/owner/tool/releases/tag/v1/../../etc"; }
+    run __latest_linux_release_version "https://github.com/owner/tool/releases/download/v{v}/tool.tar.gz"
+    [ "$status" -eq 1 ]
+
+    run __latest_linux_release_version "https://example.com/v{v}/tool.tar.gz"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"only a github.com release download can be latest"* ]]
+}
+
+# A latest row served from local files, with tool 1.0.0 installed and linked.
+__serve_latest_tool() {
+    mkdir -p "${SERVE}/v1.1.0" "${LINUX_RELEASES_OPT_DIR}/tool-1.0.0"
+    printf '#!/bin/sh\necho new\n' > "${SERVE}/v1.1.0/tool"
+    printf '#!/bin/sh\necho old\n' > "${LINUX_RELEASES_OPT_DIR}/tool-1.0.0/tool"
+    chmod +x "${LINUX_RELEASES_OPT_DIR}/tool-1.0.0/tool"
+    ln -s "${LINUX_RELEASES_OPT_DIR}/tool-1.0.0/tool" "${LINUX_RELEASES_BIN_DIR}/tool"
+    LINUX_RELEASES=("tool|latest|x64:x64|file://${SERVE}/v{v}/tool|-|tool")
+}
+
+@test "a latest row is pending when a newer release exists, and installing it replaces the old one" {
+    __serve_latest_tool
+    __latest_linux_release_version() { echo 1.1.0; }
+
+    __pending_linux_releases
+    [ "$LINUX_RELEASES_PENDING" = "tool 1.1.0" ]
+
+    __install_linux_release "${LINUX_RELEASES[0]}"
+    [ "$("${LINUX_RELEASES_BIN_DIR}/tool")" = new ]
+    [ ! -e "${LINUX_RELEASES_OPT_DIR}/tool-1.0.0" ]
+
+    __pending_linux_releases
+    [ -z "$LINUX_RELEASES_PENDING" ]
+}
+
+@test "when the latest lookup fails, the installed version is kept with a warning" {
+    __serve_latest_tool
+    __latest_linux_release_version() { return 1; }
+    run component_linux_releases_update
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Could not look up the latest tool release"* ]]
+    [[ "$output" == *"tool 1.0.0 stays installed"* ]]
+    [ "$("${LINUX_RELEASES_BIN_DIR}/tool")" = old ]
+}
+
+@test "when the latest lookup fails and nothing is installed, the install fails" {
+    LINUX_RELEASES=("tool|latest|x64:x64|file://${SERVE}/v{v}/tool|-|tool")
+    __latest_linux_release_version() { return 1; }
+    run __install_linux_release "${LINUX_RELEASES[0]}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Could not look up the latest tool release"* ]]
+    [[ "$output" == *"none is installed"* ]]
+}
+
+@test "the check reads a latest row from what is installed, without a lookup" {
+    __serve_latest_tool
+    __latest_linux_release_version() { echo LOOKED-UP; return 1; }
+    run component_linux_releases_check
+    [[ "$output" == *"tool 1.0.0 is installed"* ]]
+    [[ "$output" != *LOOKED-UP* ]]
+}
+
 @test "a binary counts as ours however PATH spells ~/.local/bin, and not from elsewhere" {
     mkdir -p "${HOME}/.local/share" "${DOT_TEST_TMP}/other"
     printf '#!/bin/sh\n' > "${LINUX_RELEASES_BIN_DIR}/tool"

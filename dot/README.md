@@ -127,7 +127,12 @@ lacks or ships too old is a row in `LINUX_RELEASES`
 
 Linux installs every tool in `LINUX_RELEASES` at the version its row names.
 Bump the version (and check the asset name still matches) to upgrade; `dot
-update` installs the new one and removes the old. go must stay at or above the
+update` installs the new one and removes the old. A row whose version is
+`latest` has no pin: `dot update` looks up the newest GitHub release and
+installs it, and keeps the installed version when the lookup fails. The tools
+released from this account (mws, hush, qrun, understudy) are `latest`; a
+third-party tool stays pinned so an upstream release cannot change a machine
+unasked. go must stay at or above the
 `go` line of `home/.agents/hooks/go.mod`; `dot doctor` and the tests check.
 `NODE_VERSION` (`lib/components/node.sh`) pins Node on every platform.
 

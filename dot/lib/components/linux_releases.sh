@@ -3,7 +3,8 @@
 # ~/.local/opt/<name>-<version>, with ~/.local/bin links into it. Each
 # download is checked against the checksum file its release publishes, when
 # it has one. Bump a version in LINUX_RELEASES to upgrade;
-# `dot update` installs it and removes the old one.
+# `dot update` installs it and removes the old one. A row whose version is
+# "latest" has no pin: `dot update` installs the newest release it finds.
 __define_component linux_releases linux optional "Linux releases (go, atuin, starship, fzf, ...)"
 
 LINUX_RELEASES_OPT_DIR="${HOME}/.local/opt"
@@ -18,6 +19,11 @@ LINUX_RELEASES_BIN_DIR="${HOME}/.local/bin"
 # A tool with no release binaries is built instead: arches "-", URL
 #   "go:<module>@v{v}", checksums "-" (go checks the Go checksum database).
 #   It builds with the pinned go, so its row must come after go's.
+# The version "latest" follows the newest release instead of a pin, for tools
+#   released from this account, where a new release is one to install at
+#   once. Only a github.com release download can be latest: the newest tag is
+#   read from the repo's releases/latest redirect, and {v} is that tag
+#   without a leading "v".
 # go must stay >= the go line in home/.agents/hooks/go.mod (dot doctor checks).
 LINUX_RELEASES=(
     "go|1.27.5|amd64:arm64|https://dl.google.com/go/go{v}.linux-{a}.tar.gz|{url}.sha256|go/bin/go,go/bin/gofmt"
@@ -29,10 +35,10 @@ LINUX_RELEASES=(
     "ast-grep|0.51.4|x86_64:aarch64|https://github.com/ast-grep/ast-grep/releases/download/{v}/app-{a}-unknown-linux-gnu.zip|-|ast-grep"
     "golangci-lint|2.16.0|amd64:arm64|https://github.com/golangci/golangci-lint/releases/download/v{v}/golangci-lint-{v}-linux-{a}.tar.gz|https://github.com/golangci/golangci-lint/releases/download/v{v}/golangci-lint-{v}-checksums.txt|golangci-lint"
     "awscli|2.43.7|x86_64:aarch64|https://awscli.amazonaws.com/awscli-exe-linux-{a}-{v}.zip|-|aws/dist/aws,aws/dist/aws_completer"
-    "mws|0.10.0|amd64:arm64|https://github.com/sustinbebustin/mws/releases/download/v{v}/mws_{v}_linux_{a}.tar.gz|https://github.com/sustinbebustin/mws/releases/download/v{v}/checksums.txt|mws"
-    "hush|0.2.1|x64:arm64|https://github.com/sustinbebustin/hush/releases/download/v{v}/hush-linux-{a}|https://github.com/sustinbebustin/hush/releases/download/v{v}/SHA256SUMS|hush"
-    "qrun|0.1.0|amd64:arm64|https://github.com/sustinbebustin/qrun/releases/download/v{v}/qrun_{v}_linux_{a}.tar.gz|https://github.com/sustinbebustin/qrun/releases/download/v{v}/checksums.txt|qrun"
-    "understudy|0.2.0|amd64:arm64|https://github.com/sustinbebustin/understudy/releases/download/v{v}/understudy_{v}_linux_{a}.tar.gz|https://github.com/sustinbebustin/understudy/releases/download/v{v}/checksums.txt|understudy"
+    "mws|latest|amd64:arm64|https://github.com/sustinbebustin/mws/releases/download/v{v}/mws_{v}_linux_{a}.tar.gz|https://github.com/sustinbebustin/mws/releases/download/v{v}/checksums.txt|mws"
+    "hush|latest|x64:arm64|https://github.com/sustinbebustin/hush/releases/download/v{v}/hush-linux-{a}|https://github.com/sustinbebustin/hush/releases/download/v{v}/SHA256SUMS|hush"
+    "qrun|latest|amd64:arm64|https://github.com/sustinbebustin/qrun/releases/download/v{v}/qrun_{v}_linux_{a}.tar.gz|https://github.com/sustinbebustin/qrun/releases/download/v{v}/checksums.txt|qrun"
+    "understudy|latest|amd64:arm64|https://github.com/sustinbebustin/understudy/releases/download/v{v}/understudy_{v}_linux_{a}.tar.gz|https://github.com/sustinbebustin/understudy/releases/download/v{v}/checksums.txt|understudy"
 )
 
 component_linux_releases_install() {
@@ -47,17 +53,18 @@ component_linux_releases_install() {
 }
 
 # Follows the package update question (see __package_update_confirmed), but
-# asks it only when a pinned version is not installed.
+# asks it only when a release is not installed at its row's version: the pin,
+# or for a latest row the newest release.
 component_linux_releases_update() {
     __linux_releases_on_path
-    local pending
-    pending="$(__pending_linux_releases)"
+    __pending_linux_releases
+    local pending="$LINUX_RELEASES_PENDING"
     if [[ "$DOT_PACKAGE_UPDATE_ANSWER" == "no" ]] || { [[ -n "$pending" ]] && ! __package_update_confirmed; }; then
         __print_info "Skipped the Linux releases update${pending:+ (pending: ${pending})}"
         return 0
     fi
     if [[ -z "$pending" ]]; then
-        __print_success "All ${#LINUX_RELEASES[@]} Linux releases are at their pinned versions"
+        __print_success "All ${#LINUX_RELEASES[@]} Linux releases are up to date"
         return 0
     fi
     component_linux_releases_install
@@ -72,21 +79,24 @@ __linux_releases_on_path() {
     esac
 }
 
-# Print the "<name> <version>" of each release not installed at its pinned
-# version, comma-separated.
+# Set LINUX_RELEASES_PENDING to the "<name> <version>" of each release not
+# installed at its row's version, comma-separated. It sets a variable, not
+# stdout, so what a latest lookup prints reaches the terminal.
 __pending_linux_releases() {
-    local row pending=""
+    local row
+    LINUX_RELEASES_PENDING=""
     for row in "${LINUX_RELEASES[@]}"; do
         __parse_linux_release "$row" || continue
-        __linux_release_is_current || pending="${pending:+${pending}, }${LR_NAME} ${LR_VERSION}"
+        __linux_release_is_current || LINUX_RELEASES_PENDING="${LINUX_RELEASES_PENDING:+${LINUX_RELEASES_PENDING}, }${LR_NAME} ${LR_VERSION}"
     done
-    printf '%s\n' "$pending"
 }
 
+# A latest row is checked against what is installed, so the check needs no
+# network and a newer release is not a failure.
 component_linux_releases_check() {
     local row bin
     for row in "${LINUX_RELEASES[@]}"; do
-        __parse_linux_release "$row" || continue
+        __parse_linux_release "$row" "" installed || continue
         if ! __linux_release_is_current; then
             __print_warning "Check failed: ${LR_NAME} ${LR_VERSION} is installed (run: ${SCRIPT_NAME} init --only linux_releases)"
             continue
@@ -112,10 +122,12 @@ __linux_release_bin_resolves() {
 
 # Split a LINUX_RELEASES row into LR_NAME, LR_VERSION, LR_URL, LR_SUMS_URL
 # ("-" for none), LR_BINS, and LR_TARGET for an arch (default: this machine's;
-# ignored by a go build, whose arches are "-").
+# ignored by a go build, whose arches are "-"). A "latest" version becomes the
+# newest release's, or with $3 = installed, the one in place.
 __parse_linux_release() {
     local row="$1"
     local machine="${2:-$(uname -m)}"
+    local latest_from="${3:-newest}"
     local arches arch
     IFS='|' read -r LR_NAME LR_VERSION arches LR_URL LR_SUMS_URL LR_BINS <<< "$row"
     case "$arches:$machine" in
@@ -127,11 +139,71 @@ __parse_linux_release() {
             return 1
             ;;
     esac
+    if [[ "$LR_VERSION" == latest ]]; then
+        __resolve_latest_linux_release "$latest_from" || return 1
+    fi
     LR_URL="$(__expand_release_template "$LR_URL" "$LR_VERSION" "$arch" "")"
     if [[ "$LR_SUMS_URL" != "-" ]]; then
         LR_SUMS_URL="$(__expand_release_template "$LR_SUMS_URL" "$LR_VERSION" "$arch" "$LR_URL")"
     fi
     LR_TARGET="${LINUX_RELEASES_OPT_DIR}/${LR_NAME}-${LR_VERSION}"
+}
+
+# Replace the split row's LR_VERSION "latest" with a version: the newest
+# release's ($1 = newest), or the installed one ($1 = installed). When the
+# newest cannot be looked up, the installed version stands in with a warning,
+# so an update without the network keeps what it has; with nothing installed
+# that is an error. With $1 = installed and nothing installed it stays
+# "latest", which no install matches.
+__resolve_latest_linux_release() {
+    local installed newest
+    installed="$(__installed_linux_release_version)"
+    if [[ "$1" == installed ]]; then
+        LR_VERSION="${installed:-latest}"
+        return 0
+    fi
+    if newest="$(__latest_linux_release_version "$LR_URL")"; then
+        LR_VERSION="$newest"
+        return 0
+    fi
+    if [[ -z "$installed" ]]; then
+        __print_error "Could not look up the latest ${LR_NAME} release, and none is installed (check the network, then rerun)"
+        return 1
+    fi
+    __print_warning "Could not look up the latest ${LR_NAME} release (check the network); ${LR_NAME} ${installed} stays installed"
+    LR_VERSION="$installed"
+}
+
+# Print the version of the split row's tool that ~/.local/bin links to;
+# nothing when it is not installed.
+__installed_linux_release_version() {
+    local first_bin="${LR_BINS%%,*}" prefix="${LINUX_RELEASES_OPT_DIR}/${LR_NAME}-" link
+    link="$(readlink "${LINUX_RELEASES_BIN_DIR}/$(basename "$first_bin")" 2>/dev/null)" || return 0
+    [[ "$link" == "$prefix"* ]] || return 0
+    link="${link#"$prefix"}"
+    printf '%s\n' "${link%%/*}"
+}
+
+# Print the newest version of the github.com release download URL template
+# $1: the tag its repo's releases/latest page redirects to, without a leading
+# "v". The version names a directory, so anything but digits, letters, dots
+# and dashes after a leading digit is refused.
+__latest_linux_release_version() {
+    local url="$1" final version
+    local version_pattern='^[0-9][0-9A-Za-z.-]*$'
+    case "$url" in
+        https://github.com/*/*/releases/download/*) ;;
+        *)
+            __print_error "Cannot look up the latest release of ${url}: only a github.com release download can be latest"
+            return 1
+            ;;
+    esac
+    final="$(__final_url "${url%%/releases/download/*}/releases/latest")" || return 1
+    [[ "$final" == */releases/tag/* ]] || return 1
+    version="${final##*/releases/tag/}"
+    version="${version#v}"
+    [[ "$version" =~ $version_pattern ]] || return 1
+    printf '%s\n' "$version"
 }
 
 # Replace {url}, {v}, and {a} in a template.

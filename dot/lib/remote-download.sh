@@ -14,6 +14,14 @@ __download_url() {
         ${output_args[@]+"${output_args[@]}"} "$url"
 }
 
+# Print the URL a URL ends at once its redirects are followed, without
+# downloading the page.
+#   __final_url https://github.com/owner/repo/releases/latest
+__final_url() {
+    curl -fsSLI --retry 3 --retry-delay 2 --retry-all-errors --connect-timeout 20 \
+        -o /dev/null -w '%{url_effective}\n' "$1"
+}
+
 # Download an install script, then run it with an interpreter and arguments.
 # Environment assignments in front of the call reach the script:
 #   PNPM_NO_MODIFY_PATH=1 __run_remote_installer https://get.pnpm.io/install.sh sh
