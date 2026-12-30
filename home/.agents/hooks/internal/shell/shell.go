@@ -31,7 +31,6 @@ import (
 	"slices"
 	"strings"
 
-	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -43,6 +42,10 @@ type Arg struct {
 	// Literal reports that Text is what the program receives: the word held
 	// nothing the reader could not work out.
 	Literal bool
+	// Whole reports that a word which is not Literal still reaches the program
+	// as exactly one word, since every expansion in it is quoted: `"$X"`, but
+	// not `$X` or `"$@"`.
+	Whole bool
 }
 
 // Lit is a literal Arg.
@@ -67,9 +70,29 @@ type Call struct {
 	// Dir is the directory the call runs in, or empty when a `cd` the reader
 	// could not follow, or one that may not have run, came before it.
 	Dir string
+	// Shadowed reports that the command declared a function by the name this
+	// call is written with, so what runs may be that function (see Body).
+	Shadowed bool
 
 	// vars are the shell variables the command assigned before this call.
 	vars map[string]variable
+	// body reads the function this call runs (see Body).
+	body func() []Call
+}
+
+// Body returns the calls made by the function this call runs, when the
+// command declared one by the program's name: after `aws() { sealed aws "$@";
+// }`, `aws s3 ls` runs sealed and not the CLI. They are read with the
+// directory and variables the shell holds at the call. ok is false when no
+// function is sure to stand in for the program: none was declared, its
+// declaration may have been skipped, it is too long to read again at every
+// call, or the call goes past it (`command aws`, `/usr/bin/aws`, `env aws`).
+// Where VarsUnknown is set the function may since have been replaced.
+func (c *Call) Body() (calls []Call, ok bool) {
+	if c.body == nil {
+		return nil, false
+	}
+	return c.body(), true
 }
 
 // variable is a shell variable the command assigned.
@@ -147,6 +170,14 @@ const (
 	maxNesting = 1000
 	// maxLoopDepth bounds how many loops deep a body is read twice (see loop).
 	maxLoopDepth = 3
+	// maxBody bounds the source of a function Call.Body reads, since it is
+	// read once per call.
+	maxBody = 1 << 10
+	// maxFuncs bounds how many functions the shell's state tracks, since each
+	// declaration copies the list.
+	maxFuncs = 64
+	// maxCallees bounds how many functions are followed from one call.
+	maxCallees = 256
 )
 
 // lookupEnv reads the hook's own environment, which the command's shell
@@ -159,7 +190,7 @@ func Parse(command, cwd, home string) Script {
 	if tooNested(command) {
 		return Script{}
 	}
-	r := &reader{home: home, changers: map[string]bool{}}
+	r := &reader{home: home, declared: declarations{}}
 	r.script(command, &state{dir: cwd, vars: map[string]variable{}}, 0)
 	return Script{Calls: r.calls, Exact: !r.rough}
 }
@@ -188,17 +219,68 @@ type reader struct {
 	// rough is set once any script, nested ones included, had to be split into
 	// words by hand.
 	rough bool
-	// changers are the functions the command declared whose body changes the
-	// shell: calling one leaves its state unknown.
-	changers map[string]bool
+	// declared are the functions the command has declared so far.
+	declared declarations
 	// loops counts the loop bodies being read.
 	loops int
+}
+
+// declarations are the functions a command declared, by name, whether or not
+// each declaration is sure to have run.
+type declarations map[string]*declaration
+
+type declaration struct {
+	// changes reports that a body changes the shell: it assigns, moves, or
+	// declares or removes a function.
+	changes bool
+	// calls are the programs and functions the bodies call.
+	calls map[string]bool
+}
+
+func (d declarations) add(name string, changes bool, calls []Call) {
+	known := d[name]
+	if known == nil {
+		known = &declaration{calls: map[string]bool{}}
+		d[name] = known
+	}
+	known.changes = known.changes || changes
+	for i := range calls {
+		if callee := calls[i].Name(); callee != "" {
+			known.calls[callee] = true
+		}
+	}
+}
+
+// changesShell reports whether calling name can change the shell, itself or
+// through a function it calls, which may have been declared after it.
+func (d declarations) changesShell(name string) bool {
+	if d[name] == nil {
+		return false
+	}
+	seen := map[string]bool{name: true}
+	for next := []string{name}; len(next) > 0; {
+		known := d[next[0]]
+		next = next[1:]
+		if known.changes || len(seen) > maxCallees {
+			return true
+		}
+		for callee := range known.calls {
+			if d[callee] != nil && !seen[callee] {
+				seen[callee] = true
+				next = append(next, callee)
+			}
+		}
+	}
+	return false
 }
 
 // state is what the shell holds at one point of the command.
 type state struct {
 	dir  string
 	vars map[string]variable
+	// funcs are the functions sure to be declared. The map is never written
+	// in place, so states can hold the same one.
+	funcs map[string]*function
 	// shared reports that vars is also held by a Call or another state, so it
 	// is copied before it is written.
 	shared bool
@@ -255,6 +337,44 @@ func (st *state) forget(name string) {
 	st.set(name, variable{exported: st.vars[name].exported})
 }
 
+// declare puts fn in place under name; a nil fn is one the reader does not
+// follow.
+func (st *state) declare(name string, fn *function) {
+	st.touched = true
+	_, replaces := st.funcs[name]
+	if fn == nil || (!replaces && len(st.funcs) >= maxFuncs) {
+		st.undeclare([]Arg{Lit(name)})
+		return
+	}
+	funcs := maps.Clone(st.funcs)
+	if funcs == nil {
+		funcs = map[string]*function{}
+	}
+	funcs[name] = fn
+	st.funcs = funcs
+}
+
+// undeclare forgets the functions `unset` or `unfunction` was given, or every
+// one when a word cannot be read or is an option (`-m` takes patterns) other
+// than the -f and -v that say what kind of name follows.
+func (st *state) undeclare(words []Arg) {
+	funcs := maps.Clone(st.funcs)
+	for _, name := range words {
+		if !name.Literal || (strings.HasPrefix(name.Text, "-") && name.Text != "-f" && name.Text != "-v") {
+			funcs = nil
+			break
+		}
+		delete(funcs, name.Text)
+	}
+	st.funcs = funcs
+	st.touched = true
+}
+
+func (st *state) undeclareAll() {
+	st.funcs = nil
+	st.touched = true
+}
+
 func (st *state) move(dir string) {
 	st.dir = dir
 	st.touched = true
@@ -273,6 +393,11 @@ func (st *state) join(other *state) {
 	}
 	st.unsure = st.unsure || other.unsure
 	st.touched = st.touched || other.touched
+	if len(st.funcs) > 0 {
+		funcs := maps.Clone(st.funcs)
+		maps.DeleteFunc(funcs, func(name string, fn *function) bool { return other.funcs[name] != fn })
+		st.funcs = funcs
+	}
 	if reflect.ValueOf(st.vars).Pointer() == reflect.ValueOf(other.vars).Pointer() {
 		return
 	}
@@ -313,6 +438,21 @@ type walker struct {
 	depth int
 }
 
+// function is a shell function the command declared.
+type function struct {
+	body *syntax.Stmt
+	// w read the declaration, and holds the source its words are quoted from.
+	w *walker
+}
+
+// calls reads the function's body as run from a shell in the state at.
+func (f *function) calls(at *state) []Call {
+	r := &reader{home: f.w.home, declared: f.w.declared}
+	w := &walker{reader: r, src: f.w.src, depth: f.w.depth}
+	w.stmt(f.body, at.fork())
+	return r.calls
+}
+
 func (w *walker) stmts(list []*syntax.Stmt, st *state) {
 	for _, s := range list {
 		w.stmt(s, st)
@@ -347,7 +487,11 @@ func (w *walker) command(s *syntax.Stmt, st *state) {
 	case *syntax.BinaryCmd:
 		if c.Op == syntax.Pipe || c.Op == syntax.PipeAll {
 			w.stmt(c.X, st.fork())
-			w.stmt(c.Y, st.fork())
+			// zsh runs the last stage in the shell itself and bash does not, so
+			// what it changes is unknown afterwards.
+			last := st.fork()
+			w.stmt(c.Y, last)
+			st.join(last)
 		} else {
 			w.andOr(c, st)
 		}
@@ -490,20 +634,28 @@ func (w *walker) loop(st *state, body func(*state)) {
 
 // function reads a function's body. It runs when the function is called, from
 // wherever the shell is by then, so its calls get no credit for the state at
-// the declaration.
+// the declaration. zsh's anonymous function (`() { ... }`) runs on the spot.
 func (w *walker) function(c *syntax.FuncDecl, st *state) {
+	names := c.Names
+	if c.Name != nil {
+		names = append(slices.Clone(names), c.Name)
+	}
+	if len(names) == 0 {
+		w.stmt(c.Body, st)
+		return
+	}
 	body := st.fork()
 	body.dir = ""
 	body.unsure = true
+	mark := len(w.calls)
 	w.stmt(c.Body, body)
-	if !body.touched {
-		return
+	var fn *function
+	if c.Body.End().Offset()-c.Body.Pos().Offset() <= maxBody {
+		fn = &function{body: c.Body, w: w}
 	}
-	if c.Name != nil {
-		w.changers[c.Name.Value] = true
-	}
-	for _, name := range c.Names {
-		w.changers[name.Value] = true
+	for _, name := range names {
+		w.declared.add(name.Value, body.touched, w.calls[mark:])
+		st.declare(name.Value, fn)
 	}
 }
 
@@ -643,6 +795,10 @@ func (w *walker) call(c *syntax.CallExpr, reads, writes []Arg, stdin *string, st
 			continue
 		}
 		value := w.assigned(a, st)
+		if a.Name.Value == "functions" {
+			// zsh keeps its functions in this array.
+			st.undeclareAll()
+		}
 		if len(args) == 0 {
 			st.assign(a.Name.Value, value)
 		} else {
@@ -668,14 +824,21 @@ const (
 func (w *walker) braces(word *syntax.Word, whole Arg, st *state) []Arg {
 	src := whole.Text
 	if !braceList.MatchString(src) || braceSequence.MatchString(src) ||
-		strings.Count(src, "{") > maxBraceLists || strings.Count(src, ",") > maxBraceItems ||
-		!syntax.SplitBraces(word) {
+		strings.Count(src, "{") > maxBraceLists || strings.Count(src, ",") > maxBraceItems {
 		return []Arg{whole}
 	}
-	expanded := expand.Braces(word)
+	// SplitBraces rewrites the word it is given into nodes syntax.Walk panics
+	// on, and a loop body or a function is read more than once, so it gets a
+	// copy. It also takes any `..` in a list for a sequence, as in
+	// `{a,../b}`; there is none here, so the dots are hidden from it.
+	split := &syntax.Word{Parts: replaceLits(word.Parts, "..", hiddenDots)}
+	if !syntax.SplitBraces(split) {
+		return []Arg{whole}
+	}
+	expanded := expandBraces(split.Parts)
 	args := make([]Arg, 0, len(expanded))
-	for _, x := range expanded {
-		arg := w.text(x, st, true)
+	for _, parts := range expanded {
+		arg := w.text(&syntax.Word{Parts: replaceLits(parts, hiddenDots, "..")}, st, true)
 		if !arg.Literal {
 			// The expanded word has no place in the source to quote.
 			arg = whole
@@ -683,6 +846,41 @@ func (w *walker) braces(word *syntax.Word, whole Arg, st *state) []Arg {
 		args = append(args, arg)
 	}
 	return args
+}
+
+// hiddenDots stands for `..` while a word is split. No command holds a NUL.
+const hiddenDots = "\x00"
+
+// replaceLits returns parts with from replaced by to in the unquoted text,
+// leaving the parts it was given as they were.
+func replaceLits(parts []syntax.WordPart, from, to string) []syntax.WordPart {
+	out := slices.Clone(parts)
+	for i, part := range out {
+		if lit, ok := part.(*syntax.Lit); ok && strings.Contains(lit.Value, from) {
+			replaced := *lit
+			replaced.Value = strings.ReplaceAll(lit.Value, from, to)
+			out[i] = &replaced
+		}
+	}
+	return out
+}
+
+// expandBraces returns the words the brace lists in parts stand for. The
+// library's expand.Braces builds them in one shared slice, so that with enough
+// parts in front of a list every word comes out as the last.
+func expandBraces(parts []syntax.WordPart) [][]syntax.WordPart {
+	for i, part := range parts {
+		list, ok := part.(*syntax.BraceExp)
+		if !ok {
+			continue
+		}
+		var out [][]syntax.WordPart
+		for _, item := range list.Elems {
+			out = append(out, expandBraces(slices.Concat(parts[:i], item.Parts, parts[i+1:]))...)
+		}
+		return out
+	}
+	return [][]syntax.WordPart{parts}
 }
 
 // vanishes reports a word made only of unquoted expansions, which the shell
@@ -723,11 +921,65 @@ func (w *walker) text(word *syntax.Word, st *state, splits bool) Arg {
 	for i, part := range word.Parts {
 		text, ok := w.part(part, st, i == 0, false, splits)
 		if !ok || b.Len()+len(text) > maxWord {
-			return Arg{Text: w.source(word)}
+			return Arg{Text: w.source(word), Whole: w.staysWhole(word)}
 		}
 		b.WriteString(text)
 	}
 	return Lit(b.String())
+}
+
+// staysWhole reports a word the shell passes on as one word whatever its
+// expansions hold (see Arg.Whole). It knows the few forms that do and refuses
+// the rest: `"$@"`, `"${a[@]}"` and `"${x:-$@}"` are a word per element, as is
+// `"$a[@]"` in zsh, which bash reads as `$a` and then text.
+func (w *walker) staysWhole(word *syntax.Word) bool {
+	for _, part := range word.Parts {
+		switch x := part.(type) {
+		case *syntax.Lit:
+			if !plainText.MatchString(x.Value) {
+				return false
+			}
+		case *syntax.SglQuoted:
+		case *syntax.DblQuoted:
+			if w.expandsInZsh(x) {
+				return false
+			}
+			expanded := false
+			for _, inner := range x.Parts {
+				switch p := inner.(type) {
+				case *syntax.Lit:
+					if expanded && strings.HasPrefix(p.Value, "[") {
+						return false
+					}
+				case *syntax.ParamExp:
+					if !plainParam.MatchString(w.source(p)) {
+						return false
+					}
+				case *syntax.CmdSubst, *syntax.ArithmExp:
+				default:
+					return false
+				}
+				_, expanded = inner.(*syntax.ParamExp)
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+var (
+	// plainText matches unquoted text that no shell expands.
+	plainText = regexp.MustCompile(`^[\w=@%+:,./-]*$`)
+	// plainParam matches the value of one variable: `$x`, `${x}`, `$1`.
+	plainParam   = regexp.MustCompile(`^\$(\w+|\{\w+\})$`)
+	zshExpansion = regexp.MustCompile(`\$[=^~]+\w`)
+)
+
+// expandsInZsh reports quoted text holding an expansion only zsh knows, which
+// the bash parser takes for text: `"$=x"` splits x at its spaces.
+func (w *walker) expandsInZsh(quoted *syntax.DblQuoted) bool {
+	return zshExpansion.MatchString(strings.ReplaceAll(w.source(quoted), `\$`, ""))
 }
 
 func (w *walker) source(n syntax.Node) string {
@@ -751,7 +1003,7 @@ func (w *walker) part(part syntax.WordPart, st *state, first, quoted, splits boo
 		}
 		return x.Value, true
 	case *syntax.DblQuoted:
-		if x.Dollar {
+		if x.Dollar || w.expandsInZsh(x) {
 			return "", false
 		}
 		var b strings.Builder
@@ -881,6 +1133,18 @@ func (w *walker) emit(args []Arg, env map[string]Arg, reads, writes []Arg, stdin
 	if u.moved {
 		call.Dir = ""
 	}
+	// Only the name as the shell reads it finds a function: a path, or a
+	// wrapper in front, goes past it.
+	if len(args) > 0 && args[0].Literal {
+		call.Shadowed = w.declared[args[0].Text] != nil
+		if fn, sure := st.funcs[args[0].Text]; sure {
+			at := st.fork()
+			for k, v := range env {
+				at.set(k, variable{Arg: v, exported: true})
+			}
+			call.body = func() []Call { return fn.calls(at) }
+		}
+	}
 	w.calls = append(w.calls, call)
 
 	name := call.Name()
@@ -889,9 +1153,11 @@ func (w *walker) emit(args []Arg, env map[string]Arg, reads, writes []Arg, stdin
 		rest = rest[1:]
 	}
 	// inner is the state a script the call hands on starts in: this one, with
-	// the call's own environment exported.
+	// the call's own environment exported and, being another shell's, without
+	// its functions.
 	inner := func() *state {
 		in := st.fork()
+		in.funcs = nil
 		in.dir, in.unsure = call.Dir, call.VarsUnknown
 		for k, v := range u.env {
 			in.set(k, variable{Arg: v, exported: true})
@@ -920,15 +1186,15 @@ func (w *walker) emit(args []Arg, env map[string]Arg, reads, writes []Arg, stdin
 	if u.external {
 		return
 	}
-	w.builtin(name, rest, st)
-	if w.changers[name] {
+	w.builtin(name, rest, u.env, st)
+	if w.declared.changesShell(name) {
 		st.distrust()
 	}
 }
 
-// builtin applies what a shell builtin does to the shell's state, and reads
-// the script eval and trap are given.
-func (w *walker) builtin(name string, rest []Arg, st *state) {
+// builtin applies what a shell builtin, run with env set in front of it, does
+// to the shell's state, and reads the script eval and trap are given.
+func (w *walker) builtin(name string, rest []Arg, env map[string]Arg, st *state) {
 	switch name {
 	case "cd", "chdir":
 		st.move(w.chdir(rest, st.dir))
@@ -938,7 +1204,15 @@ func (w *walker) builtin(name string, rest []Arg, st *state) {
 		}
 	case "popd":
 		st.move("")
+	case "unfunction":
+		st.undeclare(rest)
+	case "unhash", "disable", "enable", "functions", "autoload", "alias":
+		// zsh's other ways to remove, replace or shadow a function.
+		st.undeclareAll()
 	case "read", "mapfile", "readarray", "unset", "getopts":
+		if name == "unset" {
+			st.undeclare(rest)
+		}
 		for _, a := range rest {
 			if a.Literal && !strings.HasPrefix(a.Text, "-") {
 				st.forget(a.Text)
@@ -974,19 +1248,39 @@ func (w *walker) builtin(name string, rest []Arg, st *state) {
 	case "source", ".":
 		st.distrust()
 	case "eval":
-		if text, ok := joined(afterTerminator(rest)); ok {
-			w.nested(text, st)
-		} else {
+		text, ok := joined(afterTerminator(rest))
+		switch {
+		case !ok:
 			st.distrust()
+		case len(env) == 0:
+			w.nested(text, st)
+		default:
+			// The script sees the variables set in front of eval; whether they
+			// outlast it depends on the shell and its options.
+			in := st.fork()
+			for k, v := range env {
+				in.set(k, variable{Arg: v, exported: true})
+			}
+			w.nested(text, in)
+			st.join(in)
 		}
 	case "trap":
 		// `trap -p` and `trap - EXIT` set no handler. One that is set runs
-		// later, wherever the shell is by then.
+		// later, wherever the shell is by then, with the functions it has then.
 		rest = afterTerminator(rest)
 		if len(rest) > 1 && rest[0].Literal && !strings.HasPrefix(rest[0].Text, "-") {
 			handler := st.fork()
 			handler.dir = ""
+			handler.funcs = nil
 			w.nested(rest[0].Text, handler)
+			// On anything but the shell's exit (DEBUG, ERR, a signal) it can run
+			// between any two of the commands that follow.
+			beforeExit := slices.ContainsFunc(rest[1:], func(signal Arg) bool {
+				return !signal.Literal || (signal.Text != "EXIT" && signal.Text != "0")
+			})
+			if handler.touched && beforeExit {
+				st.distrust()
+			}
 		}
 	}
 }
@@ -1008,8 +1302,10 @@ func hasWord(args []Arg, word string) bool {
 	return false
 }
 
+// nested reads a script the command hands on, run in the shell st describes.
 func (w *walker) nested(text string, st *state) {
 	if w.depth+1 >= maxDepth {
+		st.distrust()
 		return
 	}
 	w.script(text, st, w.depth+1)

@@ -62,8 +62,13 @@ func TestParseReadsPlainCalls(t *testing.T) {
 		{"quoted braces are text", `echo "{a,b}"`, "echo {a,b}"},
 		{"brace list beside an unreadable part", `rm -rf "$D"/{a,b}`, "rm -rf ? ?"},
 		{"brace list under a parent directory", `cat ../api/{a,b}.txt`, "cat ../api/a.txt ../api/b.txt"},
+		{"brace list after several quoted parts", `cat /h/"a"/"b"/{c,d}`, "cat /h/a/b/c /h/a/b/d"},
+		{"brace list with a parent directory in it", `cat {a,../b} x/{c,../../d}/e`, "cat a ../b x/c/e x/../../d/e"},
+		{"nested brace lists", `ls {a,b{c,d}}`, "ls a bc bd"},
+		{"zsh split in quotes", `ls "$=A" "a$"`, "ls ? a$"},
 		{"brace sequence", `touch f{1..3}`, "touch ?"},
 		{"brace list too large to expand", `echo {a,b}{a,b}{a,b}`, "echo ?"},
+		{"brace list in a loop body, which is read twice", `for i in 1 2; do cat $i/{a,b} "$(cat {c,d})"; done`, "cat c d\ncat ? ? ?"},
 		{"zsh split in bash text", `aws s3 ls $=A`, "aws s3 ls ?"},
 		{"zsh flags", `git diff -- "${(@f)$(cat list)}"`, "cat list\ngit diff -- ?"},
 		{"env prefix", `A=1 git push`, "git push"},
@@ -291,6 +296,13 @@ func TestCallVar(t *testing.T) {
 		{"unreadable env assignment", `env AWS_PROFILE="$X" aws s3 ls`, "", true, false},
 		{"a function that exports", `f() { export AWS_PROFILE=b; }; export AWS_PROFILE=p; f; aws s3 ls`, "", true, false},
 		{"a function that only runs things", `f() { ls; }; export AWS_PROFILE=p; f; aws s3 ls`, "p", true, true},
+		// zsh runs the last stage of a pipeline in the shell itself.
+		{"read at the end of a pipeline", `export AWS_PROFILE=p; echo b | read AWS_PROFILE; aws s3 ls`, "", true, false},
+		{"exported in a loop at the end of a pipeline", `export AWS_PROFILE=p; cat f | while read p; do export AWS_PROFILE=$p; done; aws s3 ls`, "", true, false},
+		{"exported earlier in a pipeline", `export AWS_PROFILE=p; export AWS_PROFILE=b | cat; aws s3 ls`, "p", true, true},
+		{"exported by an anonymous function", `export AWS_PROFILE=p; () { export AWS_PROFILE=b; }; aws s3 ls`, "b", true, true},
+		{"prefix reaches eval", `export AWS_PROFILE=p; AWS_PROFILE=b eval 'aws s3 ls'`, "b", true, true},
+		{"prefix on eval may not last", `export AWS_PROFILE=p; AWS_PROFILE=b eval 'ls'; aws s3 ls`, "", true, false},
 		{"printf -v", `export AWS_PROFILE=p; printf -v AWS_PROFILE b; aws s3 ls`, "", true, false},
 		{"rough reading", `echo ${^A}; AWS_PROFILE=p aws s3 ls`, "", false, false},
 		{"through env", `env AWS_PROFILE=p aws s3 ls`, "p", true, true},
@@ -334,6 +346,14 @@ func TestCallVarsUnknown(t *testing.T) {
 		{"after a function that moves", `f() { cd /r; }; f; git push`, true},
 		{"after a function that only runs things", `f() { ls; }; f; git push`, false},
 		{"inside a function", `f() { git push; }`, true},
+		{"after a function that calls one that moves", `f() { g; }; g() { cd /r; }; f; git push`, true},
+		{"after a function that calls one that only runs things", `f() { g; }; g() { ls; }; f; git push`, false},
+		{"after functions that call each other", `f() { g; }; g() { f; }; f; git push`, false},
+		{"after a trap that runs before every command", `trap 'A=1' DEBUG; git push`, true},
+		{"after a trap for the end", `trap 'A=1' EXIT; git push`, false},
+		{"after a trap that only runs things", `trap 'ls' DEBUG; git push`, false},
+		{"after a script nested too deep to read", `eval 'eval "eval \"eval A=1\""'; git push`, true},
+		{"after a function that declares another", `f() { g() { ls; }; }; f; git push`, true},
 		{"behind sudo", `sudo git push`, true},
 		{"rough reading", `echo ${^A}; git push`, true},
 		{"after unreadable eval", `eval "$X"; git push`, true},
@@ -347,6 +367,96 @@ func TestCallVarsUnknown(t *testing.T) {
 			}
 			if c.VarsUnknown != tt.want {
 				t.Errorf("VarsUnknown = %v, want %v", c.VarsUnknown, tt.want)
+			}
+		})
+	}
+}
+
+func TestCallBody(t *testing.T) {
+	tests := []struct {
+		name, command string
+		// want is the function's body as render writes it, or "none" when the
+		// last call runs no function sure to be in place.
+		want string
+	}{
+		{"declared before the call", `p() { a "$@"; }; p x`, "a ?"},
+		{"a variable set before the declaration", `E=1; p() { a $E; }; p`, "a 1"},
+		{"a variable changed before the call", `E=1; p() { a $E; }; E=2; p`, "a 2"},
+		{"a variable set for the call", `E=1; p() { a $E; }; E=2 p`, "a 2"},
+		{"the directory of the call", `p() { a; }; cd /r; p`, "[/r] a"},
+		{"the last declaration", `p() { a; }; p() { b; }; p`, "b"},
+		{"in a substitution", `p() { a; }; x=$(p)`, "a"},
+		{"in an evaluated script", `p() { a; }; eval 'p x'`, "a"},
+		{"declared by an evaluated script", `eval 'p() { a "$X"; }'; p`, "a ?"},
+		{"calling itself", `p() { p; }; p`, "p"},
+
+		{"not declared", `p`, "none"},
+		{"declared on one side of a test", `t && p() { a; }; p`, "none"},
+		{"declared in a subshell", `(p() { a; }); p`, "none"},
+		{"declared differently by each branch", `if t; then p() { a; }; else p() { b; }; fi; p`, "none"},
+		{"removed", `p() { a; }; unset -f p; p`, "none"},
+		{"removed in zsh", `p() { a; }; unfunction p; p`, "none"},
+		{"removed by a pattern", `p() { a; }; unfunction -m 'p*'; p`, "none"},
+		{"removed by unhash", `p() { a; }; unhash -f p; p`, "none"},
+		{"disabled", `p() { a; }; disable -f p; p`, "none"},
+		{"replaced through zsh's functions", `p() { a; }; functions[p]=b; p`, "none"},
+		{"copied over", `p() { a; }; functions -c b p; p`, "none"},
+		{"removed by an anonymous function", `p() { a; }; () { unset -f p; }; p`, "none"},
+		{"removed at the end of a pipeline", `p() { a; }; true | unset -f p; p`, "none"},
+		{"too long to read at every call", `p() { a ` + strings.Repeat("x", maxBody) + `; }; p`, "none"},
+		{"removed by an unreadable name", `p() { a; }; unset -f "$X"; p`, "none"},
+		{"past the function", `p() { a; }; command p`, "none"},
+		{"past the function by path", `p() { a; }; /bin/p`, "none"},
+		{"behind a program", `p() { a; }; env p`, "none"},
+		{"in another shell", `p() { a; }; bash -c 'p'`, "none"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := "none"
+			calls := Parse(tt.command, "/w", "/h").Calls
+			if body, ok := calls[len(calls)-1].Body(); ok {
+				got = render(body)
+			}
+			if got != tt.want {
+				t.Errorf("Body of the last call in %q = %q, want %q", tt.command, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestArgWhole(t *testing.T) {
+	tests := []struct {
+		word string
+		want bool
+	}{
+		{`"$X"`, true},
+		{`"a $(b) c"`, true},
+		{`a="$X"`, true},
+		{`"${X}y"`, true},
+		{`"$1"`, true},
+		{`"${X:-$@}"`, false},
+		{`"${1:+$@}"`, false},
+		{`"${X/a/$@}"`, false},
+		{`"$X[@]"`, false},
+		{`"$=X"`, false},
+		{`"$X"(N)`, false},
+		{`$X`, false},
+		{`"a"$X`, false},
+		{`$(b)`, false},
+		{`"$@"`, false},
+		{`"${@:2}"`, false},
+		{`"${a[@]}"`, false},
+		{`"${a[0]}"`, false},
+		{`"${!X}"`, false},
+		{`"$X"/*`, false},
+		{`"$X"/{a,b}`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.word, func(t *testing.T) {
+			calls := Parse("p "+tt.word, "/w", "/h").Calls
+			arg := calls[len(calls)-1].Args[1]
+			if arg.Literal || arg.Whole != tt.want {
+				t.Errorf("%s = %+v, want an unreadable word with Whole %v", tt.word, arg, tt.want)
 			}
 		})
 	}

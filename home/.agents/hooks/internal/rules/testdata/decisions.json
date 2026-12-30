@@ -1864,6 +1864,17 @@
     "reason": "[BLOCKED] `supabase db reset` would run against the linked project, a remote database: it wipes all of its data and replays the local migrations over it. Nothing was run. Only the local stack may be changed this way from an agent -- drop the remote flag to target local. If the remote change is really intended, the user has to run it themselves."
   },
   {
+    "name": "brace-list-in-a-loop",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"for t in light dark; do montage out/$t-{before,after}.png $t.png; done\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "brace-list-in-a-loop-reads-env",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"for i in 1 2; do cat api/{.env,README.md}; done\"},\"tool_name\":\"Bash\"}",
+    "decision": "deny",
+    "reason": "Blocked: this command cat reads the credential file \"api/.env\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \"api/.env\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
+  },
+  {
     "name": "copy-env-file-out",
     "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"cp .env /tmp/env.txt\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",
