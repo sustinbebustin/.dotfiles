@@ -23,18 +23,18 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
 ## Steps
 
-1. Read the spec and tickets to understand the task graph.
+1. Read the spec and tickets to understand the task graph. Mirror it in your task list, which the user follows on a live board: one task per ticket, its subject `<ref>: <title>` (`07: Lambda functions page`, `#123: Add login`), blocked by the tasks of its blocking tickets. Set a task to `in_progress` when you start its implementer, and to `completed` once its ticket is closed, including tickets already closed before this run.
 
 2. (optional) Use an **exploration subagent** to conduct any exploration required by the tickets - relevant codebase files or external documentation. Ensure the exploration subagent can save files - it should save its markdown notes in a directory outside the repo, accessible by all future subagents. This lets **implementer subagents** focus on implementation rather than exploration.
 
 3. Create the integration branch as `<type>/<short-description>`, named per [Branch Naming](#branch-naming) below: the type matches the dominant change across the spec, and the description names the spec's subject. If the issue tracker closes work through PRs, or the user asks for one, open a draft PR after the first merge in step 5 (a branch with no commits ahead of main can't open one), marked as closing the spec and tickets.
 
-4. Use a fresh **implementer subagent** for each ticket, each in its own worktree on its own branch. Create worktrees the way the project's instructions prescribe (a project worktree command, or `isolation: worktree` on the Agent call); never improvise a layout. Keep the branch the tooling names, and name it per [Branch Naming](#branch-naming) for that ticket's change only when the tooling leaves naming to you. Each implementer subagent reports its worktree path, its branch, which acceptance criteria passed, and any check its worktree skipped or refused. Each implementer subagent:
+4. Use a fresh **implementer subagent** for each ticket, each in its own worktree on its own branch. Give its Agent call the description `implement <ref>` (`implement 07`), which is how the board pairs an agent with its ticket. Create worktrees the way the project's instructions prescribe (a project worktree command, or `isolation: worktree` on the Agent call); never improvise a layout. Keep the branch the tooling names, and name it per [Branch Naming](#branch-naming) for that ticket's change only when the tooling leaves naming to you. Each implementer subagent reports its worktree path, its branch, which acceptance criteria passed, and any check its worktree skipped or refused. Each implementer subagent:
    - confirms its worktree is based on the integration branch before starting, and resets onto it with `git reset --keep <integration-branch>` if not (never `--hard`);
    - calls the Skill tool with `tdd` to build the ticket;
    - merges the integration branch tip into its own branch before reporting done
 
-5. Once an **implementer subagent** completes, merge its work to the integration branch with a **merger subagent**. Its prompt tells it to:
+5. Once an **implementer subagent** completes, merge its work to the integration branch with a **merger subagent**, described as `merge <ref>`. Its prompt tells it to:
    - call the Skill tool with `fix-merge-conflicts` before anything else;
    - squash-merge the reported branch (`git merge --squash`), so the integration branch stays linear, one commit per ticket, and later rebases onto main without replaying resolved conflicts; never read or modify the implementer's worktree directory. The merger, not the implementer, closes work in the issue tracker;
    - after merging, run in the integration checkout any check the implementer reported its worktree skipped or refused (e.g. a database test), and the matching verify suite if the squash conflicted, before closing the ticket;
