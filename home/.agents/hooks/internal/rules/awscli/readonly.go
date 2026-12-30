@@ -54,18 +54,19 @@ type operation struct {
 func (o operation) String() string { return o.service + " " + o.name }
 
 // findOperation returns the first two positional words, stepping over global
-// options. It fails on anything it cannot read for certain before the
-// operation -- an unreadable word, an option it does not know -- since either
-// could change which words those are.
-func findOperation(args []shell.Arg) (operation, bool) {
+// options, and the arguments after them. It fails on anything it cannot read
+// for certain before the operation -- an unreadable word, an option it does not
+// know -- since either could change which words those are.
+func findOperation(args []shell.Arg) (op operation, rest []shell.Arg, ok bool) {
 	words := make([]string, 0, 2)
-	for i := 0; i < len(args) && len(words) < 2; i++ {
+	i := 0
+	for ; i < len(args) && len(words) < 2; i++ {
 		a := args[i]
 		// An unreadable word is as written, quotes included: `--region="$R"`.
 		flag, _, attached := strings.Cut(strings.TrimLeft(a.Text, `"'`), "=")
 		flag = canonical(flag)
 		if !a.Literal && (!attached || !globalValueFlags[flag]) {
-			return operation{}, false
+			return operation{}, nil, false
 		}
 		switch {
 		case globalValueFlags[flag]:
@@ -76,15 +77,23 @@ func findOperation(args []shell.Arg) (operation, bool) {
 			i++
 		case globalBoolFlags[flag]:
 		case strings.HasPrefix(a.Text, "-"):
-			return operation{}, false
+			return operation{}, nil, false
 		default:
 			words = append(words, a.Text)
 		}
 	}
 	if len(words) < 2 {
-		return operation{}, false
+		return operation{}, nil, false
 	}
-	return operation{service: words[0], name: words[1]}, true
+	return operation{service: words[0], name: words[1]}, args[i:], true
+}
+
+// printsHelp reports a call that shows a manual page and runs nothing:
+// `aws help`, `aws s3 help`, `aws s3 rm help`. After an operation the CLI
+// takes the word that way only when it is the one argument; anywhere else it
+// is an operand (`aws lambda invoke --function-name f help`).
+func printsHelp(op operation, rest []shell.Arg) bool {
+	return op.service == "help" || op.name == "help" || (len(rest) == 1 && rest[0] == shell.Lit("help"))
 }
 
 // readOnlyPrefixes start operations that only read. The CLI's naming is

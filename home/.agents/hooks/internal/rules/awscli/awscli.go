@@ -12,7 +12,8 @@
 // including one that cannot be read.
 //
 // A call aimed at a local endpoint (LocalStack) never reaches AWS and is left
-// alone, as is one whose operation the reader cannot work out.
+// alone, directly or through a function named aws that the command declares to
+// aim every call there, as is one whose operation the reader cannot work out.
 package awscli
 
 import (
@@ -48,15 +49,50 @@ func Check(req *hook.Request) hook.Verdict {
 
 func checkCall(req *hook.Request, c *shell.Call) hook.Verdict {
 	args := c.Args[1:]
-	op, ok := findOperation(args)
-	if !ok || op.service == "help" || op.name == "help" {
+	op, rest, ok := findOperation(args)
+	if !ok || printsHelp(op, rest) {
 		return hook.Allowed()
 	}
 	g := readGlobals(args)
+	if c.Shadowed {
+		if isLocalFunction(c, g) {
+			return hook.Allowed()
+		}
+		return checkFunction(req, c, op, g)
+	}
 	if isLocal(c, g) {
 		return hook.Allowed()
 	}
+	return judge(req, op, resolveProfile(c, g))
+}
+
+// checkFunction returns the worst verdict on op over the profile the call
+// names and those the function it may run gives the CLI. The function can add a
+// profile or an endpoint of its own, so none of them is proven.
+func checkFunction(req *hook.Request, c *shell.Call, op operation, g globals) hook.Verdict {
 	profile := resolveProfile(c, g)
+	profile.proven = false
+	verdicts := []hook.Verdict{judge(req, op, profile)}
+	// ok is false for a function that is not sure to run; the call's own
+	// profile is then all there is to go by.
+	body, _ := c.Body()
+	for i := range body {
+		step := &body[i]
+		if step.Name() != "aws" {
+			continue
+		}
+		added := resolveProfile(step, readGlobals(step.Args[1:]))
+		added.proven = false
+		if listed := req.Config.AWSProfiles[added.name]; added.named && added.name != profile.name &&
+			(listed == config.AWSAsk || listed == config.AWSDeny) {
+			verdicts = append(verdicts, judge(req, op, added))
+		}
+	}
+	return hook.Merge(verdicts)
+}
+
+// judge applies the policy of the profile op runs under.
+func judge(req *hook.Request, op operation, profile profileRead) hook.Verdict {
 	policy := config.AWSReadOnly
 	who := "an AWS profile the guard could not read from the command"
 	if profile.named {
@@ -134,9 +170,21 @@ func readGlobals(args []shell.Arg) globals {
 }
 
 // isOptionWord reports a readable option that takes the next word as its
-// value: `--name`, not `--name=value`.
+// value: `--name`, not `--name=value` or one known to take none.
 func isOptionWord(a shell.Arg) bool {
-	return a.Literal && strings.HasPrefix(a.Text, "--") && !strings.Contains(a.Text, "=")
+	return a.Literal && strings.HasPrefix(a.Text, "--") && !strings.Contains(a.Text, "=") &&
+		!globalBoolFlags[canonical(a.Text)] && !strings.HasPrefix(a.Text, "--no-") && !boolOptions[a.Text]
+}
+
+// boolOptions are the common options of single operations that take no value,
+// so an unreadable word after one may be an option itself: `--delete $EXTRA`.
+var boolOptions = map[string]bool{
+	"--delete": true, "--recursive": true, "--dryrun": true, "--dry-run": true, "--quiet": true, "--force": true,
+	"--only-show-errors": true, "--exact-timestamps": true, "--size-only": true, "--follow-symlinks": true,
+	"--ignore-glacier-warnings": true, "--force-glacier-transfer": true, "--human-readable": true,
+	"--summarize": true, "--follow": true, "--force-new-deployment": true, "--enable-execute-command": true,
+	"--skip-final-snapshot": true, "--apply-immediately": true, "--publish": true, "--with-decryption": true,
+	"--overwrite": true, "--force-delete-without-recovery": true, "--include-shadow-trails": true,
 }
 
 // credentialVars give the CLI credentials or configuration of their own, so
@@ -213,6 +261,77 @@ func isLocal(c *shell.Call, g globals) bool {
 		}
 		endpoint = value
 	}
+	return isLoopback(endpoint)
+}
+
+// isLocalFunction reports a call to a function named aws that the command
+// declared, when the function is proven to aim what it runs at an endpoint on
+// this machine: `aws() { sealed --endpoint http://127.0.0.1:4566 aws "$@"; }`.
+// Its every step has to show the endpoint or be one of harmlessSteps.
+func isLocalFunction(c *shell.Call, g globals) bool {
+	// An endpoint among the call's words would follow the function's own.
+	if c.VarsUnknown || g.doubt || g.hasEndpoint {
+		return false
+	}
+	body, ok := c.Body()
+	if !ok {
+		return false
+	}
+	local := false
+	for i := range body {
+		step := &body[i]
+		switch {
+		case len(step.Args) == 0:
+		case step.VarsUnknown || step.Shadowed:
+			return false
+		case harmlessSteps[step.Name()]:
+		case aimsAtLoopback(step.Args[1:]):
+			local = true
+		default:
+			return false
+		}
+	}
+	return local
+}
+
+// harmlessSteps are the commands a function may run beside the one it aims:
+// they neither run the words they are given nor change the function's own.
+var harmlessSteps = map[string]bool{"echo": true, "printf": true, "return": true, "cd": true}
+
+// aimsAtLoopback reports arguments that give an endpoint (--endpoint-url, or a
+// wrapper's own --endpoint), every one of them on this machine, and leave no
+// room for another: the only unreadable word is the function's own arguments.
+func aimsAtLoopback(args []shell.Arg) bool {
+	found := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !a.Literal {
+			if a.Text != `"$@"` {
+				return false
+			}
+			continue
+		}
+		flag, value, attached := strings.Cut(a.Text, "=")
+		if canonical(flag) != endpointFlag {
+			continue
+		}
+		if !attached {
+			i++
+			if i >= len(args) || !args[i].Literal {
+				return false
+			}
+			value = args[i].Text
+		}
+		if !isLoopback(value) {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
+// isLoopback reports whether endpoint is a URL on this machine.
+func isLoopback(endpoint string) bool {
 	u, err := url.Parse(endpoint)
 	if err != nil {
 		return false

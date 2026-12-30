@@ -1875,6 +1875,17 @@
     "reason": "Blocked: this command cat reads the credential file \"api/.env\". Reading, copying, sourcing or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, rm and `git status` run. If \"api/.env\" is not a file here but a pattern or code, pass it through the command's own option for that (`rg -e`, `sed -e`) or put the script in a file."
   },
   {
+    "name": "aws-function-aimed-at-loopback",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"EP=http://127.0.0.1:47110; aws() { ./scripts/sealed --endpoint \\\"$EP\\\" aws \\\"$@\\\"; }; aws sns create-topic --name alerts\"},\"tool_name\":\"Bash\"}",
+    "decision": "allow"
+  },
+  {
+    "name": "aws-function-that-runs-the-cli",
+    "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"aws() { command aws --no-cli-pager \\\"$@\\\"; }; aws sns create-topic --name alerts\"},\"tool_name\":\"Bash\"}",
+    "decision": "ask",
+    "reason": "`aws sns create-topic` changes AWS state or returns a secret, under AWS profile \"default\". Allow? (Only a profile marked allow in the hook config writes unprompted, and only when the command shows it: --profile, or AWS_PROFILE exported or set in front of the call.)"
+  },
+  {
     "name": "copy-env-file-out",
     "stdin": "{\"cwd\":\"/home/me/project\",\"tool_input\":{\"command\":\"cp .env /tmp/env.txt\"},\"tool_name\":\"Bash\"}",
     "decision": "deny",

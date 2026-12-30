@@ -124,6 +124,56 @@ func TestCheck(t *testing.T) {
 		{name: "behind env", cmd: `env AWS_PROFILE=never aws s3 ls`, want: hook.Deny},
 		{name: "by path", cmd: `/usr/local/bin/aws s3 rm s3://b/k`, want: hook.Ask},
 
+		// The word help right after the operation prints its manual.
+		{name: "help for a write", cmd: `AWS_PAGER= timeout 30 aws apigatewayv2 create-api help </dev/null 2>&1 | head -20`, want: hook.Allow},
+		{name: "help for an s3 command under a deny profile", cmd: `aws --profile never s3 rb help`, want: hook.Allow},
+		{name: "help as an operand", cmd: `aws lambda invoke --function-name f help`, want: hook.Ask},
+		{name: "help before other words", cmd: `aws s3 rm help s3://b/k`, want: hook.Ask},
+		{name: "help beside an unreadable word", cmd: `aws s3 rm help $X`, want: hook.Ask},
+
+		// A function named aws runs in place of the CLI.
+		{name: "function aimed at loopback", cmd: `aws() { timeout 60 $R/scripts/sealed --endpoint http://127.0.0.1:46140 --access-key-id 1 aws "$@"; }; aws iam create-role --role-name r`, want: hook.Allow},
+		{name: "function aimed at loopback through variables", cmd: `P=47062; EP=http://127.0.0.1:$P; aws() { "$S/scripts/sealed" --endpoint "$EP" aws "$@"; }; T=$(aws sns create-topic --name t); aws sns subscribe --topic-arn $T >/dev/null`, want: hook.Allow},
+		{name: "function that also prints the call", cmd: `aws() { echo "\$ aws $*"; scripts/sealed --endpoint http://localhost:1 aws "$@" 2>&1; echo "[exit $?]"; }; { aws ecr create-repository --repository-name r; } > log`, want: hook.Allow},
+		{name: "function that calls the CLI on loopback", cmd: `aws() { command aws --endpoint-url=http://localhost:4566 "$@"; }; aws s3 rm s3://b/k`, want: hook.Allow},
+		{name: "function that calls the CLI", cmd: `aws() { command aws --no-cli-pager "$@"; }; aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "function that calls the CLI under a deny profile", cmd: `aws() { command aws "$@"; }; aws --profile never s3 ls`, want: hook.Deny},
+		{name: "function that runs a program with no endpoint", cmd: `aws() { retry aws "$@"; }; aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "function that runs an unreadable program", cmd: `aws() { "$REAL" "$@"; }; aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "function aimed at a remote endpoint", cmd: `aws() { sealed --endpoint https://s3.amazonaws.com aws "$@"; }; aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "function aimed at an unreadable endpoint", cmd: `aws() { sealed --endpoint "$EP" aws "$@"; }; aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "function whose last endpoint is remote", cmd: `aws() { sealed --endpoint http://localhost:1 --endpoint https://x.com aws "$@"; }; aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "function with an unreadable option", cmd: `aws() { sealed --endpoint http://localhost:1 $OPTS aws "$@"; }; aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "function that falls back to the CLI", cmd: `aws() { sealed --endpoint http://localhost:1 aws "$@" || command aws "$@"; }; aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "function that only prints", cmd: `aws() { echo "$@"; }; aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "endpoint changed after the declaration", cmd: `EP=http://localhost:1; aws() { sealed --endpoint "$EP" aws "$@"; }; EP=https://x.com; aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "endpoint changed for the call", cmd: `EP=http://localhost:1; aws() { sealed --endpoint "$EP" aws "$@"; }; EP=https://x.com aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "remote endpoint passed to the function", cmd: `aws() { sealed --endpoint http://localhost:1 aws "$@"; }; aws s3 rm s3://b/k --endpoint-url https://s3.amazonaws.com`, want: hook.Ask},
+		{name: "past the function", cmd: `aws() { sealed --endpoint http://localhost:1 aws "$@"; }; command aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "past the function through a program", cmd: `aws() { sealed --endpoint http://localhost:1 aws "$@"; }; timeout 5 aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "a file sourced after the function", cmd: `aws() { sealed --endpoint http://localhost:1 aws "$@"; }; . ./lib.sh; aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "a function that declares another aws", cmd: `aws() { sealed --endpoint http://localhost:1 aws "$@"; }; f() { aws() { command aws "$@"; }; }; f; aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "a function whose program is a function too", cmd: `sealed() { shift 2; command "$@"; }; aws() { sealed --endpoint http://localhost:1 aws "$@"; }; aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "a function that sets its own arguments", cmd: `aws() { set -- s3 rm s3://b --endpoint-url https://x.com; sealed --endpoint http://localhost:1 aws "$@"; }; aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "a function that pipes its words to a shell", cmd: `aws() { sealed --endpoint http://localhost:1 true; echo "aws $*" | sh; }; aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "a function that hands its words on in a variable", cmd: `aws() { sealed --endpoint http://localhost:1 true; CMD="$*" ./real.sh; }; aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "a function replaced by one declared after its caller", cmd: `f() { g; }; g() { unset -f aws; }; aws() { sealed --endpoint http://localhost:1 aws "$@"; }; f; aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "a function whose endpoint is read from a pipe", cmd: `EP=http://localhost:1; aws() { sealed --endpoint "$EP" aws "$@"; }; echo https://x.com | read EP; aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "a function whose endpoint is set for an eval", cmd: `EP=http://localhost:1; aws() { sealed --endpoint "$EP" aws "$@"; }; EP=https://x.com eval 'aws s3 rm s3://b/k'`, want: hook.Ask},
+
+		// A function named aws can also bring a profile or endpoint of its own.
+		{name: "function that adds a deny profile", cmd: `export AWS_PROFILE=sandbox; aws() { command aws --profile never "$@"; }; aws s3 ls`, want: hook.Deny},
+		{name: "function that adds a deny profile last", cmd: `aws() { command aws "$@" --profile never; }; aws --profile sandbox s3 rm s3://b/k`, want: hook.Deny},
+		{name: "function in front of an allow profile", cmd: `export AWS_PROFILE=sandbox; aws() { command aws "$@" $MORE; }; aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "function that may stand in front of an allow profile", cmd: `t && aws() { command aws --profile prod "$@"; }; aws --profile sandbox s3 rm s3://b/k`, want: hook.Ask},
+		{name: "function that adds a remote endpoint", cmd: `aws() { command aws "$@" --endpoint-url https://x.com; }; aws --endpoint-url http://localhost:4566 s3 rm s3://b/k`, want: hook.Ask},
+
+		// A word after an option that takes no value may be an option itself.
+		{name: "unreadable word after a boolean option of an allow profile", cmd: `aws --profile sandbox s3 sync . s3://b --delete $E`, want: hook.Ask},
+		{name: "unreadable word after a boolean option of a local endpoint", cmd: `aws --endpoint-url http://localhost:4566 s3 sync . s3://b --no-progress "$E"`, want: hook.Ask},
+		{name: "unreadable word after a boolean option in a function", cmd: `aws() { command aws --endpoint-url http://localhost:4566 --no-cli-pager $O "$@"; }; aws s3 rm s3://b/k`, want: hook.Ask},
+		{name: "zsh split in quotes beside an allow profile", cmd: `aws --profile sandbox s3 rm s3://b/k "$=E"`, want: hook.Ask},
+
 		// Not this rule's business.
 		{name: "an unreadable operation", cmd: `aws "$SERVICE" "$OP"`, want: hook.Allow},
 		{name: "the word in a search", cmd: `rg -n "aws s3 rm" scripts`, want: hook.Allow},

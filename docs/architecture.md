@@ -180,7 +180,10 @@ it cannot be sure a step ran -- the right side of `&&`, a branch, a loop body,
 a background job, a function that changes directory -- it keeps its best
 reading for finding operations and marks the call (`Call.VarsUnknown`, an empty
 `Dir`) so no exemption is built on it. A variable counts as the command's
-environment only when it is exported or set in front of the call. Commands are
+environment only when it is exported or set in front of the call. A call to a
+function the command declared still reads as the program it is named for;
+`Call.Body` gives what runs instead, and `block-aws-cli` uses it to leave alone
+an `aws` function that aims every call at a loopback endpoint. Commands are
 parsed as bash, then as zsh (Claude Code runs them in zsh), and text neither
 parser accepts is split into words by hand, in which case no config waiver
 applies.
