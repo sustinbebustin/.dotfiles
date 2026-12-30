@@ -1,0 +1,7 @@
+{
+  "name": "ticket-board",
+  "version": "0.1.0",
+  "description": "Shows the tickets of a running /implement-spec in a side pane: active, next, blocked, and done.",
+  "author": { "name": "sustinbebustin" },
+  "types": "./types/index.d.ts"
+}
