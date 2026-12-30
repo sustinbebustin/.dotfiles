@@ -44,7 +44,7 @@ func Check(req *hook.Request) hook.Verdict {
 	switch req.ToolName {
 	case "Read", "Edit", "Write":
 		if secret(req, req.FilePath, req.Cwd, true) {
-			return deniedTool(req.ToolName, req.FilePath)
+			return deniedTool(req, req.FilePath)
 		}
 	case "Grep":
 		// Given no path, Grep searches the directory it runs in.
@@ -53,10 +53,10 @@ func Check(req *hook.Request) hook.Verdict {
 			target = "."
 		}
 		if secret(req, target, req.Cwd, true) {
-			return deniedTool(req.ToolName, target)
+			return deniedTool(req, target)
 		}
 		if req.Glob != "" && isSecret(req.Glob, false) {
-			return deniedTool(req.ToolName, req.Glob)
+			return deniedTool(req, req.Glob)
 		}
 	case "Bash":
 		calls := req.Calls()
@@ -78,9 +78,12 @@ var verbs = map[string]string{
 	"Grep":  "Searching",
 }
 
-func deniedTool(tool, p string) hook.Verdict {
+func deniedTool(req *hook.Request, p string) hook.Verdict {
+	if abs, ok := resolve(p, req.Cwd, ""); ok && isProcessEnv(abs) {
+		return deniedProcessEnv(p)
+	}
 	return hook.Denied(fmt.Sprintf("%s credential files is blocked. Use the .example/.sample/.template "+
-		"variant, or load the value through your secret manager. (path: %s)", verbs[tool], p))
+		"variant, or load the value through your secret manager. (path: %s)", verbs[req.ToolName], p))
 }
 
 // secret reports whether p, named by a call running in dir, is a secret file.
@@ -98,7 +101,7 @@ func secret(req *hook.Request, p, dir string, bare bool) bool {
 	}
 	// A file in a temporary directory is scratch the session made. A secret
 	// can only get there through a copy, and the copy is what gets denied.
-	if placed && plainPath(p) && underARoot(abs, tempRoots) {
+	if placed && isPlainOrGlob(p) && underARoot(abs, tempRoots) && !linkedOut(req, abs) {
 		return false
 	}
 	relaxed := plainPath(p) && (inFixtureDir(p) || (placed && underARoot(abs, req.Config.RelaxedCredRoots)))
@@ -113,6 +116,71 @@ func secret(req *hook.Request, p, dir string, bare bool) bool {
 }
 
 var tempRoots = []string{"/tmp", "/var/tmp", "/private/tmp"}
+
+// isPlainOrGlob reports a path whose text says which directory it is in: a
+// plain one, or an absolute one with a glob in its last part alone, which
+// matches nothing outside that directory. A relative glob is as likely a
+// filter or a pathspec for some other place.
+func isPlainOrGlob(p string) bool {
+	dir, base := path.Split(p)
+	return plainPath(p) ||
+		(path.IsAbs(p) && plainPath(dir) && plainPath(strings.NewReplacer("*", "", "?", "").Replace(base)))
+}
+
+// linkedOut reports that abs lies under a link the command itself makes to a
+// place outside the temporary directories: `ln -s ~/app /tmp/a && cat
+// /tmp/a/.env`.
+func linkedOut(req *hook.Request, abs string) bool {
+	calls := req.Calls()
+	for i := range calls {
+		c := &calls[i]
+		if c.Name() != "ln" {
+			continue
+		}
+		var places []string
+		for _, a := range c.Args[1:] {
+			if a.Literal && !strings.HasPrefix(a.Text, "-") {
+				if place, ok := resolve(a.Text, c.Dir, req.HomeDir()); ok {
+					places = append(places, place)
+				}
+			}
+		}
+		if len(places) < 2 {
+			continue
+		}
+		link, targets := places[len(places)-1], places[:len(places)-1]
+		if underARoot(abs, []string{link}) &&
+			slices.ContainsFunc(targets, func(target string) bool { return !underARoot(target, tempRoots) }) {
+			return true
+		}
+	}
+	return false
+}
+
+// strays reports that p, a relative word of the call c, may name a file
+// somewhere other than under the directory the call runs in: on another host,
+// under the directory a -C moves to, or, for a search filter (`rg -g '.env*' KEY
+// ../app`), wherever the search looks.
+func strays(c *shell.Call, p string) bool {
+	name := c.Name()
+	if name == "ssh" || strings.Contains(p, ":") {
+		return true
+	}
+	return slices.ContainsFunc(c.Args[1:], func(a shell.Arg) bool {
+		if !strings.HasPrefix(a.Text, "-") {
+			return false
+		}
+		switch name {
+		case "git", "tar":
+			return strings.HasPrefix(a.Text, "-C") || strings.HasPrefix(a.Text, "--directory") ||
+				strings.HasPrefix(a.Text, "--git-dir") || strings.HasPrefix(a.Text, "--work-tree")
+		case "rg", "grep", "egrep", "fgrep":
+			kind, _, _ := flagSpecs[name].read(name, a.Text)
+			return kind == optFile
+		}
+		return false
+	})
+}
 
 // plainPath reports whether p holds none of the characters the shell expands
 // or separates words with. Only such a path is relaxed: a glob can match a
@@ -343,6 +411,16 @@ func (s flagSpec) read(name, text string) (kind optKind, value string, attached 
 	if flag, value, attached := strings.Cut(text, "="); usedNotShown[flag] {
 		return optValue, value, attached
 	}
+	if name == "gh" {
+		// `-Fbody=@notes.md` and `--field=body=@notes.md` send the file, as
+		// `gh pr edit -Fnotes.md` does.
+		if _, file, ok := strings.Cut(text, "=@"); ok {
+			return optPath, file, true
+		}
+		if file, ok := strings.CutPrefix(text, "-F"); ok && file != "" {
+			return optPath, file, true
+		}
+	}
 	if strings.HasPrefix(text, "--") {
 		flag, value, attached := strings.Cut(text, "=")
 		switch {
@@ -466,23 +544,23 @@ var copiesTo = map[string]bool{"cp": true, "mv": true, "ln": true, "install": tr
 func checkCall(req *hook.Request, c *shell.Call) (hook.Verdict, bool) {
 	for _, target := range c.Reads {
 		if target.Literal && secret(req, target.Text, c.Dir, true) {
-			return denied("reads", target.Text), true
+			return denied("reads", target.Text, c.Dir), true
 		}
 	}
 	for _, target := range c.Writes {
 		if target.Literal && secret(req, target.Text, c.Dir, true) {
-			return denied("writes over", target.Text), true
+			return denied("writes over", target.Text, c.Dir), true
 		}
 	}
 	name := c.Name()
 	switch name {
 	case "find":
 		if pattern, reads := findReads(c.Args[1:]); reads {
-			return denied("finds and reads", pattern), true
+			return denied("finds and reads", pattern, c.Dir), true
 		}
 	case "fd", "fdfind":
 		if pattern, reads := fdReads(c.Args[1:]); reads {
-			return denied("finds and reads", pattern), true
+			return denied("finds and reads", pattern, c.Dir), true
 		}
 	}
 	use := usesEnv(c)
@@ -499,8 +577,13 @@ func checkCall(req *hook.Request, c *shell.Call) (hook.Verdict, bool) {
 		paths = operands(name, c.Args[1:])
 	}
 	for _, p := range paths {
-		if secret(req, p, c.Dir, readers[name]) {
-			return denied(name+" reads", p), true
+		dir := c.Dir
+		if underARoot(dir, tempRoots) && strays(c, p) {
+			// The word gets no credit for a scratch directory it may not be in.
+			dir = ""
+		}
+		if secret(req, p, dir, readers[name]) {
+			return denied(name+" reads", p, c.Dir), true
 		}
 	}
 	return hook.Verdict{}, false
@@ -916,7 +999,21 @@ func isPathWord(text string) bool {
 		strings.IndexFunc(text, unicode.IsSpace) < 0 && !wholeURL.MatchString(text)
 }
 
-func denied(action, p string) hook.Verdict {
+// deniedProcessEnv says what to read about a process in place of its
+// environment, which has no template to point at.
+func deniedProcessEnv(p string) hook.Verdict {
+	return hook.Denied(fmt.Sprintf("Blocked: %q is a process's whole environment, tokens included, and filtering "+
+		"the output does not change what is read. Nothing was run. To tell what a process is, read its directory "+
+		"(`readlink /proc/PID/cwd`), command line (`ps -o args= -p PID`) or ports (`ss -ltnp`). For a variable you "+
+		"started it with, look at the command or script that did, or have that print it to a log.", p))
+}
+
+// denied is the verdict on a Bash call that reads or overwrites p, a path as
+// written by a call running in dir.
+func denied(action, p, dir string) hook.Verdict {
+	if abs, ok := resolve(p, dir, ""); ok && isProcessEnv(abs) {
+		return deniedProcessEnv(p)
+	}
 	return hook.Denied(fmt.Sprintf("Blocked: this command %s the credential file %q. Reading, copying, sourcing "+
 		"or overwriting a secret is not allowed, and nothing was run. Use the .example/.sample/.template "+
 		"variant, or load the value through your secret manager. Naming the file is fine: ls, stat, test -f, "+

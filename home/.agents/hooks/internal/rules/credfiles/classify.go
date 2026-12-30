@@ -70,9 +70,18 @@ var systemSecrets = map[string]bool{
 func isSystemSecret(cleaned string) bool {
 	return systemSecrets[cleaned] ||
 		(strings.HasPrefix(cleaned, "/etc/ssh/ssh_host_") && strings.HasSuffix(cleaned, "_key")) ||
-		// A process's environment, tokens included.
-		(strings.HasPrefix(cleaned, "/proc/") && strings.HasSuffix(cleaned, "/environ"))
+		isProcessEnv(cleaned)
 }
+
+// isProcessEnv reports a process's environment, tokens included, by name or by
+// a glob reaching for it (`/proc/42/env*`).
+func isProcessEnv(cleaned string) bool {
+	base := path.Base(cleaned)
+	return strings.HasPrefix(cleaned, "/proc/") &&
+		(base == processEnvName || globNamesSecret(base, map[string]bool{processEnvName: true}))
+}
+
+const processEnvName = "environ"
 
 // isHomeToken reports whether abs, an absolute cleaned path, is one of the
 // per-user files that tools keep registry and cluster tokens in: ~/.npmrc,
