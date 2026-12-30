@@ -42,30 +42,48 @@ func ghCommand(c *shell.Call) (group, verb string, ok bool) {
 	return group, "", group != ""
 }
 
-// asksForHelp reports a call that only prints usage.
-func asksForHelp(args []shell.Arg) bool {
-	for _, a := range args {
-		if a.Literal && (a.Text == "--help" || a.Text == "-h") {
+// asksForHelp reports a call that only prints usage. takesValue says whether
+// an option takes the next word, which is then its value and no request for
+// help: `gh pr merge 12 --body -h` merges.
+func asksForHelp(args []shell.Arg, takesValue func(option string) bool) bool {
+	for i, a := range args {
+		if !a.Literal || (a.Text != "--help" && a.Text != "-h") {
+			continue
+		}
+		if i == 0 || !strings.HasPrefix(args[i-1].Text, "-") || !takesValue(args[i-1].Text) {
 			return true
 		}
 	}
 	return false
 }
 
+// ghTakesValue returns whether an option of a gh command may take the next
+// word as its value. An option of a command whose flags are not listed may.
+func ghTakesValue(command string) func(option string) bool {
+	return func(option string) bool {
+		if command == "api " {
+			kind, _, attached := ghAPIOption(option)
+			return kind != 0 && !attached
+		}
+		return !strings.Contains(option, "=") && !ghFlags[command].takesNoValue(option)
+	}
+}
+
 // checkGh asks before the gh commands that publish, delete or reconfigure.
 // pr merge, release create and workflow run can be waived (see waiver).
 func checkGh(c *shell.Call, w *waiver) (hook.Verdict, bool) {
 	group, verb, ok := ghCommand(c)
-	if !ok || asksForHelp(c.Args[1:]) {
+	command := group + " " + verb
+	if !ok || asksForHelp(c.Args[1:], ghTakesValue(command)) {
 		return hook.Verdict{}, false
 	}
 	waived := func(op grant.Op) bool {
-		return w.waives(op, c, func() ([]string, bool) { return w.ghRepos(c, group+" "+verb) })
+		return w.waives(op, c, func() ([]string, bool) { return w.ghRepos(c, command) })
 	}
 	asked := func(format string, args ...any) (hook.Verdict, bool) {
 		return hook.Asked(fmt.Sprintf(format, args...)), true
 	}
-	switch group + " " + verb {
+	switch command {
 	case "pr merge":
 		if waived(grant.PRMerge) {
 			return hook.Verdict{}, false
@@ -156,9 +174,16 @@ var repoEndpoint = regexp.MustCompile(`^(https://[^/]+/(api/v3/)?|/)?repos/[^/]+
 // The endpoints of a pull request's or issue's discussion: posting a comment,
 // a reply or a review, and editing or deleting one comment.
 var (
-	discussionPost = regexp.MustCompile(`^/?repos/[^/]+/[^/]+/(pulls|issues)/\d+/(comments(/\d+/replies)?|reviews)$`)
-	discussionEdit = regexp.MustCompile(`^/?repos/[^/]+/[^/]+/(pulls|issues)/comments/\d+$`)
+	discussionPost = regexp.MustCompile(repoPath + `/(pulls|issues)/\d+/(comments(/\d+/replies)?|reviews)$`)
+	discussionEdit = regexp.MustCompile(repoPath + `/(pulls|issues)/comments/\d+$`)
+	// The pull request or issue itself, whose title and body are prose and
+	// whose other fields (state, base) are not.
+	discussionItem = regexp.MustCompile(repoPath + `/(pulls|issues)/\d+$`)
 )
+
+// repoPath begins a pattern for an endpoint under a repository. A `?` or `#`
+// would end the path there, so `repos/o/r?x=/pulls/1` is the repository.
+const repoPath = `^/?repos/[^/?#]+/[^/?#]+`
 
 // graphqlMutation matches a GraphQL document's mutation operation: the
 // keyword, an optional name, then its variables or selection. The word as
@@ -166,15 +191,25 @@ var (
 var graphqlMutation = regexp.MustCompile(`(^|[^\w-])mutation(\s+\w+)?\s*[({]`)
 
 // isDiscussion reports an API write that only adds to or edits a discussion,
-// which `gh pr comment` and `gh pr review` do without a prompt.
-func isDiscussion(method, endpoint string) bool {
+// which `gh pr comment`, `gh pr review` and `gh pr edit` do without a prompt.
+// prose says the request is shown to set nothing but a title or a body.
+func isDiscussion(method, endpoint string, prose bool) bool {
 	switch method {
 	case "POST":
 		return discussionPost.MatchString(endpoint)
-	case "PATCH", "DELETE":
+	case "PATCH":
+		return discussionEdit.MatchString(endpoint) || (prose && discussionItem.MatchString(endpoint))
+	case "DELETE":
 		return discussionEdit.MatchString(endpoint)
 	}
 	return false
+}
+
+// setsProse reports a field (`title=x`, `body=@file`) that sets a title or a
+// body and, where it cannot be read, is still one word.
+func setsProse(field shell.Arg) bool {
+	name, _, assigns := strings.Cut(strings.TrimLeft(field.Text, `"'`), "=")
+	return assigns && (name == "title" || name == "body") && (field.Literal || field.Whole)
 }
 
 // checkGhAPI asks for a `gh api` call that writes: a method other than GET,
@@ -191,6 +226,9 @@ func checkGhAPI(args []shell.Arg) (hook.Verdict, bool) {
 		named    bool
 	)
 	fields, mutation := false, false
+	// other is set by anything that may put more than a title or body in the
+	// request: another field, a body file, a word that may hold either.
+	other := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		// An unreadable word is as written, quotes included, which still shows
@@ -200,6 +238,7 @@ func checkGhAPI(args []shell.Arg) (hook.Verdict, bool) {
 			text = strings.TrimLeft(text, `"'`)
 		}
 		if !strings.HasPrefix(text, "-") {
+			other = other || !a.Literal
 			if !named && (!a.Literal || text != "api") {
 				endpoint, named = a, true
 			}
@@ -207,9 +246,10 @@ func checkGhAPI(args []shell.Arg) (hook.Verdict, bool) {
 		}
 		kind, text, attached := ghAPIOption(text)
 		if kind == 0 {
+			other = other || !a.Literal
 			continue
 		}
-		value := shell.Arg{Text: text, Literal: a.Literal}
+		value := shell.Arg{Text: text, Literal: a.Literal, Whole: a.Whole}
 		if !attached {
 			i++
 			if i >= len(args) {
@@ -217,6 +257,7 @@ func checkGhAPI(args []shell.Arg) (hook.Verdict, bool) {
 			}
 			value = args[i]
 		}
+		other = other || (!value.Literal && !value.Whole)
 		switch kind {
 		case ghMethod:
 			if !value.Literal {
@@ -225,12 +266,13 @@ func checkGhAPI(args []shell.Arg) (hook.Verdict, bool) {
 			method = value.Text
 		case ghField:
 			fields = true
+			other = other || !setsProse(value)
 			// The value is read as written: `query="mutation { x(id: $ID) }"`
 			// shows its mutation, and `query=@file` hides what it sends.
 			mutation = mutation || graphqlMutation.MatchString(value.Text) || strings.Contains(value.Text, "query=@")
 		case ghBody:
 			// A body the command does not show may hold a mutation.
-			fields, mutation = true, true
+			fields, mutation, other = true, true, true
 		case ghOther:
 		}
 	}
@@ -242,13 +284,17 @@ func checkGhAPI(args []shell.Arg) (hook.Verdict, bool) {
 		}
 	}
 	target := endpoint.Text
+	resource := target
+	if i := strings.IndexAny(target, "?#"); i >= 0 {
+		resource = target[:i]
+	}
 	if !endpoint.Literal {
 		target = "an endpoint the guard could not read"
 	}
 	switch {
-	case method == "GET" || (endpoint.Literal && isDiscussion(method, endpoint.Text)):
+	case method == "GET" || (endpoint.Literal && isDiscussion(method, endpoint.Text, fields && !other)):
 		return hook.Verdict{}, false
-	case method == "DELETE" && endpoint.Literal && repoEndpoint.MatchString(endpoint.Text):
+	case method == "DELETE" && endpoint.Literal && repoEndpoint.MatchString(resource):
 		return hook.Denied("[BLOCKED] gh api DELETE " + target + " removes the repository for good, and is " +
 			"not run from an agent. Nothing was deleted. If it is really intended, the user has to run it themselves."), true
 	case endpoint.Literal && strings.TrimPrefix(endpoint.Text, "/") == "graphql":

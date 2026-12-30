@@ -164,23 +164,65 @@ func reposOf(urls []string) ([]string, bool) {
 	return repos, len(repos) > 0
 }
 
-// ghBoolFlags are, per waivable gh command, the flags that take no value: the
-// long names and the shorthand letters. A flag not listed may take the next
-// word as its value, which is what tells the guard whether a `-R` after it is
-// the repository flag or that value.
-var ghBoolFlags = map[string]struct {
+// ghFlagSpec is how one gh command's flags take values.
+type ghFlagSpec struct {
+	// long and short are the flags that take no value: the long names and the
+	// shorthand letters. A flag in neither may take the next word as its
+	// value, which is what tells the guard whether a `-R` after it is the
+	// repository flag or that value.
 	long  []string
 	short string
-}{
+	// values are the flags sure to take the next word as their value.
+	values []string
+}
+
+// takesNoValue reports whether flag, long or a cluster of shorthands, leaves
+// the next word alone.
+func (s ghFlagSpec) takesNoValue(flag string) bool {
+	if strings.HasPrefix(flag, "--") {
+		return slices.Contains(s.long, flag)
+	}
+	return strings.Trim(flag[1:], s.short) == ""
+}
+
+// ghFlags holds the waivable gh commands.
+var ghFlags = map[string]ghFlagSpec{
 	"pr merge": {
-		long:  []string{"--admin", "--auto", "--delete-branch", "--disable-auto", "--merge", "--rebase", "--squash"},
-		short: "dmrs",
+		long:   []string{"--admin", "--auto", "--delete-branch", "--disable-auto", "--merge", "--rebase", "--squash"},
+		short:  "dmrs",
+		values: []string{"--body", "-b", "--body-file", "-F", "--subject", "-t", "--match-head-commit"},
 	},
 	"release create": {
-		long:  []string{"--draft", "--prerelease", "--generate-notes", "--verify-tag", "--latest", "--notes-from-tag"},
-		short: "dp",
+		long:   []string{"--draft", "--prerelease", "--generate-notes", "--verify-tag", "--latest", "--notes-from-tag"},
+		short:  "dp",
+		values: []string{"--target", "--title", "-t", "--notes", "-n", "--notes-file", "-F", "--notes-start-tag"},
 	},
 	"workflow run": {long: []string{"--json"}},
+}
+
+// unreadValue stands in for an option value the reader could not work out.
+const unreadValue = "?"
+
+// words returns args as text when each is literal or is sure to be the value
+// of an option, whatever it holds: a quoted word after a flag that takes one
+// (`--target "$(git rev-parse HEAD)"`). That flag must not be the value of the
+// flag before it in turn.
+func (s ghFlagSpec) words(args []shell.Arg) ([]string, bool) {
+	out := make([]string, len(args))
+	for i, a := range args {
+		if a.Literal {
+			out[i] = a.Text
+			continue
+		}
+		if !a.Whole || i == 0 || !slices.Contains(s.values, out[i-1]) {
+			return nil, false
+		}
+		if i > 1 && strings.HasPrefix(out[i-2], "-") && !strings.Contains(out[i-2], "=") && !s.takesNoValue(out[i-2]) {
+			return nil, false
+		}
+		out[i] = unreadValue
+	}
+	return out, true
 }
 
 // ghRepos returns the repositories a waivable gh command writes to: those its
@@ -189,18 +231,12 @@ var ghBoolFlags = map[string]struct {
 //
 // gh parses flags with pflag, so `-dR o/r` is `-d -R o/r`, and `-n -R o/r`
 // gives -n the value `-R`. A word that may be either fails the waiver, and so
-// does any word that is not literal.
+// does any word that is not literal, unless it can only be an option's value.
 func (w *waiver) ghRepos(c *shell.Call, command string) ([]string, bool) {
-	bools, waivable := ghBoolFlags[command]
-	args, literal := literals(c.Args[1:])
-	if !waivable || !literal {
+	flags, waivable := ghFlags[command]
+	args, readable := flags.words(c.Args[1:])
+	if !waivable || !readable {
 		return nil, false
-	}
-	takesNoValue := func(flag string) bool {
-		if strings.HasPrefix(flag, "--") {
-			return slices.Contains(bools.long, flag)
-		}
-		return strings.Trim(flag[1:], bools.short) == ""
 	}
 	var named []string
 	for i := 0; i < len(args); i++ {
@@ -233,7 +269,7 @@ func (w *waiver) ghRepos(c *shell.Call, command string) ([]string, bool) {
 			continue
 		}
 		if prev := args[max(i-1, 0)]; i > 0 && strings.HasPrefix(prev, "-") && !strings.Contains(prev, "=") &&
-			!takesNoValue(prev) {
+			!flags.takesNoValue(prev) {
 			return nil, false
 		}
 		repo, ok := parseRepoArg(value)

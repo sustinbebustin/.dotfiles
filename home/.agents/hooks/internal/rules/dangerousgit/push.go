@@ -175,6 +175,12 @@ func readPushOption(flag string) (name string, kind pushOption) {
 	return name, kind
 }
 
+// pushTakesValue reports an option of `git push` that takes the next word.
+func pushTakesValue(option string) bool {
+	_, kind := readPushOption(option)
+	return option == "-o" || kind == pushRepo || kind == pushValue
+}
+
 // checkPush asks for a push that is forced, deletes a ref, pushes more than it
 // names, pushes a tag, or writes a protected branch. A push that names no
 // branch writes the one checked out, so that is looked up (see checkedOut).
@@ -245,7 +251,7 @@ func checkPush(c *shell.Call, g gitCall, prior []shell.Call, w *waiver) (hook.Ve
 		}
 	}
 	switch {
-	case dryRun || asksForHelp(g.args):
+	case dryRun || asksForHelp(g.args, pushTakesValue):
 		return hook.Verdict{}, false
 	case danger != "":
 		return hook.Asked(danger), true

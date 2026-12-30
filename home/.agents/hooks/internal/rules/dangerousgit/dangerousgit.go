@@ -16,10 +16,7 @@
 // the branch actually checked out not being a protected one.
 package dangerousgit
 
-import (
-	"agent-hooks/internal/hook"
-	"agent-hooks/internal/shell"
-)
+import "agent-hooks/internal/hook"
 
 // Name identifies this rule to the dispatcher.
 const Name = "block-dangerous-git"
@@ -44,16 +41,4 @@ func Check(req *hook.Request) hook.Verdict {
 		}
 	}
 	return hook.Merge(verdicts)
-}
-
-// literals returns the text of args when every one is literal.
-func literals(args []shell.Arg) ([]string, bool) {
-	out := make([]string, len(args))
-	for i, a := range args {
-		if !a.Literal {
-			return nil, false
-		}
-		out[i] = a.Text
-	}
-	return out, true
 }
