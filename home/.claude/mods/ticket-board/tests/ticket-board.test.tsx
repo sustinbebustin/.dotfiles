@@ -36,11 +36,14 @@ const PANE = {
 
 /** Stands in for the engine beneath the mod, holding a task list the test edits. */
 const engine = (on: On, tasks: Task[], isPlaced = true) => {
-  const seen = { status: undefined as string | undefined, opens: 0 }
+  const seen: { status?: string; opens: number; isImmediate?: boolean } = { opens: 0 }
   let isOpen = false
   const clock = mock.clock(on)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('command.register', () => ({ value: { command: 'board' } }))
+  on('command.register', (_, e) => {
+    seen.isImmediate = e.immediate
+    return { value: { command: 'board' } }
+  })
   on('tool.list', () => ({ value: [] }))
   on('tool.call', { tool: 'TaskList' }, () => ({ result: { tasks } }))
   on('tool.call', { tool: 'TaskCreate' }, () => ({ result: { task: { id: '1', subject: '' } } }))
@@ -197,9 +200,10 @@ test('a stopped agent shows as failed until it is resumed', async ($, on) => {
   await ui.unmount()
 })
 
-test('/board hides the pane, leaves the status line, and shows it again', async ($, on) => {
+test('/board toggles the pane mid-turn and prints nothing', async ($, on) => {
   const { seen } = engine(on, [task('1', '01: Skeleton')])
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect(seen.isImmediate).toBe(true)
   await $.tool.call(created)
   const board = {
     command: 'board',
@@ -207,9 +211,9 @@ test('/board hides the pane, leaves the status line, and shows it again', async 
     origin: { kind: 'composer' },
     presentation: { isFullscreen: true, columns: 160 },
   } as const
-  expect((await $.command.run(board)).text).toBe('Ticket board hidden.')
+  expect((await $.command.run(board)).text).toBeUndefined()
   expect(seen.status).toBe('0/1 done, 0 active, 1 ready')
-  expect((await $.command.run(board)).text).toBe('Ticket board shown.')
+  expect((await $.command.run(board)).text).toBeUndefined()
   expect(seen.status).toBeUndefined()
 })
 

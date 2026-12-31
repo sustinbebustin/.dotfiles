@@ -50,7 +50,7 @@ const recordRun = async ($: EngineInterface, run: Run): Promise<void> => {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
-    await $.command.register({ name: 'board', description: 'Show or hide the ticket board' })
+    await $.command.register({ name: 'board', description: 'Show or hide the ticket board', immediate: true })
     $.clock.every(TICK_MS, async () => {
       if (!(await read($, runs)).some(run => run.status === 'running')) return
       const time = await $.clock.now()
@@ -65,11 +65,11 @@ export const register: Register = on => {
     if (await isPaneVisible($)) {
       await $.ui.close({ id: PANE })
       await syncStatus($)
-      return { text: 'Ticket board hidden.' }
+      return {}
     }
     const opened = await $.ui.open({ id: PANE, title: TITLE })
     await syncStatus($)
-    return { text: opened.isPlaced ? 'Ticket board shown.' : `The ticket board could not be drawn: ${opened.reason}.` }
+    return opened.isPlaced ? {} : { text: `The ticket board could not be drawn: ${opened.reason}.` }
   })
 
   on('ui.close', { id: PANE }, async ($, e, next) => {
