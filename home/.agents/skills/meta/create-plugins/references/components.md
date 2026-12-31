@@ -5,7 +5,7 @@ These are the plugin-specific rules for each component. Authoring the component 
 ## Skills
 
 - Location: `skills/<name>/SKILL.md`. `commands/*.md` is legacy flat skills. A root `SKILL.md` makes a single-skill plugin.
-- Skills are invoked as `/<plugin>:<skill>`. `skillOverrides` doesn't apply to them; manage them through `/plugin`.
+- Skills are invoked as `/<plugin>:<skill>`; a frontmatter `name` replaces the `<skill>` segment. `skillOverrides` doesn't apply to them; manage them through `/plugin`.
 - Boolean frontmatter also accepts `yes`/`no`/`on`/`off`/`1`/`0` (v2.1.218+).
 - Reach bundled files through `${CLAUDE_SKILL_DIR}` (the skill's own dir) or `${CLAUDE_PLUGIN_ROOT}` (resources shared across skills).
 - A `SKILL.md` edit applies immediately in a skills-dir plugin. Other components need `/reload-plugins`.
@@ -13,9 +13,9 @@ These are the plugin-specific rules for each component. Authoring the component 
 
 ## Agents
 
-- Location: `agents/*.md`, scanned recursively. A subfolder becomes part of the id: `agents/review/security.md` is `my-plugin:review:security`.
-- Supported frontmatter: `name`, `description`, `model`, `effort`, `maxTurns`, `tools`, `disallowedTools`, `skills`, `memory`, `background`, `omitClaudeMd`, `isolation` (only `"worktree"`).
-- `hooks`, `mcpServers`, and `permissionMode` are ignored for security. When an agent needs them, have the user copy it into `.claude/agents/`.
+- Location: `agents/*.md`, scanned recursively. A subfolder becomes part of the id: `agents/review/security.md` is `my-plugin:review:security`. A frontmatter `name` replaces only the filename segment; a file listed in the manifest `agents` field drops the subfolders.
+- Supported frontmatter: `name`, `description`, `model`, `effort`, `maxTurns`, `autoCompactWindow`, `tools`, `disallowedTools`, `skills`, `memory`, `background`, `omitClaudeMd`, `isolation` (only `"worktree"`), `color`, and `experimental.cacheTtl`.
+- `hooks`, `mcpServers`, `permissionMode`, and `initialPrompt` are ignored. Ship hooks and MCP servers as plugin components; when an agent needs them scoped to itself, have the user copy it into `.claude/agents/`.
 - A missing `name` falls back to the filename. Unparseable frontmatter also loads under the filename, but with a generic description and every field ignored. Run `validate` to catch it.
 - Plugin agents have the lowest precedence, so a same-named project or user agent shadows them.
 - Authoring: `create-agents`.
@@ -64,12 +64,13 @@ A marketplace install with a `package.json` plus an npm or bun lockfile gets `no
 
 ## LSP Servers
 
-- Location: `.lsp.json`, or inline under `lspServers`.
+- Location: `.lsp.json` (server names at the top level, no wrapper object), or inline under `lspServers`. `validate` passes an invalid `.lsp.json`; check the `/plugin` Errors tab.
 - Required fields: `command` (must be on PATH) and `extensionToLanguage`.
 - Optional fields:
   - `args`, `env`, `transport`, `initializationOptions`, `settings`, `workspaceFolder`
   - `startupTimeout`, `maxRestarts`, `diagnostics` (default `true`)
-  - `shutdownTimeout` and `restartOnCrash` (both v2.1.205+; older versions skip the server when either is set)
+  - `shutdownTimeout` and `restartOnCrash` (default `true`; both v2.1.205+, and older versions skip the server when either is set)
+  - `requestTimeout` (default 60000 ms, v2.1.288+)
 - The plugin configures the server but doesn't ship it. Document the binary install, which otherwise fails with `Executable not found in $PATH`.
 - stdout carries protocol only; log to stderr. Non-protocol stdout disconnects the server.
 - When two servers claim one extension, the first one registered wins.
@@ -101,8 +102,8 @@ A marketplace install with a `package.json` plus an npm or bun lockfile gets `no
 
 ## `bin/`
 
-- Executables in `bin/` are added to the Bash tool's PATH while the plugin is enabled, so they can be invoked as bare commands.
-- A plugin distributed through claude.ai organization settings can't include a top-level `bin/`. `validate` notes a plugin with files in `bin/` (v2.1.346+; v2.1.336-v2.1.345 warned, and `--strict` failed it).
+- Executables in `bin/` are added to the Bash tool's PATH while the plugin is enabled, so they can be invoked as bare commands. They come after the user's own `PATH` entries, so they can't shadow system commands.
+- claude.ai and Cowork don't install a plugin with a top-level `bin/`, including one distributed through claude.ai organization settings. `validate` notes a plugin with files in `bin/` (v2.1.346+; v2.1.336-v2.1.345 warned, and `--strict` failed it).
 
 ## `settings.json`
 

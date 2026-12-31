@@ -3,14 +3,14 @@ name: create-plugins
 description: Designing, scaffolding, validating, and distributing Claude Code plugins — manifest, components, marketplaces, and evals.
 metadata:
   author: sustinbebustin
-  last_reviewed_version: 2.1.346
+  last_reviewed_version: 2.1.358
 ---
 
 # Creating Claude Code Plugins
 
 First, call the Skill tool for "writing-for-agents". Plugin skills, agents, and output styles are documents an agent consumes, so those rules govern how they are written. For the components themselves, invoke `create-skills` for skills and `create-agents` for subagents, and `create-mcp` for a Code Mode MCP server (many tools behind one `code` tool). This skill covers the plugin packaging around them. For a mod (a plugin whose `hooks/hooks.json` registers in-process JavaScript function hooks that draw panes or add commands, v2.1.287+), invoke `create-mod`, which builds it and installs it globally or into one project; the packaging, validation, and distribution rules here still apply when it is shared.
 
-A plugin is a self-contained directory that bundles skills, agents, hooks, MCP/LSP servers, monitors, themes, output styles, workflows, `bin/` executables, and default settings, so one install carries them to every project. Spec: [code.claude.com/docs/en/plugins](https://code.claude.com/docs/en/plugins).
+A plugin is a self-contained directory that bundles skills, agents, hooks, MCP/LSP servers, monitors, themes, output styles, workflows, `bin/` executables, and default settings, so one install carries them to every project. Spec: [code.claude.com/docs/en/plugins/overview](https://code.claude.com/docs/en/plugins/overview).
 
 ## Plugin Or Standalone Config
 
@@ -47,7 +47,7 @@ Rules the loader enforces:
 - Component directories sit at the plugin root. `.claude-plugin/` holds only `plugin.json` (or `marketplace.json`). Putting `skills/` or `agents/` inside it is the most common mistake.
 - The plugin root is never `~/.claude/` itself.
 - A root `CLAUDE.md` is not loaded. Ship context as a skill.
-- Without a manifest, the directory name becomes the plugin name and components load from the default paths above.
+- Without a manifest, the name comes from the marketplace entry (or the directory name under `--plugin-dir`) and components load from the default paths above.
 - A root `SKILL.md` with no `skills/` dir and no `skills` field loads as a single-skill plugin. Set its frontmatter `name`, or the invocation name falls back to the install directory, which is a version string for cached installs.
 - `commands/` (flat `.md` files) still loads but is legacy. Use `skills/` in new plugins.
 
@@ -80,7 +80,7 @@ Steps 4-6 are detailed in [testing.md](references/testing.md).
 - **Components inside `.claude-plugin/`.** They silently don't load.
 - **`../` or absolute paths.** The plugin is copied to `~/.claude/plugins/cache`, so files outside it vanish. Share files through symlinks inside the marketplace instead.
 - **`version` set but never bumped.** Users never receive the update. **`version` in both `plugin.json` and the marketplace entry.** `plugin.json` silently wins.
-- **`hooks`, `mcpServers`, or `permissionMode` in a plugin agent.** They are ignored for security.
+- **`hooks`, `mcpServers`, `permissionMode`, or `initialPrompt` in a plugin agent.** They are ignored.
 - **`${user_config.X}` in a shell-form hook, monitor command, or `headersHelper`.** It is rejected (v2.1.207+). Use exec-form `args` or `CLAUDE_PLUGIN_OPTION_<KEY>` instead.
 - **Bare MCP tool or server names** in permissions, matchers, or `tools:`. Plugin tools are `mcp__plugin_<plugin>_<server>__<tool>`.
 - **A skill that duplicates a bundled or official plugin.** Search `/plugin` Discover first.
@@ -108,8 +108,8 @@ Steps 4-6 are detailed in [testing.md](references/testing.md).
 
 ## Sources
 
-- [Create plugins](https://code.claude.com/docs/en/plugins)
-- [Plugins reference](https://code.claude.com/docs/en/plugins-reference)
-- [Plugin marketplaces](https://code.claude.com/docs/en/plugin-marketplaces)
-- [Plugin dependencies](https://code.claude.com/docs/en/plugin-dependencies)
+- [Create a plugin](https://code.claude.com/docs/en/plugins/create) / [components](https://code.claude.com/docs/en/plugins/components)
+- [Manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference) / [commands reference](https://code.claude.com/docs/en/plugins/cli-reference) / [loading reference](https://code.claude.com/docs/en/plugins/loading)
+- [Marketplace reference](https://code.claude.com/docs/en/plugins/marketplace-reference) / [host a marketplace](https://code.claude.com/docs/en/plugins/host-marketplace) / [publish](https://code.claude.com/docs/en/plugins/publish)
+- [Plugin dependencies](https://code.claude.com/docs/en/plugins/dependencies)
 - [Plugin evals](https://code.claude.com/docs/en/plugin-evals)

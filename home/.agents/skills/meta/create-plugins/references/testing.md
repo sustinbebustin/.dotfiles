@@ -4,7 +4,7 @@
 
 | Mode | How | Identity | Notes |
 | --- | --- | --- | --- |
-| Session flag | `claude --plugin-dir ./my-plugin` | `<name>@inline` | Repeat the flag for several plugins. Also accepts a `.zip`, or a folder of plugins (v2.1.265+; only subfolders with a manifest load). Overrides a same-named installed plugin unless managed settings force it. |
+| Session flag | `claude --plugin-dir ./my-plugin` | `<name>@inline` | Repeat the flag for several plugins. Also accepts a `.zip`, or a folder of plugins (v2.1.265+; only subfolders with a manifest load). Overrides a same-named installed plugin unless managed settings force it. `CLAUDE_CODE_PLUGIN_DIRS` loads the same way where you can't add the flag (v2.1.280+). |
 | Hosted zip | `claude --plugin-url <url>` | session only | Fetch failures show in the `/plugin` Errors tab |
 | Skills-dir plugin | `claude plugin init <name>` scaffolds `~/.claude/skills/<name>/` | `<name>@skills-dir` | Auto-loads every session with no install. Remove with `claude plugin disable <name>@skills-dir` or by deleting the folder. |
 | Local marketplace | `/plugin marketplace add ./marketplace`, then `/plugin install x@m` | `x@m` | Relative-path plugins load in place, so edits apply without a version bump |
@@ -43,6 +43,7 @@ claude plugin validate ./my-plugin --strict   # CI: add --json
 - It also checks `.mcp.json` and inline/`.json` MCP entries (v2.1.281+): entries dropped at load, undeclared `${user_config.*}` references, and insecure URLs. `outputStyles`, `themes`, `monitors`, and `lspServers` paths that are missing or escape the root fail (v2.1.283+). A shell-form hook with an unquoted `${CLAUDE_PLUGIN_ROOT}` warns.
 - A `Runs` list (v2.1.333+) names the commands and servers the plugin's or marketplace's own files launch. A plugin with files in `bin/` gets a note, since claude.ai refuses them; it doesn't fail `--strict` (v2.1.346+).
 - Unknown fields produce warnings with a suggested fix. `--strict` makes them fail.
+- `--profile directory` also fails on problems that would get an Anthropic directory submission refused (v2.1.305+).
 - Inside a session, `/plugin validate <path>` runs the same checks.
 
 ## Evaluate (`claude plugin eval`, v2.1.269+)
@@ -86,7 +87,8 @@ In a two-arm run, a `tool_used: Skill` grader is reported but not scored unless 
 Isolation:
 
 - Every run starts in an empty sandbox with no user config.
-- Only read-only tools are available. `--allow-tools Bash Write "mcp__plugin_<p>_<s>__*"` grants more.
+- Only read-only tools are available. `--allow-tools Bash Write "mcp__plugin_<p>_<s>__*"` grants more, and `--disallow-tools Agent TaskStop` removes built-ins (v2.1.299+).
+- A case's `scaffold_script` runs only with `--scaffold`.
 - MCP servers are mocked through `mocks/<server>/<tool>.md`. `--allow-real-servers` opts out.
 - Write each prompt the way a user would type it, without naming the skill. Put everything the task needs in the prompt or a scaffold script.
 
@@ -97,7 +99,7 @@ claude plugin eval . --trust-plugin --threshold 0.8 --json results.json \
   --model <model> --judge-model <model> --no-publish --max-cost-usd 5
 ```
 
-Exit codes: `0` every case met the threshold, `1` a case failed or a load error, `2` partial run (e.g. the cost cap was hit), `130` interrupted, `143` terminated.
+Exit codes: `0` every case met the threshold, `1` a case failed, a load error, or a run ended on an API error, `2` partial run (cost cap hit or credential rejected), `130` interrupted, `143` terminated.
 
 ## Debug
 
@@ -110,7 +112,7 @@ Exit codes: `0` every case met the threshold, `1` a case failed or a load error,
 | `path escapes plugin directory` | `../`, an absolute path, a backslash, or a symlink out of the root |
 | Hook doesn't fire | Script not executable or missing its shebang, wrong event case (`PostToolUse`), or a bare MCP name in the matcher |
 | MCP server fails | Path without `${CLAUDE_PLUGIN_ROOT}`, or a binary missing on the user's machine |
-| `conflicting manifests` | `strict: false` entry plus a `plugin.json` that declares components |
+| `conflicting manifests` | `strict: false` entry declares components for a plugin that has a `plugin.json` |
 | Update never arrives | `version` pinned and not bumped |
 | Relative source fails | Marketplace added by direct URL to `marketplace.json` |
 
@@ -120,14 +122,14 @@ Exit codes: `0` every case met the threshold, `1` a case failed or a load error,
 
 - Scaffolding: `init|new`.
 - Install lifecycle: `install [--scope user|project|local]`, `uninstall|remove|rm [--prune] [--keep-data]`, `prune|autoremove`, `enable`, `disable`, `update`.
-- Inspection: `list`, `details <name>`.
-- Options: `configure <name@marketplace> [--values-stdin] [--json]` (v2.1.285+).
-- Checks and releases: `validate`, `eval`, `eval init`, `tag [--push] [--dry-run]`.
+- Inspection: `list [--json] [--available]`, `details <name>`.
+- Options: `configure <name@marketplace> [--values-stdin] [--json]` (v2.1.285+), `restore-set-aside <name@marketplace> [--discard]` (v2.1.321+).
+- Checks and releases: `validate`, `eval`, `eval init`, `test` (mods), `tag [--push] [--dry-run]`.
 - Marketplaces: `marketplace add|list|remove|update`.
 
 Machine-readable and non-interactive flags:
 
 - `install`, `uninstall`, `update`, `enable`, and `disable` take `--json` (v2.1.268+).
 - `install --json` also reports `unsetOptionCount` (`userConfig` options not yet set, v2.1.323+) and `commandPrinted`/`commandFailed` for the plugin's install command (v2.1.330+).
-- `install <plugin> --marketplace <source>` adds the marketplace first if needed (v2.1.275+).
+- `install <plugin> --marketplace <source>` adds the marketplace first if needed (`/plugin install` v2.1.275+, `claude plugin install` v2.1.292+).
 - `install` and `update` take `--yes` or `--accept-command <sha256>` to accept a `command` source or `headersHelper` non-interactively.
