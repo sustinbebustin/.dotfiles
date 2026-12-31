@@ -42,7 +42,7 @@ Inheriting all tools is rarely the right call. It pulls in any MCP server connec
 
 ### Right-Size Model And Effort
 
-Match `model` and `effort` to the role with the routing table in the `model-routing` skill: Haiku for search, classification, and extraction workers; Opus at medium for review, implementation, and debugging; Fable for long autonomous research. Tune effort before switching models, and compare cost per completed task, not per token.
+Match `model` and `effort` to the role with the routing table in the `model-routing` skill: Haiku for search, classification, and extraction workers; Sonnet at medium or high for code review; Opus at medium for implementation and debugging, and at high for deep research; Fable for leading large agent teams and runs of a day or more. Tune effort before switching models, and compare cost per completed task, not per token.
 
 ## System Prompt Patterns
 
@@ -108,7 +108,7 @@ Omitting `tools:` inherits everything, including MCP. Tighten unless you genuine
 
 ### Mis-Sized Model Or Effort
 
-Opus on a pure search or extraction worker pays for reasoning the role never uses; Haiku there is faster and far cheaper. The opposite mistake costs more: Sonnet at `high` or above burns enough tokens to cost more per task than Opus at `medium`, and `max` without an eval behind it often regresses.
+Opus on a pure search or extraction worker pays for reasoning the role never uses; Haiku there is faster and far cheaper. The opposite mistake costs more: Sonnet at `xhigh` or `max` costs as much per task as Opus at `medium`, or more, and scores lower, and `max` without an eval behind it rarely pays.
 
 ### Using `bypassPermissions` Casually
 

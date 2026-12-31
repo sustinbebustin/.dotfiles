@@ -9,9 +9,9 @@ Controls which AI model the subagent uses.
 | Value | Resolves to |
 | --- | --- |
 | `haiku` | Haiku 5.5: fastest and cheapest; search, classification, extraction, routing subagents. |
-| `sonnet` | Sonnet 5.5: fast; latency-bound loops at low or medium effort. |
-| `opus` | Opus 5.5: the default for most roles, including review and implementation. |
-| `fable` | Fable 5.2 (alias as of v2.1.321; Fable 5 in Claude apps gateway sessions): major migrations, long autonomous runs, and deep research. |
+| `sonnet` | Sonnet 5.6: fast; well-scoped coding, code review, and latency-bound loops, at low to high effort. |
+| `opus` | Opus 5.6: the default for most roles, including implementation, migrations, and deep research. |
+| `fable` | Fable 5.2 (alias as of v2.1.321; Fable 5 in Claude apps gateway sessions): leading large agent teams and unattended runs of a day or more. |
 | `claude-opus-4-8` | Pin a specific model ID. Same values as `--model` flag. |
 | `inherit` | Use the same model as the main conversation. |
 
@@ -45,7 +45,7 @@ A value your organization's `availableModels` allowlist blocks is substituted: a
 
 ## When To Pin A Model
 
-Pin (instead of `inherit`) when the subagent's role has a fixed reasoning requirement, so it behaves the same whoever calls it: a search or extraction worker on `haiku`, a reviewer or debugger on `opus`. Inherit when the subagent is a generic helper whose reasoning depth should match the parent.
+Pin (instead of `inherit`) when the subagent's role has a fixed reasoning requirement, so it behaves the same whoever calls it: a search or extraction worker on `haiku`, a debugger on `opus`. Inherit when the subagent is a generic helper whose reasoning depth should match the parent.
 
 ## The `effort` Field
 
@@ -57,7 +57,7 @@ effort: low
 
 Options: `low`, `medium`, `high`, `xhigh`, `max`. Available levels depend on the model:
 
-- Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2, Fable 5.1, Opus 5, Sonnet 5, Opus 4.8, Opus 4.7, Fable 5: all five levels
+- Opus 5.6, Sonnet 5.6, Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2, Fable 5.1, Opus 5, Sonnet 5, Opus 4.8, Opus 4.7, Fable 5: all five levels
 - Opus 4.6, Sonnet 4.6: `low`, `medium`, `high`, `max` — no `xhigh`
 
 A level the model doesn't support falls back to the highest supported level at or below it (`xhigh` runs as `high` on Opus 4.6). A `maxEffortLevel` cap in settings, global or per model under `modelSettings`, lowers the ceiling the same way (v2.1.267+).
@@ -66,7 +66,7 @@ Claude can also pass a per-invocation `effort` on the Agent tool (v2.1.292+); it
 
 With no `effort` set anywhere, a subagent's level resolves in this order: `CLAUDE_CODE_EFFORT_LEVEL`, the spawning agent's or turn's effort, `CLAUDE_CODE_SUBAGENT_EFFORT` (v2.1.316+), then the session level. The session level applies only when the subagent runs on the same model; a subagent or teammate on a different model uses that model's saved or default effort (v2.1.317+).
 
-Omitting `effort` uses the model's default: medium on Opus 5.5 and Haiku 5.5; Sonnet 5.5 and Fable 5.2 run at medium in Claude Code and high on the API. Tune effort before switching models: it often recovers the same savings. Pair `sonnet` only with `low` or `medium`; a role that needs more runs cheaper per task as `opus` at `medium`.
+Omitting `effort` uses the model's default: medium on Opus 5.6, Sonnet 5.6, and Haiku 5.5; Fable 5.2 runs at medium in Claude Code and high on the API. Tune effort before switching models: it often recovers the same savings. Don't pair `sonnet` with `xhigh` or `max`; a role that needs more than `high` scores better for the same money or less as `opus` at `medium`.
 
 ## Cost Awareness
 

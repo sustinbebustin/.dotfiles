@@ -67,7 +67,7 @@ Remove or re-test before running a prompt from Fable 5.1 or Opus 5.5:
 
 ## Refusals
 
-Classifiers decline with `stop_reason: "refusal"` and a category: `cyber`, `bio`, `frontier_llm`, `reasoning_extraction`, `general_harms`. Benign security and life-sciences work can trip `cyber` and `bio`. In Claude Code a flagged request re-runs on an older model (cyber on Opus 4.8, biology on Opus 5) with a transcript notice.
+Classifiers decline with `stop_reason: "refusal"` and a category: `cyber`, `cryptanalysis`, `bio`, `frontier_llm`, `reasoning_extraction`, `general_harms`. Benign security, life-sciences, and math work can trip `cyber`, `bio`, and `cryptanalysis`. In Claude Code a flagged request re-runs on an older model (cyber on Opus 4.8, biology and LLM research on Opus 5, cryptanalysis on Fable 5.1) with a transcript notice.
 
 ## API harness notes
 

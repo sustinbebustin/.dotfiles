@@ -32,7 +32,7 @@ Figures below come from one team's production coding agent and its multi-agent e
 
 ## Target models
 
-The user's main thread runs the most capable models available (currently Opus 5.5, and Fable 5.2 for long runs). Tune the instruction text for them. Guidance written for weaker models, emphasis that compensated for sloppy instruction-following, and step-by-step hand-holding for things these models do by default are the first deletion candidates.
+The user's main thread runs the most capable models available (currently Opus 5.6, and Fable 5.2 for runs of a day or more). Tune the instruction text for them. Guidance written for weaker models, emphasis that compensated for sloppy instruction-following, and step-by-step hand-holding for things these models do by default are the first deletion candidates.
 
 Which model and effort level each role runs on is the other half of cost per task, and the evidence for it lives in the `model-routing` skill: per-model prices, effort defaults, a role-to-model table, and the cost-per-solved-task data behind it. Invoke it before proposing any model or effort change. Those changes stay proposals the user decides (see "What to change directly and what to propose").
 

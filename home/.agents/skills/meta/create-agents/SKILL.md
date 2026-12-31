@@ -148,7 +148,7 @@ Then drop the file in `<project>/.claude/agents/<name>.md` (project) or `~/.clau
 
 ## Anti-Patterns To Avoid
 
-- **Mis-sized model or effort** -> Haiku for search and extraction workers, Opus at medium for judgement work, never Sonnet at high or above (Opus at medium is cheaper per task). Per-role table in the `model-routing` skill.
+- **Mis-sized model or effort** -> Haiku for search and extraction workers, Opus at medium for judgement work, never Sonnet at xhigh or max (Opus at medium scores higher for the same money or less). Per-role table in the `model-routing` skill.
 - **Using `bypassPermissions` to silence prompts** -> writes to `.git`, `.claude`, `.vscode` skip approval. Use `acceptEdits` or pre-approve in `permissions.allow` instead.
 - **Putting reusable workflow content in a subagent** when it should be a [skill](https://code.claude.com/docs/en/skills) Claude can load in the main convo.
 - **Unbounded nested spawning** -> a subagent *can* spawn its own subagents, capped at three layers below the main conversation by default (`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` changes it; `1` turns nesting off). To stop a subagent from spawning others, omit `Agent` from its `tools` or add it to `disallowedTools`. For workers that must message each other, use [agent teams](https://code.claude.com/docs/en/agent-teams).
