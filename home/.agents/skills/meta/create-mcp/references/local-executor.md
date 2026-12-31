@@ -4,7 +4,7 @@ The `Executor` interface from `@cloudflare/codemode` is deliberately minimal. `D
 
 ## The interface (codemode@0.5.x)
 
-Source of truth: `node_modules/@cloudflare/codemode/dist/executor-*.d.ts`. Cloudflare's API reference page matches it as of 0.5.7.
+Source of truth: `node_modules/@cloudflare/codemode/dist/executor-*.d.ts`. Cloudflare's API reference page matches it as of 0.5.12.
 
 ```ts
 interface ResolvedProvider {
@@ -36,7 +36,7 @@ Import these with `import type` — a value import from the root entry crashes N
 - Each `ResolvedProvider` is a separate sandbox binding: `[{name: "codemode", ...}, {name: "state", ...}]` makes both `codemode.*` and `state.*` available. Do not collapse them into one object.
 - **Sanitize `fns` keys with codemode's `sanitizeToolName` rules.** Keys are raw tool names; generated types use sanitized ones (`get-user` -> `get_user`, `delete` -> `delete_`, `2fa` -> `_2fa`). `DynamicWorkerExecutor` also returns an error when two names sanitize to the same identifier.
 - **Normalize `code`.** `codeMcpServer` passes it verbatim — possibly fenced in markdown, a bare expression, or loose statements. `createCodeTool` pre-normalizes, but that entry is Workers-only.
-- **Validate provider names.** Each must be a valid JavaScript identifier, unique, and must not shadow a sandbox global (`console` in the template; `DynamicWorkerExecutor` also reserves `Promise`, `setTimeout`, `Error`, and its own `__*` names). Return an `error` rather than binding a bad name.
+- **Validate provider names.** Each must be a valid JavaScript identifier, unique, and must not shadow a sandbox global (`console` in the template; `DynamicWorkerExecutor` also reserves the globals its harness uses, such as `Promise`, `Error`, `String`, `Object`, `Proxy`, and `JSON`, plus its own `__*` names). Return an `error` rather than binding a bad name.
 - Dispatch is positional since 0.3.7 (`positionalArgs` is gone): sandbox `codemode.foo(a, b)` calls `fn(a, b)`. `codeMcpServer` fns read only the first argument, the input object.
 - `prelude` and `options.connectors` are used by the Workers durable runtime (`codemode.step`, connector bindings). `codeMcpServer` never sets them; a local executor can ignore both.
 - Report failures in `ExecuteResult.error`; never throw from `execute()`.

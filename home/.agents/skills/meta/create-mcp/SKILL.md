@@ -3,7 +3,7 @@ name: create-mcp
 description: Author Code Mode MCP servers that wrap multiple host functions behind one code-generating tool, replacing per-call JSON tool dispatch with a single executed JavaScript function.
 metadata:
   author: sustinbebustin
-  last_reviewed_version: 0.5.7
+  last_reviewed_version: 0.5.12
 ---
 
 # Code Mode for Local Claude Code Tools
@@ -95,7 +95,7 @@ What loads under plain Node is decided by entry point, not by function — the r
 | `@cloudflare/codemode/mcp`: `codeMcpServer`, `openApiMcpServer` | Root entry values: `DynamicWorkerExecutor`, `ToolDispatcher`, `normalizeCode`, `sanitizeToolName`, `generateTypesFromJsonSchema`, `truncateResult`, `runCode` |
 | Type-only root imports: `Executor`, `ExecuteResult`, `ResolvedProvider` | Durable runtime: `createCodemodeRuntime`, `CodemodeRuntime`, connectors (`CodemodeConnector`, `McpConnector`, `OpenApiConnector`), snippets |
 | | `@cloudflare/codemode/ai`: `createCodeTool`, `generateTypes`, `toolSetConnector` |
-| | `WorkerLoader` binding, `worker_loaders` in `wrangler.jsonc`, `AIChatAgent`, `agents/mcp`, `agents/tsconfig` |
+| | `WorkerLoader` binding, `worker_loaders` in `wrangler.jsonc` / `cloudflare.config.ts`, `AIChatAgent`, `agents/mcp`, `agents/tsconfig` |
 
 Write a local `Executor` to replace `DynamicWorkerExecutor`; `codeMcpServer` is the drop-in. `@cloudflare/codemode/browser` (`IframeSandboxExecutor`) also loads but needs a DOM. See [references/local-executor.md](references/local-executor.md) for three executor options (AsyncFunction, `node:vm`, subprocess) and their trade-offs.
 
@@ -122,5 +122,5 @@ Authoritative sources, in order of preference:
 
 - `node_modules/@cloudflare/codemode/dist/*.d.ts` and `dist/mcp.js` — the installed package; `mcp.js` is short and shows exactly what `codeMcpServer` hands your executor
 - `node_modules/@cloudflare/codemode/docs/` and `README.md` — package docs, shipped in the tarball since 0.4.2
-- Cloudflare's developer docs for Code Mode — API reference and conceptual overview; they match the package's `Executor` signature as of 0.5.7 but trail new releases
+- Cloudflare's developer docs for Code Mode — API reference and conceptual overview; they match the package's `Executor` signature as of 0.5.12 but trail new releases
 - The `codemode-mcp` example in Cloudflare's published examples — the closest Worker-shaped reference; port per [references/gotchas.md](references/gotchas.md)

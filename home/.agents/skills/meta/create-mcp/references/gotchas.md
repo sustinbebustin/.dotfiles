@@ -13,7 +13,7 @@ The `codemode-mcp` example is the closest to a portable server, but still Worker
 | `new DynamicWorkerExecutor({ loader: env.LOADER })` | `new NodeVMExecutor()` |
 | `export default { async fetch(request, env, ctx) { ... } }` | Top-level `async function main() { ... }` + `main().catch(...)` |
 | URL routing (`if (url.pathname === "/codemode")`) | Nothing. Stdio is a single channel; one server, one transport. |
-| `wrangler.jsonc`, `compatibility_flags`, `worker_loaders` | Delete. No local equivalent needed. |
+| `wrangler.jsonc` / `cloudflare.config.ts`, `compatibility_flags`, `worker_loaders` | Delete. No local equivalent needed. |
 | `extends: "agents/tsconfig"` in `tsconfig.json` | Hand-rolled config — see [mcp-wiring.md](mcp-wiring.md) for a minimal one |
 | `env.d.ts` from `npm run types` | Delete. No bindings to type. |
 | `AIChatAgent`, `this.mcp.getAITools()`, `pruneMessages` | Delete all of it. Claude Code is the LLM host, not your server. |
