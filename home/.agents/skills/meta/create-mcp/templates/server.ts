@@ -60,18 +60,29 @@ function compile(
 ): (...args: unknown[]) => Promise<unknown> {
   const fenced = code.trim().match(/^```[a-z]*\s*\n([\s\S]*?)```$/);
   const src = (fenced?.[1] ?? code).trim() || "async () => {}";
-  try {
-    const expr = new AsyncFunction(
-      ...names,
-      `return (${src.replace(/;+$/, "")}\n)`,
-    );
-    return async (...args) => {
-      const value = await expr(...args);
-      return typeof value === "function" ? await value() : value;
-    };
-  } catch {
-    return new AsyncFunction(...names, src);
+  // A `;` left inside the parentheses is a syntax error. Comments after the
+  // last one are stripped only if the plain form fails, since `;//` can also
+  // sit inside a string. Each comment form matches one way only; a looser
+  // pattern backtracks exponentially on `//////` divider lines.
+  const candidates = [
+    src.replace(/;+$/, ""),
+    src.replace(
+      /;(?:\s|;|\/\/[^\n]*(?:\n|$)|\/\*(?:[^*]|\*(?!\/))*\*\/)*$/,
+      "",
+    ),
+  ];
+  for (const candidate of candidates) {
+    try {
+      const expr = new AsyncFunction(...names, `return (${candidate}\n)`);
+      return async (...args) => {
+        const value = await expr(...args);
+        return typeof value === "function" ? await value() : value;
+      };
+    } catch {
+      // Not an expression in this form.
+    }
   }
+  return new AsyncFunction(...names, src);
 }
 
 const IDENTIFIER = /^[a-zA-Z_$][a-zA-Z0-9_$]*$/;
