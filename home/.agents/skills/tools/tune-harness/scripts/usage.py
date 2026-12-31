@@ -33,14 +33,15 @@ DEFAULT_PRICES = {"in": 1.0, "w5m": 1.25, "w1h": 2.0, "read": 0.05, "out": 5.0}
 BILLING = ("in", "w5m", "w1h", "read", "out")
 
 # Per model, first substring match wins: (base input price relative to Opus
-# 5.5's $4/MTok, cache read ratio). Units are therefore Opus 5.5 uncached
-# input tokens. Unlisted models price as Opus 5.5 at the default ratios.
+# 5.6's $4/MTok, cache read ratio). Units are therefore Opus 5.6 uncached
+# input tokens. Unlisted models price as Opus 5.6 at the default ratios.
 MODEL_RATES = (
     ("fable-5-1", 2.5, 0.025),      # Fable 5.1, $10/MTok
     ("fable", 2.0, 0.025),          # Fable 5.2, $8/MTok
-    ("opus", 1.0, 0.05),            # Opus 5.5, $4/MTok
+    ("opus", 1.0, 0.05),            # Opus 5.6 and 5.5, $4/MTok
+    ("sonnet-5-6", 0.5, 0.05),      # Sonnet 5.6, $2/MTok
     ("sonnet-5-5", 0.5, 0.05),      # Sonnet 5.5, $2/MTok
-    ("sonnet", 0.5, 0.1),           # older Sonnet: base assumed as 5.5's
+    ("sonnet", 0.5, 0.1),           # older Sonnet: base assumed as 5.6's
     ("haiku", 0.025, 0.1),          # Haiku 5.5, $0.10/MTok
     ("<synthetic>", 0.0, 0.0),      # client-side placeholder, never billed
 )
@@ -308,7 +309,7 @@ def main():
     total = acc["billing_cost"].total()
     input_side = b["in"] + b["w5m"] + b["w1h"] + b["read"]
     print(f"# Baseline: {sessions} sessions, last {args.days:g} days, project filter {args.project!r}")
-    print(f"prices (x base input; 1 unit = one Opus 5.5 uncached input token, other models scaled): {prices}")
+    print(f"prices (x base input; 1 unit = one Opus 5.6 uncached input token, other models scaled): {prices}")
     print(f"\ncost per session (units): median {fmt(statistics.median(session_cost))}, "
           f"mean {fmt(statistics.mean(session_cost))}, total {fmt(total)}")
     print(f"main-thread requests per session: median {statistics.median(session_turns):g}, "
