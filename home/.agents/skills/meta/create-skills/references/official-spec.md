@@ -35,23 +35,23 @@ All fields are optional. Only `description` is recommended.
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `name` | No | Display name. Lowercase letters, numbers, hyphens only (max 64 chars). Defaults to directory name if omitted. |
-| `description` | Recommended | What it does and when to use it. Front-load the key use case: combined `description` + `when_to_use` is truncated at **1,536 characters** in the skill listing to reduce context usage. If omitted, uses the first paragraph of markdown content. |
+| `name` | No | Command name in the `/` menu. Lowercase letters, numbers, hyphens only (max 64 chars). Defaults to directory name, which still invokes the skill. |
+| `description` | Recommended | What it does and when to use it. Front-load the key use case: combined `description` + `when_to_use` is truncated at **1,536 characters** in the skill listing to reduce context usage. If omitted, uses the first non-empty line of the markdown content. |
 | `when_to_use` | No | Additional context for when Claude should invoke the skill (trigger phrases, example requests). Appended to `description`; counts toward the 1,536-char cap. |
 | `argument-hint` | No | Hint shown during autocomplete. Example: `[issue-number]` or `[filename] [format]` |
 | `arguments` | No | Named positional arguments declared for `$name` substitution. Names map to argument positions in order — `arguments: [issue, branch]` makes `$issue` the first arg and `$branch` the second. Accepts a space-separated string or YAML list. |
 | `disable-model-invocation` | No | Set `true` to prevent Claude from auto-loading. Use for manual workflows. Also blocks preloading into a subagent's `skills:` field, and (v2.1.196+) blocks a scheduled task firing with the skill as its prompt. Default: `false` |
 | `user-invocable` | No | Set `false` to hide from `/` menu. Use for background knowledge. Default: `true` |
 | `allowed-tools` | No | Tools Claude can use without per-use approval while the skill is active. Does *not* restrict tools — every tool remains callable and permission settings still govern unlisted tools. Accepts space-separated string or YAML list. |
-| `disallowed-tools` | No | Tools removed from Claude's available pool while the skill is active. Use for autonomous skills that must never call a tool (e.g. `AskUserQuestion` in a background loop). Restriction clears on the next message. Accepts space/comma-separated string or YAML list. |
-| `model` | No | Model to use. Accepts an alias (`haiku`, `sonnet`, `opus`, `fable`), a full model ID (e.g. `claude-opus-5`, `claude-sonnet-5`), or `inherit`. Override applies for the rest of the current turn and is **not** saved to settings — the session model resumes on the next prompt. A value excluded by the org's `availableModels` allowlist is ignored. With `context: fork` it sets the forked subagent's model. |
-| `effort` | No | Effort level while skill is active. Options: `low`, `medium`, `high`, `xhigh`, `max`; available levels depend on the model. Overrides session effort. |
+| `disallowed-tools` | No | Tools whose calls are denied while the skill is active. Use for autonomous skills that must never call a tool (e.g. `AskUserQuestion` in a background loop). Without `context: fork`, the restriction lasts for the rest of the turn. Accepts space/comma-separated string or YAML list. |
+| `model` | No | Model for the turn when you run the skill with `/name`; when Claude runs it, the session keeps its model. Accepts an alias (`haiku`, `sonnet`, `opus`, `fable`), a full model ID (e.g. `claude-opus-5`, `claude-sonnet-5`), or `inherit`. The override is **not** saved to settings — the session model resumes on the next prompt. A value excluded by the org's `availableModels` allowlist is ignored. With `context: fork` it sets the forked subagent's model. |
+| `effort` | No | Effort level for the rest of the turn. Options: `low`, `medium`, `high`, `xhigh`, `max`; available levels depend on the model. Overrides session effort but not `CLAUDE_CODE_EFFORT_LEVEL`. |
 | `context` | No | Set `fork` to run in isolated subagent context |
 | `agent` | No | Subagent type when `context: fork`. Options: `Explore`, `Plan`, `general-purpose`, or any custom subagent from `.claude/agents/`. Defaults to `general-purpose`. |
 | `background` | No | Only applies with `context: fork`. Default `true` — the forked subagent runs in the background and returns its result later. `false` waits for it in the invoking turn and keeps the full tool set. Requires v2.1.218+. |
 | `hooks` | No | Hooks scoped to this skill's lifecycle. See [Hooks in skills and agents](https://code.claude.com/docs/en/hooks#hooks-in-skills-and-agents). |
 | `paths` | No | Glob patterns limiting auto-activation. When set, Claude loads the skill automatically only when working with matching files. Comma-separated string or YAML list. Same format as path-specific memory rules. |
-| `shell` | No | Shell for inline and fenced shell-injection blocks. `bash` (default) or `powershell`. `powershell` requires the PowerShell tool: on by default on Windows without Git Bash, `CLAUDE_CODE_USE_POWERSHELL_TOOL=1` elsewhere. |
+| `shell` | No | Shell for inline and fenced shell-injection blocks. `bash` or `powershell`; defaults to `bash`, or `powershell` on Windows without Git Bash. `powershell` requires the PowerShell tool: on by default on Windows without Git Bash, `CLAUDE_CODE_USE_POWERSHELL_TOOL=1` elsewhere. |
 | `metadata` | No | Free-form YAML map for your own tooling. Claude Code doesn't act on it and drops a non-map value. Don't reuse frontmatter field names as keys. |
 | `license` | No | Agent Skills spec field. Accepted, not acted on. |
 | `compatibility` | No | Agent Skills spec field for environment requirements. String, max 500 chars. Accepted, not acted on. |
@@ -70,6 +70,8 @@ Claude Code accepts every field above at every skill level, plugins included. Th
 | `disable-model-invocation: true` | Yes | No | Description not in context, full skill loads when you invoke |
 | `user-invocable: false` | No | Yes | Description always in context, full skill loads when invoked |
 
+With `disable-model-invocation: true`, writing `/name` mid-message (a separate word, no punctuation attached) permits Claude to run the skill for that message; otherwise Claude Code blocks the call.
+
 ## Skill Locations & Priority
 
 ```
@@ -87,7 +89,7 @@ Plugin skills use a `plugin-name:skill-name` namespace, so they cannot conflict 
 
 ### Live change detection
 
-Claude Code watches skill directories for file changes. Adding, editing, or removing a skill under `~/.claude/skills/`, the project `.claude/skills/`, or a `.claude/skills/` inside an `--add-dir` directory takes effect within the current session without restart. Creating a top-level skills directory that did not exist when the session started requires `/reload-skills` (rerun after each later change there), since Claude Code isn't watching it yet.
+Claude Code watches skill directories for file changes. Adding, editing, or removing a skill under `~/.claude/skills/`, the project `.claude/skills/`, or a `.claude/skills/` inside an `--add-dir` directory takes effect within the current session without restart. If a new skill doesn't appear, run `/reload-skills`.
 
 ### Nested directory discovery
 
@@ -103,9 +105,9 @@ The `--add-dir` flag and `/add-dir` command grant file access, not configuration
 
 Claude Code ships with prompt-based bundled skills available in every session: `/doctor`, `/code-review`, `/batch`, `/debug`, `/loop`, `/claude-api`, plus `/run`, `/verify`, and `/run-skill-generator` for launching and checking your app. Unlike built-in commands (fixed logic), bundled skills are detailed playbooks Claude orchestrates using its tools. Invoke them like any other skill.
 
-Claude auto-invokes some of them, but since v2.1.215 `/verify` and `/code-review` run only when you invoke them, and neither can be preloaded into a subagent. `disableBundledSkills` turns off every bundled skill except `/doctor` (hide that with `DISABLE_DOCTOR_COMMAND` or a `skillOverrides` entry of `"doctor": "off"`).
+Claude auto-invokes some of them, including `/code-review` when you ask for a review (v2.1.246+ on every provider). `/verify` runs only when you invoke it (v2.1.215+) and can't be preloaded into a subagent. `disableBundledSkills` turns off every bundled skill except `/doctor` (hide that with `DISABLE_DOCTOR_COMMAND` or a `skillOverrides` entry of `"doctor": "off"`).
 
-`/code-review` (renamed from `/simplify` in v2.1.147) reports correctness bugs at a chosen effort level: e.g. `/code-review high`. Pass `--comment` to post findings as inline GitHub PR comments.
+`/code-review` (alias `/review`) reports correctness bugs at a chosen effort level: e.g. `/code-review high`. Pass `--comment` to post findings as inline PR comments. `/simplify` is a separate cleanup-only review that applies its fixes.
 
 A personal, project, or added-directory skill (or `.claude/commands/` file) named `verify` or `simplify`, invocable by Claude, makes Claude's commit instructions run it before each commit except for docs or test changes (v2.1.286+; off with `includeGitInstructions: false`). The bundled versions, plugin skills, and claude.ai-synced skills don't count.
 
@@ -119,9 +121,9 @@ A personal, project, or added-directory skill (or `.claude/commands/` file) name
 
 | Variable | Description |
 |----------|-------------|
-| `$ARGUMENTS` | All arguments passed when invoking. If not present in content, arguments are appended as `ARGUMENTS: <value>`. |
+| `$ARGUMENTS` | All arguments passed when invoking. When no placeholder receives an argument, they are appended as `ARGUMENTS: <value>`. |
 | `$ARGUMENTS[N]` | Specific argument by 0-based index. Uses shell-style quoting — wrap multi-word values in quotes. |
-| `$N` | Shorthand for `$ARGUMENTS[N]` (`$0`, `$1`, ...). |
+| `$N` | Shorthand for `$ARGUMENTS[N]`, one digit only (`$0` to `$9`); stays literal after one or two capitals, as in `ID$1` (v2.1.347+). With no argument at that position it stays as written; `\$1` is a literal. |
 | `$name` | Named argument declared in the `arguments` frontmatter list. With `arguments: [issue, branch]`, `$issue` expands to the first arg and `$branch` to the second. |
 | `${CLAUDE_SESSION_ID}` | Current session ID. Useful for logging or session-specific files. |
 | `${CLAUDE_EFFORT}` | Current effort level: `low`, `medium`, `high`, `xhigh`, or `max`. Use to adapt skill instructions to the active effort setting. |
@@ -148,7 +150,9 @@ For multi-line commands, open a fenced markdown code block whose opening fence e
 
 **Permission checks:** injected commands never prompt. Each is checked against permission rules first; a deny match aborts the invocation with `Shell command permission check failed for pattern "..."`. Outside auto mode, anything short of allow (including an ask rule) aborts the same way — pre-approve the command with `allowed-tools` (deny and ask rules still win). In auto mode (v2.1.271+), an unapproved command instead loads the skill with an instruction for Claude to run it first, and that call goes through auto mode's normal checks; it still aborts in a forked skill that sets `agent`, or when Claude lacks the shell tool.
 
-**Disabling:** Set `"disableSkillShellExecution": true` in settings to replace every command with `[shell command execution disabled by policy]`. Most useful in managed settings. Does not affect bundled/managed skills.
+**Piped runs (v2.1.348+):** in `claude -p` and piped runs, `!` lines that use piped arguments beyond one plain word are left for Claude to run.
+
+**Disabling:** Set `"disableSkillShellExecution": true` in settings to replace every command with `[shell command execution disabled by policy]`. Most useful in managed settings; in user settings it wins over a project's `.claude/settings.json`, but not `settings.local.json` (v2.1.353+). Does not affect bundled/managed skills.
 
 **Extended thinking:** Include the word `ultrathink` anywhere in skill content to enable thinking mode.
 
@@ -185,7 +189,7 @@ Research $ARGUMENTS thoroughly...
 
 The skill content becomes the subagent's prompt. It won't have access to conversation history.
 
-**Background by default (v2.1.218+).** The forked subagent runs in the background and its result arrives in the conversation when it finishes; `background: false` waits for it in the invoking turn. Claude Code waits regardless in `-p`/SDK mode, with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, when the same forked skill is already running, and when a scheduled task fires it. A backgrounded fork runs with the narrower background-subagent tool set (the fork-the-conversation exemption doesn't apply — it's a regular agent type), so set `background: false` if the skill needs a tool outside it. Its edits also fall outside `/rewind` checkpoints; revert with git.
+**Background by default (v2.1.218+).** The forked subagent runs in the background and its result arrives in the conversation when it finishes; `background: false` waits for it in the invoking turn. Claude Code waits regardless in the VS Code chat panel, in `-p`/SDK mode, with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, when the same forked skill is already running, and when a scheduled task fires it. A backgrounded fork runs with the narrower background-subagent tool set (the fork-the-conversation exemption doesn't apply — it's a regular agent type), so set `background: false` if the skill needs a tool outside it. Its edits also fall outside `/rewind` checkpoints; revert with git.
 
 An agent in a dynamic workflow that invokes a forked skill waits for and receives the result even without `background: false` (v2.1.295+; earlier, the result went to the main conversation).
 
@@ -223,7 +227,7 @@ A `deny` rule also matches an alias or an unqualified name: `Skill(review)` bloc
 
 **Hide individual skills** with `disable-model-invocation: true` — removes the skill from Claude's context entirely. Note: `user-invocable` only controls menu visibility, not Skill-tool access.
 
-A few built-in commands *are* available through the Skill tool (e.g. `/init`, `/review`, `/security-review`). Others like `/compact` are not.
+A few built-in commands *are* available through the Skill tool (e.g. `/init`, `/security-review`). Others like `/compact` are not.
 
 ### `skillOverrides` setting
 
