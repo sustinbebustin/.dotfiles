@@ -14,7 +14,7 @@ Higher priority wins on name conflicts.
 | `~/.claude/agents/` | All your projects | 4 |
 | `<plugin>/agents/` | Where plugin is enabled | 5 (lowest) |
 
-Run `claude agents` (without starting an interactive session) to list all configured subagents grouped by source. The output indicates which definitions are overridden by higher-priority ones.
+Type `@` in the prompt to see which subagents loaded. `claude agents` opens agent view (background sessions) and only lists subagent definitions where agent view is unavailable.
 
 ## Project Subagents
 
@@ -57,12 +57,12 @@ Organization administrators can deploy subagents via `.claude/agents/` inside th
 
 Subagents shipped through plugins appear under their plugin's namespace in the typeahead (`<plugin-name>:<agent-name>`). A plugin's `agents/` subfolders become part of the identifier: `agents/review/security.md` registers as `<plugin-name>:review:security`.
 
-Restrictions: plugin subagents IGNORE `hooks`, `mcpServers`, and `permissionMode`. If you need those fields, copy the file into `.claude/agents/` or `~/.claude/agents/`. You can also add rules to `permissions.allow` in settings, but that applies to the entire session, not just the plugin subagent.
+Restrictions: plugin subagents IGNORE `hooks`, `mcpServers`, `permissionMode`, and `initialPrompt`. If you need those fields, copy the file into `.claude/agents/` or `~/.claude/agents/`. You can also add rules to `permissions.allow` in settings, but that applies to the entire session, not just the plugin subagent.
 
 ## Loading Behavior
 
 - Claude Code watches `.claude/agents/` and `~/.claude/agents/`: adding or editing a file takes effect within a few seconds, no restart.
-- Restart is still needed for a scope's first agent file in an `agents` directory that didn't exist at session start, and for sessions launched with `--disable-slash-commands` (which don't watch at all).
+- Restart is still needed after editing `.claude/agents/` inside an `--add-dir` directory (not watched), and for sessions launched with `--disable-slash-commands` (which don't watch at all).
 - As of v2.1.198, `/agents` no longer opens a creation wizard — it just points you at `.claude/agents/`. Write the file or ask Claude to.
 
 ## Working Directory

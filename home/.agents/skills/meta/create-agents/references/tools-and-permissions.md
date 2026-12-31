@@ -6,9 +6,9 @@ How to scope what a subagent can do, and how permissions interact with the paren
 
 If `tools` is omitted, the subagent inherits the main conversation's tools, including MCP tools and Skill tools, narrowed by two filters. Default to omitting only when you genuinely want full inheritance; otherwise pick an allowlist.
 
-**Filter 1 — always removed**, even when listed in `tools`: `AskUserQuestion`, `EndConversation`, `EnterPlanMode`, `ExitPlanMode` (unless `permissionMode: plan`), `ScheduleWakeup`, `TaskOutput`, `WaitForMcpServers`, `Workflow`, and `Agent` at the depth limit.
+**Filter 1 — always removed**, even when listed in `tools`: `AskUserQuestion`, `CodeHost`, `EndConversation`, `EnterPlanMode`, `ExitPlanMode` (unless `permissionMode: plan`), `propose_skills`, `ScheduleWakeup`, `WaitForMcpServers`, `Workflow`, and `Agent` at the depth limit.
 
-**Filter 2 — background runs** (the default since v2.1.198): every MCP tool survives, but of the built-ins only `Read`, `Grep`, `Glob`, `Bash`, `PowerShell`, `Edit`, `Write`, `NotebookEdit`, `WebFetch`, `WebSearch`, `TodoWrite`, `Skill`, `ToolSearch`, `EnterWorktree`, `ExitWorktree`, `Monitor`, `TaskStop`, `SendMessage`, and `Artifact`. Removal is silent unless it leaves `tools` resolving to nothing. Agent-team teammates additionally keep the task and cron tools. Forks skip both filters.
+**Filter 2 — background runs** (the default since v2.1.198): every MCP tool survives, but of the built-ins only `Read`, `Grep`, `Glob`, `LSP`, `Bash`, `PowerShell`, `Edit`, `Write`, `NotebookEdit`, `WebFetch`, `WebSearch`, `TodoWrite`, `Skill`, `ToolSearch`, `EnterWorktree`, `ExitWorktree`, `Monitor`, `TaskStop`, `SendMessage`, `Artifact`, `ListPlugins`, `ListSkills`, `SearchPlugins`, `SearchSkills`, and `REPL`. In auto mode, `SubagentHandback` (how most subagents deliver their report) is granted even if `tools` or `disallowedTools` leaves it out. Removal is silent unless it leaves `tools` resolving to nothing. Agent-team teammates additionally keep the task and cron tools. Forks skip both filters.
 
 If nothing in `tools` resolves to a real tool, the subagent refuses to launch and the Agent tool returns an error naming the bad entries (v2.1.208+; earlier it launched toolless).
 
@@ -113,7 +113,9 @@ Some parent modes CANNOT be overridden by the subagent's frontmatter:
 - Parent `acceptEdits` -> same
 - Parent `auto` -> subagent inherits auto mode; its `permissionMode` is ignored. The classifier evaluates the subagent's tool calls with the same block/allow rules as the parent. On finish, the subagent hands back through a dedicated call the classifier reviews — its work and final report — before the report is delivered (v2.1.271+).
 
-Escalation is blocked in the other direction too: under a parent in `default`, `dontAsk`, or `plan`, a subagent's `permissionMode` applies except `bypassPermissions`, which is dropped in favor of the parent's mode (v2.1.267+).
+- Parent `plan` -> subagent stays in plan mode whatever it declares (agent-team teammates have their own rules)
+
+Escalation is blocked in the other direction too: under a parent in `default` or `dontAsk`, a subagent's `permissionMode` applies except `bypassPermissions`, which is dropped in favor of the parent's mode (v2.1.267+).
 
 ### Plugin Subagents Ignore `permissionMode`
 
@@ -142,7 +144,7 @@ The hook script reads JSON from stdin (`tool_input.command` for Bash) and exits 
 ## Best Practices
 
 - **Default to allowlists.** Easier to reason about than "everything except".
-- **Read-only subagents** (review, audit, research): `tools: Read, Glob, Grep, Bash` and `permissionMode: plan` if you want to be extra safe.
+- **Read-only subagents** (review, audit, research): `tools: Read, Glob, Grep, Bash`. `permissionMode: plan` adds a layer only when the parent is in `default` or `dontAsk`; Bash can still change files otherwise.
 - **Edit-capable subagents**: keep `Bash`/`Edit`/`Write` but use `permissionMode: acceptEdits` plus `isolation: worktree` for safety.
 - **Never use `bypassPermissions` casually.** Use `acceptEdits` plus a `pre-approved permissions.allow` list instead.
 - **MCP tools count.** A subagent inheriting MCP tools can talk to Slack, your DB, etc. Add to `disallowedTools` or omit MCP from the allowlist if not needed.

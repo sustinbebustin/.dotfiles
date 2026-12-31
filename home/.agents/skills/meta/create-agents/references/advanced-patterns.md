@@ -42,9 +42,9 @@ A subagent can spawn its own subagents through the Agent tool. Use this when a d
 
 Nesting is capped at three layers below the main conversation by default; at the limit the Agent tool is withheld (a fork keeps it but the tool errors instead of spawning). Set `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` to change it, `1` to turn nesting off. Earlier versions differed: v2.1.172–v2.1.216 allowed five layers with no way to change it, and v2.1.217–v2.1.218 defaulted to one. To stop a specific subagent from spawning others, omit `Agent` from its `tools` or add it to `disallowedTools`.
 
-By default the spawning subagent waits for nested subagents' reports. Under `-p`/the SDK with fork mode off, nested subagents start in the background instead and aren't waited on.
+By default the spawning subagent waits for nested subagents' reports. Under `-p` and the SDK it waits only for foreground ones; a background nested subagent that outlasts it reports to the main conversation.
 
-There's no cap on how many subagents a session spawns in total, but at most 20 may run concurrently (`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, v2.1.217+; not enforced under ultracode). A `/subtask` fork occupies a slot but is never blocked by the limit, and resuming a finished subagent takes a fresh slot without checking it.
+At most 64 subagents run concurrently, or 32 on machines with 4 GB of memory or less (v2.1.349+); `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` overrides it. Ultracode sessions are exempt, and workflow agents and agent-team teammates don't count. `/subtask` forks and resumed subagents count toward the limit but aren't blocked by it.
 
 ## Fork Mode
 
@@ -56,7 +56,7 @@ A fork is a subagent that inherits the ENTIRE conversation so far instead of sta
 Fork mode is ON by default in interactive sessions (v2.1.232+), and since v2.1.302 also in `-p`, the Agent SDK, the desktop app, and VS Code. `CLAUDE_CODE_FORK_SUBAGENT=0` turns it off everywhere. When on:
 
 - Claude can spawn a fork by requesting the `fork` subagent type. Untyped requests still get `general-purpose`, and named subagents (Explore, custom ones) still spawn fresh.
-- Every subagent spawn runs in the BACKGROUND (forks AND named). Claude Code removes the Agent tool's `run_in_background` parameter, so Claude can't ask for the foreground. Set `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` to keep spawns synchronous.
+- Subagents (forks AND named) start in the BACKGROUND. In interactive, VS Code, and desktop sessions Claude can't wait for them; in `-p` and the SDK it can. Set `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` to keep spawns synchronous.
 
 To keep fork mode on but stop Claude from forking, deny `Agent(fork)` in `permissions.deny`. Spawns still run in the background.
 
@@ -112,11 +112,11 @@ Use this for:
 
 ## Background Subagents
 
-Where fork mode is on (the default since v2.1.232 interactively, v2.1.302 elsewhere) every spawned subagent runs in the background and Claude can't request the foreground. Where fork mode is off (`CLAUDE_CODE_FORK_SUBAGENT=0`), Claude backgrounds by default and foregrounds when it needs the result before continuing; `background: true` forces background there. The desktop app and VS Code always run subagents in the background (v2.1.302+).
+Subagents Claude spawns start in the background (`web-fetch` excepted). In `-p` and the SDK Claude can wait for one. In interactive, VS Code, and desktop sessions it can only with fork mode off (`CLAUDE_CODE_FORK_SUBAGENT=0`). `background: true` keeps a subagent in the background even when Claude asks to wait.
 
 Permissions: as of v2.1.186, a background subagent's permission prompt surfaces in your main session and names the asking subagent. Approve to continue, or Esc to deny that one tool call without stopping the subagent. (Before v2.1.186 background subagents auto-denied anything that would have prompted.)
 
-Background subagents also run with a narrower built-in tool set — see [tools-and-permissions.md](tools-and-permissions.md). If a subagent needs a tool outside that set, ask Claude to run it in the foreground.
+Background subagents also run with a narrower built-in tool set — see [tools-and-permissions.md](tools-and-permissions.md). If a subagent needs a tool outside that set, run it in the foreground (interactive sessions need fork mode off).
 
 ```yaml
 ---

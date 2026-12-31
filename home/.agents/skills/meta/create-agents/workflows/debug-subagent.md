@@ -21,7 +21,7 @@ Most common cause: description doesn't match the way you phrase tasks.
 
 - Add trigger phrases the user actually says: "Use proactively after writing or modifying code"
 - Include synonyms: "review", "look over", "audit", "check"
-- Confirm the subagent is loaded (ask "what subagents are available?"); if not, check the scope path, and restart only if the `agents` directory didn't exist at session start
+- Confirm the subagent is loaded (ask "what subagents are available?"); if not, check the scope path, then restart
 
 If you NEED the delegation to happen, use `@`-mention to bypass automatic delegation:
 
@@ -61,17 +61,17 @@ The subagent tried to use a tool it isn't allowed, or one that was filtered out 
 
 - If the tool is legitimate: add it to `tools:` (e.g. add `Bash` if the subagent needs git commands)
 - If the parent's `permissions.allow` should cover it: pre-approve there
-- If the missing tool is one background runs drop (e.g. `AskUserQuestion`, `Workflow`, `TaskOutput`): run the subagent in the foreground, or drop the dependency
+- If the missing tool is one background runs drop (anything outside that core list): run the subagent in the foreground (interactive sessions need `CLAUDE_CODE_FORK_SUBAGENT=0`), or drop the dependency; `AskUserQuestion` and `Workflow` are removed even in the foreground
 - For `Bash` patterns, use specific allow rules: `Bash(git diff *)`, `Bash(git log *)`
 
 ## Symptom: Subagent Doesn't See A Skill
 
-Skills DON'T inherit from parent to subagent.
+Skills the parent invoked DON'T carry over to a subagent.
 
 ### Diagnose
 
 1. Read the subagent's `skills:` field
-2. If the skill isn't listed, it isn't loaded
+2. If the skill isn't listed, it isn't preloaded; the subagent has it only if it invokes it through the Skill tool
 
 ### Fix
 
@@ -107,12 +107,12 @@ Memory is read at startup, not on every turn.
 
 ## Symptom: Plugin Subagent Behaves Differently Than Local
 
-Plugin subagents IGNORE `hooks`, `mcpServers`, and `permissionMode`.
+Plugin subagents IGNORE `hooks`, `mcpServers`, `permissionMode`, and `initialPrompt`.
 
 ### Diagnose
 
 1. Confirm the subagent is loaded from a plugin (the @-mention typeahead shows `<plugin-name>:<agent-name>`)
-2. Check the frontmatter for `hooks`, `mcpServers`, or `permissionMode`
+2. Check the frontmatter for `hooks`, `mcpServers`, `permissionMode`, or `initialPrompt`
 3. If any of those are present, they're being silently dropped
 
 ### Fix
@@ -178,7 +178,7 @@ isolation: worktree
 
 ## Symptom: A New Subagent File Isn't Picked Up
 
-Claude Code watches `.claude/agents/` and `~/.claude/agents/` and applies edits within a few seconds. It does NOT watch a scope's `agents` directory that didn't exist at session start, and sessions launched with `--disable-slash-commands` don't watch at all.
+Claude Code watches `.claude/agents/` and `~/.claude/agents/` and applies edits within a few seconds. It does NOT watch `.claude/agents/` inside `--add-dir` directories, and sessions launched with `--disable-slash-commands` don't watch at all.
 
 ### Fix
 

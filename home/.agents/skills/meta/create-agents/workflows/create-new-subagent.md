@@ -87,9 +87,9 @@ Avoid:
 
 Save to the chosen scope path (e.g. `~/.claude/agents/my-subagent.md`).
 
-The directory watcher picks the file up within a few seconds. Restart only if that scope's `agents` directory didn't exist when the session started.
+The directory watcher picks the file up within a few seconds. Restart if Claude can't find it.
 
-Verify by typing `@` in the prompt: your subagent should appear in the typeahead. `/doctor` reports frontmatter errors and duplicate names.
+Verify by typing `@` in the prompt: your subagent should appear in the typeahead. `claude plugin validate` on the `agents` directory finds unparseable frontmatter; `/doctor` reports duplicate names.
 
 ### Step 7: Test
 

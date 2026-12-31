@@ -55,7 +55,7 @@ any new patterns, conventions, or recurring issues you discovered.
 
 ### Plan Mode For Extra Safety
 
-Add `permissionMode: plan` to guarantee the subagent stays read-only even if it tries to use a write tool.
+Add `permissionMode: plan` to hold the subagent read-only when the parent is in `default` or `dontAsk`. A parent in `acceptEdits`, `auto`, or `bypassPermissions` overrides it, so restrict `tools` or add a `PreToolUse` hook for a guarantee.
 
 ```yaml
 permissionMode: plan

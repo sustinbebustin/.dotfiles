@@ -124,7 +124,7 @@ A subagent CAN spawn its own subagents (capped at three layers below the main co
 
 ### Expecting Parent Skills To Carry Over
 
-Skills DON'T inherit. List required skills in `skills:`.
+Skills the parent already invoked DON'T carry over. List required skills in `skills:`.
 
 ### `context: fork` For Reference-Only Skills
 
@@ -143,14 +143,14 @@ If `.claude/agents/<name>.md` is shared with the team, commit it. Otherwise team
 ### Frontmatter
 
 - [ ] `name` matches filename
-- [ ] `name` is lowercase letters and hyphens only
+- [ ] `name` is lowercase letters, digits, and hyphens
 - [ ] `description` includes WHAT and WHEN, with trigger keywords
 - [ ] Tools restricted (allowlist OR denylist, not both casually)
 - [ ] `model` and `effort` match the role in the `model-routing` skill
 - [ ] `permissionMode` set if subagent runs autonomously
 - [ ] `memory:` set with right scope if persistence is needed
 - [ ] `skills:` lists every skill the subagent depends on
-- [ ] No use of `hooks`/`mcpServers`/`permissionMode` if shipped via plugin (they're silently dropped)
+- [ ] No use of `hooks`/`mcpServers`/`permissionMode`/`initialPrompt` if shipped via plugin (they're silently dropped)
 
 ### System Prompt
 
@@ -164,7 +164,7 @@ If `.claude/agents/<name>.md` is shared with the team, commit it. Otherwise team
 ### Discoverability
 
 - [ ] Lives in the right scope (`<project>/.claude/agents/` for project, `~/.claude/agents/` for personal)
-- [ ] Listed in `claude agents` output without warnings
+- [ ] Appears in the `@`-mention typeahead, and `claude plugin validate` on its `agents` directory passes
 - [ ] Committed if shared with team
 - [ ] Tested with real tasks: invoked via natural language AND `@`-mention
 

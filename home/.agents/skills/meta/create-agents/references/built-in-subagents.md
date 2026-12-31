@@ -7,7 +7,8 @@ Claude Code ships with several subagents that are always available. Don't recrea
 Fast, read-only agent for searching and analyzing codebases.
 
 - **Model**: Inherits from main conversation, capped at Opus on the Claude API (v2.1.198+; it always ran on Haiku before). On other providers it inherits directly, uncapped. Define a user or project subagent named `Explore` with `model: haiku` to override; `CLAUDE_CODE_SUBAGENT_MODEL` alone doesn't move it, only `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` does.
-- **Tools**: Read-only (Edit and Write are denied)
+- **Tools**: Includes Bash and MCP tools; excludes Edit, Write, and NotebookEdit
+- **Context**: Skips CLAUDE.md files and the git status snapshot (so does `Plan`); restate must-follow rules in the delegation
 - **Purpose**: File discovery, code search, codebase exploration
 
 When invoking, Claude specifies a thoroughness level:
@@ -23,7 +24,7 @@ Reach for `Explore` when you want to keep grep/find/read output OUT of the main 
 Research agent used during plan mode.
 
 - **Model**: Inherits from main conversation
-- **Tools**: Read-only
+- **Tools**: Includes Bash and MCP tools; excludes Edit, Write, and NotebookEdit
 - **Purpose**: Codebase research before presenting a plan
 
 When you're in plan mode and Claude needs to understand the codebase, it delegates to `Plan` so exploration output stays in a separate context window while the main conversation remains read-only.
@@ -51,6 +52,7 @@ Used automatically by specific commands; you usually don't invoke these directly
 | `claude` | Inherits | Catch-all for a task no specialized agent fits; has every subagent-available tool. Also the default agent for a dispatched background session |
 | `statusline-setup` | Sonnet | When you run `/statusline` |
 | `claude-code-guide` | Haiku | When you ask questions about Claude Code features |
+| `web-fetch` | Haiku | When Claude reads a web page, in claude.ai sign-in sessions (v2.1.287+). Starts without CLAUDE.md; turn it off with `Agent(web-fetch)` in `permissions.deny` |
 
 ## When To Build A Custom Subagent Instead
 

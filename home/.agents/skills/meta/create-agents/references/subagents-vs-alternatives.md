@@ -82,7 +82,7 @@ Ship as a plugin if:
 
 - You want to distribute the subagent across multiple repos
 - You want to share with other developers easily
-- The subagent doesn't need `hooks`, `mcpServers`, or `permissionMode` (those are silently dropped for plugin subagents)
+- The subagent doesn't need `hooks`, `mcpServers`, `permissionMode`, or `initialPrompt` (those are silently dropped for plugin subagents)
 
 Otherwise, project (`<project>/.claude/agents/`) or user (`~/.claude/agents/`) scope is simpler.
 

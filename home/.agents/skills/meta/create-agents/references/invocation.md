@@ -92,7 +92,7 @@ Continue that code review and now analyze the authorization logic
 [Claude resumes the subagent with full prior context]
 ```
 
-When a subagent completes, Claude receives its agent ID and uses `SendMessage({to: agentId})` to resume. `SendMessage` does NOT require agent teams; only structured team-protocol messages such as `shutdown_request` do. The built-in `Explore` and `Plan` agents are one-shot, return no agent ID, and can't be resumed.
+When a subagent completes, Claude receives its agent ID and uses `SendMessage({to: agentId})` to resume. `SendMessage` does NOT require agent teams; only structured team-protocol messages such as `shutdown_request` do. The built-in `Explore` and `Plan` agents can finish without returning an ID to resume them with; use `general-purpose` or a custom subagent for work you'll continue.
 
 A completed or Claude-stopped subagent that receives a `SendMessage` auto-resumes in the background without a new `Agent` invocation. A subagent YOU stopped (via `x` in `/tasks`) does not: `SendMessage` returns a refusal, and you clear the stop by typing into that subagent's transcript (v2.1.191+).
 
@@ -103,15 +103,14 @@ Find agent IDs in transcript files at `~/.claude/projects/{project}/{sessionId}/
 - **Foreground**: blocks the main conversation until complete. Permission prompts and clarifying questions pass through to you.
 - **Background**: concurrent with main session. Permission prompts surface in your main session naming the asking subagent (v2.1.186+); Esc denies one call without stopping it. Background runs get a narrower built-in tool set.
 
-Since v2.1.198 Claude backgrounds subagents by default and foregrounds one only when it needs the result to continue. You can also:
+Subagents start in the background by default. Claude can wait for one in `-p` and the SDK; in interactive, VS Code, and desktop sessions only with fork mode off (`CLAUDE_CODE_FORK_SUBAGENT=0`). You can also:
 
-- Ask Claude to "run this in the background"
-- Press Ctrl+B to background a running task
-- Set `background: true` in the subagent's frontmatter to always run in background
+- Press Ctrl+B to background a foreground subagent you're waiting on
+- Set `background: true` in the subagent's frontmatter so Claude can't wait on it
 
 To disable all background tasks: `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`.
 
-## Forks (Experimental)
+## Forks
 
 A "fork" is a subagent that inherits the entire conversation so far instead of starting fresh. Useful when a named subagent would need too much background to be useful, or when you want to try several approaches in parallel from the same starting point. Fork mode is on by default in interactive sessions (v2.1.232+) and, since v2.1.302, in `-p`, the Agent SDK, the desktop app, and VS Code; `CLAUDE_CODE_FORK_SUBAGENT=0` turns it off everywhere. With it on, Claude spawns a fork by requesting the `fork` subagent type; untyped requests still get `general-purpose` and named subagents spawn fresh. A fork runs under its parent's permission mode (plan, `dontAsk`) and cannot exit plan mode.
 

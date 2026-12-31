@@ -1,6 +1,6 @@
 # Preloading Skills Into Subagents
 
-Subagents do NOT inherit skills from the parent conversation. The `skills` field is the only way to give them domain knowledge at startup.
+Subagents do NOT inherit skills the parent has already invoked. The `skills` field is the way to put skill content in their context at startup; unlisted skills can still be invoked through the Skill tool (omit `Skill` from `tools`, or deny it, to prevent that).
 
 ## The `skills` Field
 

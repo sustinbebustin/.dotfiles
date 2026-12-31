@@ -31,7 +31,7 @@ String references share the parent session's connection.
 
 **Reference by name** when:
 
-- The server is already defined in `.mcp.json` or `~/.claude/settings.json` and used elsewhere
+- The server is already defined in `.mcp.json` or `~/.claude.json` and used elsewhere
 - Multiple sessions/subagents share the connection
 
 ## Keeping MCP Out Of Main Context

@@ -21,7 +21,7 @@ memory: project
 1. The subagent's system prompt includes instructions for reading and writing memory files
 2. The first 200 lines (or 25KB, whichever first) of `MEMORY.md` from that directory is injected into the system prompt
 3. If `MEMORY.md` exceeds the limit, the prompt includes instructions to curate it
-4. `Read`, `Write`, and `Edit` are auto-enabled (even if your `tools:` allowlist doesn't list them) so the subagent can manage memory files
+4. `Read`, `Write`, and `Edit` are auto-enabled (even if your `tools:` allowlist doesn't list them) so the subagent can manage memory files. They work outside the memory directory too; list one in `disallowedTools` to remove it
 
 ## How To Use Memory Effectively
 
@@ -56,7 +56,7 @@ and where.
 
 ## Where This Sits Vs Auto Memory
 
-This is DIFFERENT from the main session's auto memory at `~/.claude/projects/<project>/memory/`. Auto memory is for the main agent. Subagent memory is per-subagent and is read/written only by that subagent.
+Subagent memory is part of auto memory but separate from the main session's directory at `~/.claude/projects/<project>/memory/`: it is per-subagent. Turning auto memory off (`autoMemoryEnabled` or `CLAUDE_CODE_DISABLE_AUTO_MEMORY`) disables the `memory` field too.
 
 ## Tips
 

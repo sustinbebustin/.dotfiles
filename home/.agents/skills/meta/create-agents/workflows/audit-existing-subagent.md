@@ -33,11 +33,11 @@ Run through this checklist. Flag any failure.
 | `description` includes WHAT and WHEN | both present, with trigger keywords |
 | `description` not vague | not "helps with X", not "general assistant" |
 | `tools` set explicitly OR clearly intentional inheritance | least privilege applied |
-| `model` justified | haiku for high-volume read, sonnet default, opus for hard reasoning |
+| `model` justified | matches the role in the `model-routing` skill |
 | `permissionMode` matches autonomy | `acceptEdits`/`auto` for autonomous, `default` for prompted, `plan` for read-only |
 | `memory` scope matches use case | `project` for shared learning, `local` for personal, `user` for cross-project |
 | `skills` lists every dependency | nothing assumed-inherited from parent |
-| Plugin: no `hooks`/`mcpServers`/`permissionMode` | those are silently dropped for plugin subagents |
+| Plugin: no `hooks`/`mcpServers`/`permissionMode`/`initialPrompt` | those are silently dropped for plugin subagents |
 
 ### Step 3: Validate System Prompt
 
@@ -68,7 +68,7 @@ Scan for:
 ### Step 5: Test Real Behavior
 
 ```bash
-claude agents  # confirm it's loaded without warnings
+claude plugin validate .claude/agents  # or ~/.claude/agents; finds unparseable frontmatter
 ```
 
 Then in a session:

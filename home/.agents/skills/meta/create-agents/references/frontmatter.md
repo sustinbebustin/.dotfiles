@@ -6,9 +6,9 @@ Every field a subagent's YAML frontmatter accepts. Source: [code.claude.com/docs
 
 ### `name`
 
-Unique identifier. Lowercase letters and hyphens only. Identity comes from this field, not the filename; matching the filename (without `.md`) is a convention, not a requirement. Used in `@`-mentions, `tools: Agent(name)` allowlists, and `permissions.deny: Agent(name)` rules.
+Unique identifier of at most 256 characters; lowercase letters, digits, and hyphens by convention. Identity comes from this field, not the filename; matching the filename (without `.md`) is a convention, not a requirement. Used in `@`-mentions, `tools: Agent(name)` allowlists, and `permissions.deny: Agent(name)` rules.
 
-A name can't start with `-` or contain `:` — the colon is reserved for plugin-scoped identifiers like `my-plugin:reviewer`, and since v2.1.218 Claude Code skips such files and logs an error to the debug log. Files are also skipped silently when there's no `name`, no `description`, the opening `---` isn't the first line, or the YAML doesn't parse. Run `claude plugin validate .claude/agents` (or `~/.claude/agents`) to find unparseable frontmatter (v2.1.233+); it won't flag a file that parses but has no `name`. A project or plugin agent whose frontmatter is over 64 KB doesn't load; `/status` names the file (v2.1.340+).
+A name can't start with `-` or contain `:` — the colon is reserved for plugin-scoped identifiers like `my-plugin:reviewer`. Claude Code skips such files, and over-long names, and logs an error to the debug log. Files are also skipped silently when there's no `name`, no `description`, the opening `---` isn't the first line, or the YAML doesn't parse. Run `claude plugin validate .claude/agents` (or `~/.claude/agents`) to find unparseable frontmatter (v2.1.233+); it won't flag a file that parses but has no `name`. A project or plugin agent whose frontmatter is over 64 KB doesn't load; `/status` names the file (v2.1.340+).
 
 ```yaml
 name: code-reviewer
@@ -77,7 +77,9 @@ Controls permission prompting. Inherits from parent unless overridden.
 
 Parent precedence: if parent uses `bypassPermissions`, `acceptEdits`, or `auto`, that takes precedence and CANNOT be overridden by the subagent's frontmatter.
 
-A subagent can't escalate INTO `bypassPermissions` either: when the parent is in `default`, `dontAsk`, or `plan`, a subagent declaring `bypassPermissions` keeps the parent's mode (v2.1.267+). It runs in that mode only when the parent already does. Likewise `permissionMode: auto` keeps the parent's mode when auto mode is unavailable (v2.1.292+).
+A parent in `plan` mode also wins: the subagent stays in plan mode whatever it declares (agent-team teammates have their own rules).
+
+A subagent can't escalate INTO `bypassPermissions` either: when the parent is in `default` or `dontAsk`, a subagent declaring `bypassPermissions` keeps the parent's mode (v2.1.267+). It runs in that mode only when the parent already does. Likewise `permissionMode: auto` keeps the parent's mode when auto mode is unavailable (v2.1.292+).
 
 Plugin subagents IGNORE this field.
 
@@ -131,7 +133,7 @@ Options: `low`, `medium`, `high`, `xhigh`, `max`.
 
 ### `skills`
 
-Skills to fully preload into the subagent's context at startup. Subagents do NOT inherit skills from the parent conversation.
+Skills to fully preload into the subagent's context at startup. Subagents do NOT inherit skills the parent has already invoked. Unlisted skills can still be invoked through the Skill tool.
 
 ```yaml
 skills:
@@ -185,7 +187,7 @@ Persistent memory directory that survives across conversations.
 | `project` | `.claude/agent-memory/<name>/` |
 | `local` | `.claude/agent-memory-local/<name>/` |
 
-When set, Read/Write/Edit are auto-enabled and `MEMORY.md` (first 200 lines or 25KB, whichever first) is injected into the subagent's system prompt.
+When set, Read/Write/Edit are auto-enabled and `MEMORY.md` (first 200 lines or 25KB, whichever first) is injected into the subagent's system prompt. The field has no effect when auto memory is off.
 
 ```yaml
 memory: project
@@ -209,7 +211,7 @@ omitClaudeMd: true
 
 ### `background`
 
-`true` to always run as a background task, even when Claude needs the result right away. Where [fork mode](advanced-patterns.md) is on — the default since v2.1.232 interactively and v2.1.302 in `-p`, the Agent SDK, the desktop app, and VS Code — Claude Code already backgrounds every subagent Claude spawns, so the field only matters where fork mode is off (`CLAUDE_CODE_FORK_SUBAGENT=0`). Claude Code refuses to spawn an agent-team teammate's subagent whose definition sets `background: true`.
+`true` to stay in the background even when Claude asks to wait. Subagents already start in the background by default, and in interactive, VS Code, and desktop sessions with [fork mode](advanced-patterns.md) on Claude can't wait for them, so the field matters in `-p`, the Agent SDK, and where fork mode is off (`CLAUDE_CODE_FORK_SUBAGENT=0`). Claude Code refuses to spawn an agent-team teammate's subagent whose definition sets `background: true`.
 
 ```yaml
 background: true
@@ -217,9 +219,7 @@ background: true
 
 A background subagent's permission prompts surface in your main session and name the asking subagent (v2.1.186+): approve to continue, or Esc to deny that one call without stopping the subagent. Background runs also lose most non-core built-in tools — see [tools-and-permissions.md](tools-and-permissions.md).
 
-Inspect, attach to, rename, or stop background subagents from the **Agent View** dashboard: run `claude agents` (v2.1.139). Press `Ctrl+T` to pin a session so it survives idle/restart and is shed last under memory pressure (v2.1.147). `claude agents --json` lists live sessions for scripting.
-
-A backgrounded agent now preserves the `permissionMode`, `model`, and `effort` it had when sent to the background, including across the daemon retire→wake cycle (v2.1.141/v2.1.143). You no longer need to re-set those after `/bg` or `←←`.
+Watch, message, or stop running subagents from the panel below the prompt or `/tasks`. The `claude agents` view manages background sessions; subagents aren't listed there as separate rows.
 
 ### `isolation`
 
@@ -241,7 +241,7 @@ color: blue
 
 ### `initialPrompt`
 
-Auto-submitted as the first user turn when this agent runs as the MAIN session (via `--agent` or the `agent` setting). Commands and skills are processed; prepended to any user-provided prompt.
+Auto-submitted as the first user turn when this agent runs as the MAIN session (via `--agent` or the `agent` setting). Commands and skills are processed; prepended to any user-provided prompt. Plugin subagents IGNORE this field.
 
 ```yaml
 initialPrompt: "Analyze the project structure and report key entry points."
@@ -262,6 +262,6 @@ Write `cacheTtl` inside the map, not at the top level.
 
 Unrecognized fields (typically misspellings; names are camelCase and exact) are silently ignored. `claude --debug` logs `does not recognize or apply` for them (v2.1.296+).
 
-Plugin subagents silently IGNORE: `hooks`, `mcpServers`, `permissionMode`. If you need them, copy the file into `.claude/agents/` or `~/.claude/agents/`.
+Plugin subagents silently IGNORE: `hooks`, `mcpServers`, `permissionMode`, `initialPrompt`. If you need them, copy the file into `.claude/agents/` or `~/.claude/agents/`.
 
 `Agent(type)` syntax in `tools` only restricts *which types* can be spawned when the agent runs as the main thread via `--agent`. In a subagent definition, listing `Agent` enables nested spawning but the type list inside the parentheses is ignored; omit `Agent` or add it to `disallowedTools` to block a subagent from spawning others. Nesting is capped at three layers by default (`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`).

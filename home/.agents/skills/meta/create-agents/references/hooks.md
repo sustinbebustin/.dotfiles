@@ -23,7 +23,7 @@ hooks:
     - matcher: "Bash"
       hooks:
         - type: command
-          command: "./scripts/validate-command.sh $TOOL_INPUT"
+          command: "./scripts/validate-command.sh"
   PostToolUse:
     - matcher: "Edit|Write"
       hooks:
@@ -36,7 +36,7 @@ When the agent runs as the MAIN SESSION (via `--agent` or the `agent` setting), 
 
 When it runs as a SUBAGENT, `Stop` hooks in frontmatter are auto-converted to `SubagentStop` events.
 
-`SessionStart`, `Setup`, and `SubagentStart` only accept `type: command` hooks. Prompt-type or agent-type entries for those events fail with a clear error (v2.1.142).
+Not every event takes every hook type: `Setup` accepts only `command`, `SessionStart` only `command` and `mcp_tool`, and `SubagentStart` no `prompt` or `agent` hooks.
 
 Plugin subagents IGNORE the `hooks` field.
 
@@ -44,21 +44,22 @@ Plugin subagents IGNORE the `hooks` field.
 
 Each hook entry uses one of two forms:
 
-**String form** — runs through the shell. Variables are interpolated, words split on whitespace.
+**Shell form** (no `args`) — `command` runs through the shell, which expands variables and interprets pipes and redirects.
 
 ```yaml
 - type: command
-  command: "./scripts/validate.sh $TOOL_INPUT"
+  command: "./scripts/validate.sh --strict"
 ```
 
-**Exec form** (`args:`, v2.1.139) — spawns the command directly without a shell. No word splitting, no quoting needed for paths with spaces.
+**Exec form** (`args` set, v2.1.139) — `command` is the executable, spawned without a shell; each `args` element is one argument, so paths with spaces need no quoting.
 
 ```yaml
 - type: command
-  args: ["./scripts/validate.sh", "$TOOL_INPUT"]
+  command: "${CLAUDE_PROJECT_DIR}/scripts/validate.sh"
+  args: ["--strict"]
 ```
 
-Prefer the exec form for any hook whose argument is a file path or user-provided string. Use the string form when you actually want shell features (pipes, redirects, glob expansion).
+Prefer the exec form for any hook that references a path placeholder. Use the shell form when you want shell features. Either way the event data arrives as JSON on stdin.
 
 ## Project-Level Hooks (Main Session)
 
@@ -141,7 +142,7 @@ On Windows, write the validation script in PowerShell and add `shell: powershell
 
 - Exit 0 -> allow
 - Exit 2 -> BLOCK and feed stderr back to Claude
-- Other non-zero exits -> log error but allow
+- Other non-zero exits -> log error but allow, unless the hook sets `onFailure: "block"` (v2.1.295+)
 
 `PreToolUse` and `PostToolUse` both receive JSON via stdin. The full schema is at [hooks.md](https://code.claude.com/docs/en/hooks#pretooluse-input).
 
@@ -155,7 +156,8 @@ On Windows, write the validation script in PowerShell and add `shell: powershell
 Instead of just exit code + stderr, a hook can print a JSON object to stdout with `hookSpecificOutput` to control more behavior:
 
 - `updatedToolOutput` — `PostToolUse` only. Replaces what Claude sees as the tool's result. Originally MCP-only; now works for any tool (Week 18). Useful for redacting secrets or post-processing output before it reaches the model.
-- `continueOnBlock: true` — `PostToolUse` only. Feeds the hook's rejection reason back to Claude and continues the turn, instead of hard-stopping (v2.1.139). Use to nudge Claude ("output looks wrong, try X") without killing the conversation.
+
+Prompt hooks also take a `continueOnBlock: true` config field (not JSON output): on `PreToolUse` and `PostToolUse` it feeds an `ok: false` reason back to Claude and continues instead of ending the turn.
 
 ### Notifications without a terminal
 

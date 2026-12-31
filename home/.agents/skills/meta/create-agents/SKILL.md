@@ -3,7 +3,7 @@ name: create-agents
 description: Designing, authoring, and auditing Claude Code subagents — frontmatter, tool scoping, model choice, and memory. Use when creating, editing, or auditing an agent file in `.claude/agents/`.
 metadata:
   author: sustinbebustin
-  last_reviewed_version: 2.1.346
+  last_reviewed_version: 2.1.358
 ---
 
 # Creating Subagents
@@ -59,7 +59,7 @@ Higher-priority locations override lower ones when names collide. Every scope is
 
 Project subagents (`.claude/agents/`) live with the code and ride version control. User subagents (`~/.claude/agents/`) follow you across every project. See [scopes-and-discovery.md](references/scopes-and-discovery.md) for the `--agents` JSON form and plugin notes.
 
-Claude Code watches `.claude/agents/` and `~/.claude/agents/`, so adding or editing a file takes effect within a few seconds — no restart. Two exceptions: creating a scope's first agent file in an `agents` directory that didn't exist at session start, and sessions launched with `--disable-slash-commands`. As of v2.1.198 `/agents` no longer opens a creation wizard; write the file or ask Claude to.
+Claude Code watches `.claude/agents/` and `~/.claude/agents/`, so adding or editing a file takes effect within a few seconds — no restart. Two exceptions: `.claude/agents/` inside an `--add-dir` directory isn't watched, and sessions launched with `--disable-slash-commands` don't watch at all. As of v2.1.198 `/agents` no longer opens a creation wizard; write the file or ask Claude to.
 
 ## Frontmatter Reference
 
@@ -67,7 +67,7 @@ Only `name` and `description` are required. Full details in [frontmatter.md](ref
 
 | Field | Purpose |
 | --- | --- |
-| `name` | Unique identifier. Lowercase letters and hyphens. Can't start with `-` or contain `:` (reserved for plugin scoping) — such files are skipped with a debug-log error (v2.1.218+). |
+| `name` | Unique identifier, at most 256 characters; lowercase letters, digits, and hyphens by convention. Can't start with `-` or contain `:` (reserved for plugin scoping) — such files are skipped with a debug-log error. |
 | `description` | When Claude should delegate to this subagent. Front-load trigger phrases. |
 | `tools` | Allowlist of tools. If omitted, inherits all tools from parent. If no entry resolves to a tool, the subagent usually fails to launch. |
 | `disallowedTools` | Denylist. Applied before `tools` resolves. A specifier entry like `Bash(git push *)` still removes the whole tool. |
@@ -79,7 +79,7 @@ Only `name` and `description` are required. Full details in [frontmatter.md](ref
 | `mcpServers` | MCP servers scoped to this subagent. Inline definitions or names. |
 | `hooks` | Lifecycle hooks scoped to this subagent's runtime. |
 | `memory` | `user`, `project`, or `local`. Enables cross-session persistent memory. |
-| `background` | `true` to always run in background, even when Claude needs the result right away. Redundant where fork mode is on (the default) — Claude Code backgrounds every spawned subagent there and Claude can't ask for the foreground. |
+| `background` | `true` to stay in background even when Claude asks to wait. Redundant in interactive, VS Code, and desktop sessions with fork mode on (the default), where Claude can't wait anyway. |
 | `omitClaudeMd` | `true` to launch without user, project, and local `CLAUDE.md` (managed policy files still load). Ignored when run as the main session via `--agent`. Requires v2.1.271+. |
 | `effort` | `low`, `medium`, `high`, `xhigh`, `max`. Available levels depend on the model. |
 | `isolation` | `worktree` to run in a temporary git worktree. |
@@ -87,7 +87,7 @@ Only `name` and `description` are required. Full details in [frontmatter.md](ref
 | `initialPrompt` | Auto-submitted first user turn when this agent runs as the main session via `--agent`. |
 | `experimental` | Map of experimental options. Its `cacheTtl` key (`5m` or `1h`) picks the prompt-cache lifetime for this subagent's requests. Read only from subagent files. Requires v2.1.248+. |
 
-Plugin subagents ignore `hooks`, `mcpServers`, and `permissionMode`. Copy the file into `.claude/agents/` if you need those.
+Plugin subagents ignore `hooks`, `mcpServers`, `permissionMode`, and `initialPrompt`. Copy the file into `.claude/agents/` if you need those.
 
 ## Tool And Permission Control
 
@@ -97,9 +97,9 @@ Pick exactly one of these strategies, not both at once unless intentional:
 - **Denylist** with `disallowedTools: Edit, Write` -> subagent inherits everything else from parent.
 - Both fields set: `disallowedTools` applies first, then `tools` resolves against the remainder.
 
-Fork mode is on by default in interactive sessions (v2.1.232+) and, since v2.1.302, in `-p`, the Agent SDK, the desktop app, and VS Code; `CLAUDE_CODE_FORK_SUBAGENT=0` turns it off. Where it's on, every subagent Claude spawns runs in the background; where it's off, Claude backgrounds by default and foregrounds when it needs the result. A background subagent keeps every MCP tool but only a narrow set of built-ins: `Read`, `Grep`, `Glob`, `Bash`, `PowerShell`, `Edit`, `Write`, `NotebookEdit`, `WebFetch`, `WebSearch`, `TodoWrite`, `Skill`, `ToolSearch`, `EnterWorktree`, `ExitWorktree`, `Monitor`, `TaskStop`, `SendMessage`, `Artifact`. Anything else is dropped silently, whether inherited or named in `tools`, so the same definition can resolve to different tools in foreground and background. Forks are exempt.
+Fork mode is on by default in interactive sessions (v2.1.232+) and, since v2.1.302, in `-p`, the Agent SDK, the desktop app, and VS Code; `CLAUDE_CODE_FORK_SUBAGENT=0` turns it off. Subagents start in the background by default. Claude can wait for one in `-p` and the Agent SDK, or elsewhere with fork mode off. A background subagent keeps every MCP tool but only a narrow set of built-ins: `Read`, `Grep`, `Glob`, `LSP`, `Bash`, `PowerShell`, `Edit`, `Write`, `NotebookEdit`, `WebFetch`, `WebSearch`, `TodoWrite`, `Skill`, `ToolSearch`, `EnterWorktree`, `ExitWorktree`, `Monitor`, `TaskStop`, `SendMessage`, `Artifact`, `ListPlugins`, `ListSkills`, `SearchPlugins`, `SearchSkills`, `REPL` (plus `SubagentHandback` where it reports through that). Anything else is dropped silently, whether inherited or named in `tools`, so the same definition can resolve to different tools in foreground and background. Forks are exempt.
 
-`permissionMode` works like CLI `--permission-mode`. Parent modes `bypassPermissions`, `acceptEdits`, and `auto` always take precedence over the subagent's setting, and a subagent can't escalate into `bypassPermissions` from a parent in `default`, `dontAsk`, or `plan` — that value is dropped for the parent's mode (v2.1.267+). See [tools-and-permissions.md](references/tools-and-permissions.md) for `Agent(type)` spawn restrictions and `permissions.deny` rules.
+`permissionMode` works like CLI `--permission-mode`. Parent modes `bypassPermissions`, `acceptEdits`, and `auto` always take precedence over the subagent's setting, and a subagent can't escalate into `bypassPermissions` from a parent in `default` or `dontAsk` — that value is dropped for the parent's mode (v2.1.267+). A parent in `plan` mode keeps the subagent in plan mode whatever it sets. See [tools-and-permissions.md](references/tools-and-permissions.md) for `Agent(type)` spawn restrictions and `permissions.deny` rules.
 
 ## Built-In Subagents
 
@@ -113,6 +113,7 @@ Claude Code already ships with several. Don't recreate these:
 | `claude` | Inherits | Catch-all with every subagent-available tool, for tasks no specialized agent fits |
 | `statusline-setup` | Sonnet | Triggered by `/statusline` |
 | `claude-code-guide` | Haiku | Triggered by questions about Claude Code features |
+| `web-fetch` | Haiku | Reads web pages for Claude, in claude.ai sign-in sessions |
 
 Reach for a custom subagent when these don't fit. See [built-in-subagents.md](references/built-in-subagents.md).
 
@@ -126,7 +127,7 @@ For most cases, copy [`templates/basic-subagent.md`](templates/basic-subagent.md
 4. `model` and `effort`, picked per role with the `model-routing` skill
 5. System prompt body: role, when invoked, output format, written for the model you picked (`model-routing` has a prompting reference per model)
 
-Then drop the file in `<project>/.claude/agents/<name>.md` (project) or `~/.claude/agents/<name>.md` (personal). The watcher picks it up within seconds; restart only if that `agents` directory didn't exist when the session started.
+Then drop the file in `<project>/.claude/agents/<name>.md` (project) or `~/.claude/agents/<name>.md` (personal). The watcher picks it up within seconds; restart if Claude can't find it.
 
 ## Templates
 
@@ -166,7 +167,7 @@ Then drop the file in `<project>/.claude/agents/<name>.md` (project) or `~/.clau
 - [ ] No reliance on parent conversation history
 - [ ] `skills:` lists every skill the subagent needs (parent skills don't carry over)
 - [ ] `memory:` set with right scope if cross-session learning is needed
-- [ ] Plugin subagents avoid `hooks`/`mcpServers`/`permissionMode` (silently ignored)
+- [ ] Plugin subagents avoid `hooks`/`mcpServers`/`permissionMode`/`initialPrompt` (silently ignored)
 - [ ] Nested spawning is intentional — `Agent` is in `tools` only if the subagent should spawn its own subagents (depth capped at 3 by default)
 - [ ] Subagent is committed to version control (if project-scoped and shared)
 
